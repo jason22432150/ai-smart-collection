@@ -1,0 +1,56 @@
+name: Android Development Build
+
+on:
+  pull_request:
+    paths:
+      - 'apps/mobile/**'
+      - '.github/workflows/android-development-build.yml'
+      - 'package.json'
+      - 'package-lock.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-dev-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-debug:
+    name: Expo CNG / Android Debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      EXPO_NO_TELEMETRY: '1'
+      CI: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify GitHub runner's preinstalled Android SDK
+        run: |
+          test -n "${ANDROID_HOME:-}"
+          test -d "$ANDROID_HOME/platforms"
+          echo "Using Android SDK: $ANDROID_HOME"
+      - name: Install pinned dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Generate native Android project with Expo config plugins
+        working-directory: apps/mobile
+        run: npx expo prebuild --platform android --non-interactive --clean
+      - name: Compile Development Build (no store credentials required)
+        working-directory: apps/mobile/android
+        run: ./gradlew :app:assembleDebug --no-daemon --console=plain
+      - name: Upload installable APK for authorized device testing
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-smart-collection-android-debug
+          path: apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
