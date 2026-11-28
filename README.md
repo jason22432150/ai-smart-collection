@@ -62,3 +62,9 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 - Android 透過 `.github/workflows/android-development-build.yml` 產生 Debug APK，並驗證編譯後 Manifest 的分享宣告。
 - iOS 透過 `.github/workflows/ios-simulator-build.yml` 產生 Simulator `.app`，`scripts/verify_ios_share_extension.py` 會驗證內嵌 Expo Share Extension 的 bundle ID、執行檔及文字／網址／圖片支援。
 - **CI 編譯成功不等於真機分享驗收完成。** Simulator 版不能裝到實體 iPhone，仍須進行真機簽章與來源 App 實際分享測試。
+
+## M0 API 契約
+
+- [OpenAPI 3.1 規格](docs/api/openapi.m0.json)：記錄 Demo Bearer Token、健康檢查、收藏讀寫及 `clientRequestId` 的 409 衝突回應。
+- `npm run check:openapi`：在 CI 內檢查關鍵 API 方法、授權描述與規格中的 schema references，避免欄位描述缺漏；執行只讀取文件，不會啟動 API 或存取資料庫。
+- **注意**：M0 API 仍只適合可信環境 PoC；這份規格不代表 Email/Google/Apple 正式驗證已實作。
