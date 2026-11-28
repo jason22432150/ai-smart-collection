@@ -25,3 +25,25 @@ export async function sendBookmark(
   if (typeof id !== 'string' || !id) throw new Error('API 回應缺少有效 id');
   return id;
 }
+
+
+/**
+ * Coalesce concurrent attempts (foreground auto-retry + the manual button).
+ * Once a request succeeds or fails, the next attempt may run again.
+ * This is an in-process safeguard; backend URL deduplication remains necessary.
+ */
+export function createSingleFlight<A extends unknown[], R>(
+  operation: (...args: A) => Promise<R>,
+): (...args: A) => Promise<R> {
+  let inFlight: Promise<R> | null = null;
+  return (...args: A) => {
+    if (inFlight) return inFlight;
+    const next = Promise.resolve().then(() => operation(...args));
+    inFlight = next;
+    void next.then(
+      () => { if (inFlight === next) inFlight = null; },
+      () => { if (inFlight === next) inFlight = null; },
+    );
+    return next;
+  };
+}
