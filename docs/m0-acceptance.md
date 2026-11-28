@@ -12,7 +12,9 @@
 - [x] API Docker Image 使用根目錄 Workspace Lockfile、root build context 與 `npm ci`（PR #12、CI 已通過）。
 - [x] Android Debug APK 編譯成功，APK 分享宣告 CI 檢查通過（PR #13、#15）。
 - [x] iOS Simulator `.app` 成功建置，包含內嵌 Expo Share Extension（PR #14）。
-- [ ] iOS Simulator CI 自動驗證編譯後的 Share Extension 契約（PR #16 驗證中）。
+- [x] iOS Simulator CI 已驗證內嵌 Share Extension、執行檔、文字／網址／圖片接收宣告（PR #16，CI 通過）。
+- [x] Android 獨立 QA APK 已經建置，驗證包含 JavaScript Bundle 和簽章（PR #19，CI 通過）。
+- [ ] Android Emulator ACTION_SEND → SQLite → App 重啟顯示自動化測試（PR #22 修正驗證中；初次截圖顯示收藏已保存但 Pixel Launcher ANR 遮擋 UI dump）。
 
 ## 尚未完成
 Email / Google / Apple 登入、影音／留言擷取、AI、好友、BYOK、正式授權及發布。
