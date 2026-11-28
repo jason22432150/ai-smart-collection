@@ -1,18 +1,19 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useIncomingShare } from 'expo-sharing';
 import { router } from 'expo-router';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { queueBookmark } from '../src/storage';
-function firstUrl(text: string): string | null {
- const match=text.match(/https?:\/\/[^\s<>'"]+/i);
- return match?.[0]??null;
-}
+import { extractSharedWebUrls } from '../src/share-utils';
 export default function HandleShare() {
  const { sharedPayloads, clearSharedPayloads, isResolving }=useIncomingShare();
  const [message,setMessage]=useState('正在辨識分享內容…');
- const urls=useMemo(()=>sharedPayloads.map(p=>firstUrl(p.value??'')).filter((x):x is string=>!!x),[sharedPayloads]);
+ const processingKey=useRef<string|null>(null);
+ const urls=useMemo(()=>extractSharedWebUrls(sharedPayloads),[sharedPayloads]);
  useEffect(()=>{
   if(!sharedPayloads.length)return;
+  const key=JSON.stringify(sharedPayloads);
+  if(processingKey.current===key)return;
+  processingKey.current=key;
   let cancelled=false;
   (async()=>{
    try {
