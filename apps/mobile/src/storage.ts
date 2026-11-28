@@ -2,6 +2,7 @@ import * as SQLite from 'expo-sqlite';
 import { normalizeSharedUrl } from './share-utils';
 export { normalizeSharedUrl } from './share-utils';
 import { createSingleFlight, sendBookmark, validateApiBaseUrl } from './sync-client';
+import { drainPendingQueue } from './sync-queue';
 export interface PendingBookmark {
  id:string;canonicalUrl:string;originalUrl:string;
  state:'QUEUED'|'SYNCED';remoteId:string|null;errorMessage:string|null;createdAt:string;
@@ -46,19 +47,18 @@ async function syncQueuedInternal(apiUrl: string, token: string): Promise<{done:
   if(!apiUrl || !token) throw Error('請先設定 API URL 與 Demo Token');
   const baseUrl=validateApiBaseUrl(apiUrl);
   const db=await prepareStore();
-  const pending=await db.getAllAsync<{id:string;original_url:string}>('SELECT id,original_url FROM pending_bookmarks WHERE state=?','QUEUED');
-  let done=0,failed=0;
-  for(const row of pending){
-    try {
-      const remoteId=await sendBookmark(baseUrl,token,row.original_url,row.id);
-      await db.runAsync('UPDATE pending_bookmarks SET state=?,remote_id=?,error_message=NULL WHERE id=?','SYNCED',remoteId,row.id);
-      done++;
-    } catch(error) {
-      await db.runAsync('UPDATE pending_bookmarks SET error_message=? WHERE id=?',String(error),row.id);
-      failed++;
-    }
-  }
-  return {done,failed};
+  return drainPendingQueue({
+    listQueued: async()=>{
+      const rows=await db.getAllAsync<{id:string;original_url:string}>('SELECT id,original_url FROM pending_bookmarks WHERE state=?','QUEUED');
+      return rows.map(r=>({id:r.id,originalUrl:r.original_url}));
+    },
+    markSynced: async(id,remoteId)=>{
+      await db.runAsync('UPDATE pending_bookmarks SET state=?,remote_id=?,error_message=NULL WHERE id=?','SYNCED',remoteId,id);
+    },
+    markFailed: async(id,message)=>{
+      await db.runAsync('UPDATE pending_bookmarks SET error_message=? WHERE id=?',message,id);
+    },
+  },row=>sendBookmark(baseUrl,token,row.originalUrl,row.id));
 }
 
 

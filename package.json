@@ -8,7 +8,7 @@
     "apps/mobile"
   ],
   "scripts": {
-    "test:unit": "node --experimental-strip-types --test tests/url.test.cjs tests/share.test.mjs",
+    "test:unit": "node --experimental-strip-types --test tests/url.test.cjs tests/share.test.mjs tests/sync-queue.test.mjs",
     "check:structure": "node scripts/check-structure.cjs",
     "check:security": "node scripts/check-security.cjs",
     "check:docker": "node scripts/check-docker-lockfile.cjs",
