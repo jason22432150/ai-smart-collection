@@ -14,7 +14,7 @@
 - [x] iOS Simulator `.app` 成功建置，包含內嵌 Expo Share Extension（PR #14）。
 - [x] iOS Simulator CI 已驗證內嵌 Share Extension、執行檔、文字／網址／圖片接收宣告（PR #16，CI 通過）。
 - [x] Android 獨立 QA APK 已經建置，驗證包含 JavaScript Bundle 和簽章（PR #19，CI 通過）。
-- [ ] Android Emulator ACTION_SEND → SQLite → App 重啟顯示自動化測試（PR #22 修正驗證中；初次截圖顯示收藏已保存但 Pixel Launcher ANR 遮擋 UI dump）。
+- [x] Android Emulator ACTION_SEND → SQLite → 強制停止 App → 重啟後收藏仍顯示（PR #22，GitHub Actions Run 46152268090 成功；非實體手機驗收）。
 
 ## 尚未完成
 Email / Google / Apple 登入、影音／留言擷取、AI、好友、BYOK、正式授權及發布。

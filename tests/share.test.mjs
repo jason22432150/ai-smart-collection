@@ -52,3 +52,38 @@ test('single-flight resets after failed request (offline -> online)', async () =
   assert.equal(await worker(), 'synced');
   assert.equal(count, 2);
 });
+
+test('slow HTTP request aborts and preserves retryable timeout error', async () => {
+  let aborted = false;
+  const hangingHttp = async (_url, options) => new Promise((_resolve, reject) => {
+    options.signal.addEventListener('abort', () => {
+      aborted = true;
+      reject(new Error('AbortError'));
+    }, {once:true});
+  });
+  await assert.rejects(
+    sendBookmark('https://api.example.com','test-token','https://example.com/a','local-timeout',hangingHttp,20),
+    /同步逾時/,
+  );
+  assert.equal(aborted,true);
+});
+
+test('successful response before timeout is not aborted later', async () => {
+  let signal;
+  const fastHttp = async (_url,options)=>{
+    signal = options.signal;
+    return {ok:true,json:async()=>({data:{id:'saved-id'}})};
+  };
+  assert.equal(await sendBookmark('https://api.example.com','test-token','https://example.com/a','local-success',fastHttp,20),'saved-id');
+  await new Promise(resolve=>setTimeout(resolve,40));
+  assert.equal(signal.aborted,false,'timer must be cleared in finally');
+});
+
+test('invalid timeout is rejected before attempting network request', async () => {
+  let called = false;
+  await assert.rejects(
+    sendBookmark('https://api.example.com','test-token','https://example.com/a','local-id',async()=>{called=true;},0),
+    /timeoutMs/,
+  );
+  assert.equal(called,false);
+});
