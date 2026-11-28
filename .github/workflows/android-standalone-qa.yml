@@ -1,6 +1,13 @@
 name: Android Standalone QA APK
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/mobile/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/android-standalone-qa.yml'
   pull_request:
     paths:
       - '.github/workflows/android-standalone-qa.yml'
