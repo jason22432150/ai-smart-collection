@@ -38,7 +38,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 
 已建立公開儲存庫 [`jason22432150/ai-smart-collection`](https://github.com/jason22432150/ai-smart-collection)，預設分支為 `main`；GitHub Actions 在 push / PR / 手動觸發。不要提交 `.env`、Token、API Key、憑證或真實使用者資料。公開專案的 PR 不能取得部署用 Secrets。
 
-已在 GitHub Actions 建立基礎與資料庫整合測試，成功狀態請查看 [Actions 頁面](https://github.com/jason22432150/ai-smart-collection/actions)。由於本機環境無法連接 npm Registry，CI 使用已提交的 `package-lock.json` 配合 `npm ci`，確保 Workspace 安裝可重現。API Dockerfile 尚使用獨立的 `npm install`，將於後續工程階段調整。
+已在 GitHub Actions 建立基礎與資料庫整合測試，成功狀態請查看 [Actions 頁面](https://github.com/jason22432150/ai-smart-collection/actions)。由於本機環境無法連接 npm Registry，CI 使用已提交的 `package-lock.json` 配合 `npm ci`，確保 Workspace 安裝可重現。API Dockerfile 已採用根目錄 Workspace Lockfile 與 `npm ci`，且相關 Docker Build／資料庫整合 CI 已通過。
 
 ## 安全界線
 
@@ -56,3 +56,9 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 - 傳送 Demo Token 前會檢查 API 連線；非本機開發 API 必須使用 HTTPS。
 - `TypeScript / Expo config` 使用 `npm ci`，仍可產出 `workspace-package-lock` Artifact 作為比對證據。
 - GitHub CI 成功不等於 Android／iOS 分享接收已通過真機驗收；請依 `docs/m0-acceptance.md` 逐項記錄。
+
+## GitHub Actions 原生建置證據
+
+- Android 透過 `.github/workflows/android-development-build.yml` 產生 Debug APK，並驗證編譯後 Manifest 的分享宣告。
+- iOS 透過 `.github/workflows/ios-simulator-build.yml` 產生 Simulator `.app`，`scripts/verify_ios_share_extension.py` 會驗證內嵌 Expo Share Extension 的 bundle ID、執行檔及文字／網址／圖片支援。
+- **CI 編譯成功不等於真機分享驗收完成。** Simulator 版不能裝到實體 iPhone，仍須進行真機簽章與來源 App 實際分享測試。

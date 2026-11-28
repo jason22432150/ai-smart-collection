@@ -17,3 +17,9 @@
 若 CI 失敗，應檢查 `expo prebuild`、CocoaPods、Xcode Swift 編譯、SDK 版本相容性，而不要直接刪除分享接收 Plugin 來讓編譯變綠。
 
 觸發條件：行動 App／Lockfile 相關 PR 或 GitHub Actions 手動執行。若調整頻繁可暫時縮減 Mac Runner 的重複編譯，以控制資源。
+
+## 編譯產物的分享擴充驗證
+
+CI 在封裝產物前執行 `python3 scripts/verify_ios_share_extension.py <app-path>`，檢查 Expo 產生的內嵌 `.appex`、執行檔、`com.apple.share-services`、文字、網址、圖片的 Activation Rule。
+
+這是一項**原生構件靜態測試**，不會操控 Sharesheet，也不會證明 SQLite 已收到資料；真機及 App 生命週期測試仍要單獨執行。
