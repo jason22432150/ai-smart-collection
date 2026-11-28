@@ -1,0 +1,41 @@
+name: Bootstrap deterministic npm lockfile
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: bootstrap-lockfile
+  cancel-in-progress: false
+jobs:
+  create-lockfile-branch:
+    if: github.repository == 'jason22432150/ai-smart-collection'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Skip if npm lockfile is already tracked
+        id: check
+        run: |
+          if git ls-files --error-unmatch package-lock.json >/dev/null 2>&1; then
+            echo 'skip=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'skip=false' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Generate lockfile without installing packages or running scripts
+        if: steps.check.outputs.skip == 'false'
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Create review branch with npm ci migration
+        if: steps.check.outputs.skip == 'false'
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout -b "chore/lockfile-bootstrap-${GITHUB_RUN_ID}"
+          sed -i 's/run: npm install --no-audit --no-fund/run: npm ci --no-audit --no-fund/' .github/workflows/ci.yml
+          rm .github/workflows/bootstrap-lockfile.yml
+          git add -A
+          git commit -m 'build: commit npm lockfile and switch CI to npm ci'
+          git push origin HEAD:refs/heads/chore/lockfile-bootstrap-${GITHUB_RUN_ID}
