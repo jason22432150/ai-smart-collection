@@ -1,0 +1,17 @@
+const fs = require('node:fs');
+const assert = require('node:assert/strict');
+const docker = fs.readFileSync('apps/api/Dockerfile', 'utf8');
+const compose = fs.readFileSync('infra/compose.yaml', 'utf8');
+const workflow = fs.readFileSync('.github/workflows/ci.yml', 'utf8');
+const ignore = fs.readFileSync('.dockerignore', 'utf8');
+
+assert.match(docker, /COPY package\.json package-lock\.json/);
+assert.match(docker, /npm ci --workspace @smart-collection\/api/);
+assert.doesNotMatch(docker, /\bnpm install\b/);
+assert.match(docker, /USER node/);
+assert.match(compose, /context:\s*\.\./);
+assert.match(compose, /dockerfile:\s*apps\/api\/Dockerfile/);
+assert.match(workflow, /docker build --file apps\/api\/Dockerfile \./);
+assert.match(ignore, /\*\*\/node_modules/);
+assert.match(ignore, /^\.env$/m);
+console.log('Docker uses workspace lockfile, root context, non-root runtime and safe build exclusions.');

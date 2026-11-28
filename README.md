@@ -12,7 +12,7 @@
 
 - `apps/mobile`：Expo SDK 58 + Expo Router + `expo-sharing` 的實驗性分享接收；以 SQLite 儲存待同步 URL；手動新增、同步、開啟來源頁面；Demo API Token 儲於 SecureStore。
 - `apps/api`：NestJS 的 `GET /health`、`GET /api/v1/bookmarks`、`POST /api/v1/bookmarks`，簡單 Demo Token Guard、PostgreSQL 儲存與 URL 去重。
-- `infra/compose.yaml`：PostgreSQL、Redis（供後續 Worker 使用）及 API。
+- `infra/compose.yaml`：PostgreSQL、Redis（供後續 Worker 使用）及 API；API image 以 Monorepo 根目錄及已提交的 `package-lock.json` 進行可重現建置。
 - `.github/workflows/ci.yml`：原始碼結構檢查、無相依單元測試、Node TypeScript 檢查、Expo 設定檢查及 API Docker Build。
 - `docs/m0-acceptance.md`：Android/iOS/離線驗收矩陣。
 
@@ -27,7 +27,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 1. `cp .env.example .env`：建立本機設定副本；**作用**：保留 Git 內公開的範本、不會提交你的私人密碼。然後修改 `.env` 中的 `POSTGRES_PASSWORD` 與 `DEMO_BEARER_TOKEN` 為長度足夠的隨機值。**不要沿用範例的佔位符。**
 2. `docker compose --env-file .env -f infra/compose.yaml up -d --build`：啟動 PostgreSQL、Redis 與 NestJS API；首次啟動會執行 `apps/api/db/001_init.sql` Migration。**作用**：產生本機 PoC 後端服務，不會部署到外網。
 3. `docker compose --env-file .env -f infra/compose.yaml ps`：檢查容器健康狀態；**作用**：確認 API 與 PostgreSQL 是否正常起來。
-4. `npm install`：安裝 Workspace/Expo/NestJS 的相依套件並產生 `package-lock.json`；**作用**：使 TypeScript 與 Expo 能編譯。**首次安裝後請把 lockfile 提交，以便後續 CI 改成 `npm ci`。**
+4. `npm ci`：根據已提交的 `package-lock.json` 安裝 Workspace 相依套件；**作用**：固定解析版本，且在 Manifest／Lockfile 不一致時拒絕安裝，避免開發機與 CI 不一致。
 5. `npm run typecheck`：執行 API 與 Mobile TypeScript 檢查；**作用**：提前發現型別或不相容套件錯誤。
 6. `npm run mobile:start`：啟動 Expo Metro；**作用**：供開發版手機 App 連線。Share Receiving 需要實際 Development Build，非 Expo Go。
 7. `npm run test:unit`：執行無外部相依的 URL 正規化與結構測試；**作用**：檢查去重及危險 URL 的基本防護。
@@ -36,7 +36,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 
 ## GitHub 設定
 
-建議建立**公開**的 `ai-smart-collection` 儲存庫，以 `main` 為預設分支；將本專案檔案提交後，`GitHub Actions` 會在 push / PR / 手動觸發。不要提交 `.env`、Token、API Key、憑證或真實使用者資料。公開專案的 PR 不能取得部署用 Secrets。
+已建立公開儲存庫 [`jason22432150/ai-smart-collection`](https://github.com/jason22432150/ai-smart-collection)，預設分支為 `main`；GitHub Actions 在 push / PR / 手動觸發。不要提交 `.env`、Token、API Key、憑證或真實使用者資料。公開專案的 PR 不能取得部署用 Secrets。
 
 已在 GitHub Actions 建立基礎與資料庫整合測試，成功狀態請查看 [Actions 頁面](https://github.com/jason22432150/ai-smart-collection/actions)。由於本機環境無法連接 npm Registry，CI 使用已提交的 `package-lock.json` 配合 `npm ci`，確保 Workspace 安裝可重現。API Dockerfile 尚使用獨立的 `npm install`，將於後續工程階段調整。
 
