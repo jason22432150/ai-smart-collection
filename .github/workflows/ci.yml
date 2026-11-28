@@ -57,7 +57,7 @@ jobs:
       - uses: actions/checkout@v6
       - name: Create local-only disposable test configuration
         run: |
-          printf 'POSTGRES_PASSWORD=ci_local_password_not_for_production_12345\nDEMO_BEARER_TOKEN=ci_local_test_only_bearer_token_0123456789\n' > .env
+          printf 'POSTGRES_PASSWORD=ci_local_password_not_for_production_12345\nDEMO_BEARER_TOKEN=ci_local_test_only_bearer_token_0123456789\nALLOW_DEMO_AUTH=true\n' > .env
       - name: Seed old PostgreSQL schema before migration 002
         run: bash scripts/ci/seed-legacy-postgres.sh
       - name: Launch API/PostgreSQL/Redis containers
