@@ -22,8 +22,8 @@ services:
     networks: [backend]
   api:
     build:
-      context: ../apps/api
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: apps/api/Dockerfile
     environment:
       PORT: 3000
       DATABASE_URL: postgres://smart_collection:${POSTGRES_PASSWORD}@postgres:5432/smart_collection

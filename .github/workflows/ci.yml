@@ -49,7 +49,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Docker build (does not deploy)
-        run: docker build --file apps/api/Dockerfile apps/api
+        run: docker build --file apps/api/Dockerfile .
   api-integration:
     name: NestJS + PostgreSQL E2E
     runs-on: ubuntu-latest

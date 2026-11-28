@@ -11,7 +11,8 @@
     "test:unit": "node --experimental-strip-types --test tests/url.test.cjs tests/share.test.mjs",
     "check:structure": "node scripts/check-structure.cjs",
     "check:security": "node scripts/check-security.cjs",
-    "check": "npm run check:structure && npm run check:security && npm run test:unit",
+    "check:docker": "node scripts/check-docker-lockfile.cjs",
+    "check": "npm run check:structure && npm run check:security && npm run check:docker && npm run test:unit",
     "typecheck": "npm run typecheck --workspace @smart-collection/api && npm run typecheck --workspace @smart-collection/mobile",
     "mobile:start": "npm run start --workspace @smart-collection/mobile",
     "api:dev": "npm run start:dev --workspace @smart-collection/api"
