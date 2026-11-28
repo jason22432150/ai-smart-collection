@@ -24,7 +24,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 
 ## 本機啟動（每個指令的原因）
 
-1. `cp .env.example .env`：建立本機設定副本；**作用**：保留 Git 內公開的範本、不會提交你的私人密碼。然後修改 `.env` 中的 `POSTGRES_PASSWORD` 與 `DEMO_BEARER_TOKEN` 為長度足夠的隨機值。**不要沿用範例的佔位符。**
+1. `cp .env.example .env`：建立本機設定副本；**作用**：保留 Git 內公開的範本、不會提交你的私人密碼。然後修改 `.env` 中的 `POSTGRES_PASSWORD` 與 `DEMO_BEARER_TOKEN` 為長度足夠的隨機值，並且**只在受信任的本機 PoC 將 `ALLOW_DEMO_AUTH=true`**。這是 Demo API 的明確啟用開關，預設關閉。**不要沿用範例的佔位符。**
 2. `docker compose --env-file .env -f infra/compose.yaml up -d --build`：啟動 PostgreSQL、Redis 與 NestJS API；全新資料卷會執行 `001_init.sql`，另由獨立 `migrate` 服務對新舊資料卷皆執行可重複的 `002_bookmark_requests.sql`。**作用**：產生本機 PoC 後端服務，不會部署到外網。
 3. `docker compose --env-file .env -f infra/compose.yaml ps`：檢查容器健康狀態；**作用**：確認 API 與 PostgreSQL 是否正常起來。
 4. `npm ci`：根據已提交的 `package-lock.json` 安裝 Workspace 相依套件；**作用**：固定解析版本，且在 Manifest／Lockfile 不一致時拒絕安裝，避免開發機與 CI 不一致。
@@ -68,3 +68,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 - [OpenAPI 3.1 規格](docs/api/openapi.m0.json)：記錄 Demo Bearer Token、健康檢查、收藏讀寫及 `clientRequestId` 的 409 衝突回應。
 - `npm run check:openapi`：在 CI 內檢查關鍵 API 方法、授權描述與規格中的 schema references，避免欄位描述缺漏；執行只讀取文件，不會啟動 API 或存取資料庫。
 - **注意**：M0 API 仍只適合可信環境 PoC；這份規格不代表 Email/Google/Apple 正式驗證已實作。
+
+## Demo API 啟動安全限制
+
+[規則與指令說明](docs/m0-demo-auth-safety.md)：必須明確設定 `ALLOW_DEMO_AUTH=true` 且 `NODE_ENV=development` 或 `test` 才能啟動 Demo 身分驗證；`production` 不允許啟動單一固定擁有者的 API。正式登入及 ACL 尚未實作。

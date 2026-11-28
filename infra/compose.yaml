@@ -38,6 +38,8 @@ services:
       dockerfile: apps/api/Dockerfile
     environment:
       PORT: 3000
+      NODE_ENV: development
+      ALLOW_DEMO_AUTH: ${ALLOW_DEMO_AUTH:-false}
       DATABASE_URL: postgres://smart_collection:${POSTGRES_PASSWORD}@postgres:5432/smart_collection
       DEMO_BEARER_TOKEN: ${DEMO_BEARER_TOKEN:?Set DEMO_BEARER_TOKEN in .env}
     depends_on:
