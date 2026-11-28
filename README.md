@@ -38,7 +38,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 
 建議建立**公開**的 `ai-smart-collection` 儲存庫，以 `main` 為預設分支；將本專案檔案提交後，`GitHub Actions` 會在 push / PR / 手動觸發。不要提交 `.env`、Token、API Key、憑證或真實使用者資料。公開專案的 PR 不能取得部署用 Secrets。
 
-目前 **沒有實際執行遠端 GitHub Actions**，因此 CI 通過與否尚待儲存庫建立後確認。`npm install` 因執行環境無法連上 npm Registry，尚未經本次環境實際驗證。首次成功產生 lockfile 後，須將 CI 中的 `npm install` 改為 `npm ci`。
+已在 GitHub Actions 建立基礎與資料庫整合測試，成功狀態請查看 [Actions 頁面](https://github.com/jason22432150/ai-smart-collection/actions)。由於本機環境無法連接 npm Registry，CI 暫使用 `npm install`，並提供 `workspace-package-lock` Artifact。審核並提交 Lockfile 後再切換至 `npm ci`，以確保相依版本可重現。
 
 ## 安全界線
 
@@ -48,3 +48,11 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 - Expo 分享接收仍為實驗性能力；官方註明 iOS 目前開啟主 App 的方式可能因平台政策變動。
 
 官方文件： [Expo Sharing](https://docs.expo.dev/versions/latest/sdk/sharing/) · [Expo Development Builds](https://docs.expo.dev/develop/development-builds/introduction/) · [GitHub Actions](https://docs.github.com/actions)
+## M0 CI 延伸驗證
+
+- 分享文字解析支援提取多個網址、移除追蹤參數及去重；避免將圖片的檔案 URI 誤認為網址。
+- `npm run test:unit`：Node 22 執行 7 項不依賴 Expo 原生環境的 URL／分享／同步傳輸測試。
+- `NestJS + PostgreSQL E2E`：以臨時 Docker Compose 環境驗證未授權、收藏新增、URL 去重、列表及不支援的 URL 拒絕；測試後自動移除容器。
+- 傳送 Demo Token 前會檢查 API 連線；非本機開發 API 必須使用 HTTPS。
+- `TypeScript / Expo config` 會產生 `workspace-package-lock` Artifact（目前尚未提交 Lockfile）。
+- GitHub CI 成功不等於 Android／iOS 分享接收已通過真機驗收；請依 `docs/m0-acceptance.md` 逐項記錄。
