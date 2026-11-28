@@ -38,7 +38,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 
 建議建立**公開**的 `ai-smart-collection` 儲存庫，以 `main` 為預設分支；將本專案檔案提交後，`GitHub Actions` 會在 push / PR / 手動觸發。不要提交 `.env`、Token、API Key、憑證或真實使用者資料。公開專案的 PR 不能取得部署用 Secrets。
 
-已在 GitHub Actions 建立基礎與資料庫整合測試，成功狀態請查看 [Actions 頁面](https://github.com/jason22432150/ai-smart-collection/actions)。由於本機環境無法連接 npm Registry，CI 暫使用 `npm install`，並提供 `workspace-package-lock` Artifact。審核並提交 Lockfile 後再切換至 `npm ci`，以確保相依版本可重現。
+已在 GitHub Actions 建立基礎與資料庫整合測試，成功狀態請查看 [Actions 頁面](https://github.com/jason22432150/ai-smart-collection/actions)。由於本機環境無法連接 npm Registry，CI 使用已提交的 `package-lock.json` 配合 `npm ci`，確保 Workspace 安裝可重現。API Dockerfile 尚使用獨立的 `npm install`，將於後續工程階段調整。
 
 ## 安全界線
 
@@ -54,5 +54,5 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 - `npm run test:unit`：Node 22 執行 7 項不依賴 Expo 原生環境的 URL／分享／同步傳輸測試。
 - `NestJS + PostgreSQL E2E`：以臨時 Docker Compose 環境驗證未授權、收藏新增、URL 去重、列表及不支援的 URL 拒絕；測試後自動移除容器。
 - 傳送 Demo Token 前會檢查 API 連線；非本機開發 API 必須使用 HTTPS。
-- `TypeScript / Expo config` 會產生 `workspace-package-lock` Artifact（目前尚未提交 Lockfile）。
+- `TypeScript / Expo config` 使用 `npm ci`，仍可產出 `workspace-package-lock` Artifact 作為比對證據。
 - GitHub CI 成功不等於 Android／iOS 分享接收已通過真機驗收；請依 `docs/m0-acceptance.md` 逐項記錄。
