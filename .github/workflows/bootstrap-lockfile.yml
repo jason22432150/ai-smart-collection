@@ -28,14 +28,12 @@ jobs:
       - name: Generate lockfile without installing packages or running scripts
         if: steps.check.outputs.skip == 'false'
         run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-      - name: Create review branch with npm ci migration
+      - name: Create review branch with generated lockfile
         if: steps.check.outputs.skip == 'false'
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git checkout -b "chore/lockfile-bootstrap-${GITHUB_RUN_ID}"
-          sed -i 's/run: npm install --no-audit --no-fund/run: npm ci --no-audit --no-fund/' .github/workflows/ci.yml
-          rm .github/workflows/bootstrap-lockfile.yml
-          git add -A
+          git add package-lock.json
           git commit -m 'build: commit npm lockfile and switch CI to npm ci'
           git push origin HEAD:refs/heads/chore/lockfile-bootstrap-${GITHUB_RUN_ID}
