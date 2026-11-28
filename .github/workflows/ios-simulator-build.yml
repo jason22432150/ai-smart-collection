@@ -5,6 +5,7 @@ on:
     paths:
       - 'apps/mobile/**'
       - '.github/workflows/ios-simulator-build.yml'
+      - 'scripts/verify_ios_share_extension.py'
       - 'package.json'
       - 'package-lock.json'
   workflow_dispatch:
@@ -57,6 +58,13 @@ jobs:
             -jobs 2 \
             CODE_SIGNING_ALLOWED=NO \
             build
+      - name: Verify compiled iOS Share Extension contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="$(find "$RUNNER_TEMP/ios-derived-data/Build/Products/Debug-iphonesimulator" -maxdepth 1 -type d -name '*.app' -print -quit)"
+          test -n "$APP"
+          python3 scripts/verify_ios_share_extension.py "$APP"
       - name: Package simulator app for inspection
         shell: bash
         run: |

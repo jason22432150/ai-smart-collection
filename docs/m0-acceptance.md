@@ -9,7 +9,10 @@
 - [ ] Demo Token 缺失或錯誤時 API 拒絕存取。
 - [ ] API 故障時只能顯示「本機已保存，待同步」。
 - [x] M0 基礎 GitHub Actions、TypeScript、Expo 設定與 Docker Build 通過（仍需留意未來更新造成的 CI 回歸）。
-- [ ] API Docker Image 與本地 Workspace 使用相同 Lockfile 且使用 root context（本次 CI 驗證中）。
+- [x] API Docker Image 使用根目錄 Workspace Lockfile、root build context 與 `npm ci`（PR #12、CI 已通過）。
+- [x] Android Debug APK 編譯成功，APK 分享宣告 CI 檢查通過（PR #13、#15）。
+- [x] iOS Simulator `.app` 成功建置，包含內嵌 Expo Share Extension（PR #14）。
+- [ ] iOS Simulator CI 自動驗證編譯後的 Share Extension 契約（PR #16 驗證中）。
 
 ## 尚未完成
 Email / Google / Apple 登入、影音／留言擷取、AI、好友、BYOK、正式授權及發布。
