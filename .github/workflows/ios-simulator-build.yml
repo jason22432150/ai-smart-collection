@@ -1,0 +1,73 @@
+name: iOS Simulator Development Build
+
+on:
+  pull_request:
+    paths:
+      - 'apps/mobile/**'
+      - '.github/workflows/ios-simulator-build.yml'
+      - 'package.json'
+      - 'package-lock.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-simulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios-simulator:
+    name: Expo CNG / iOS Simulator Debug
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      CI: '1'
+      EXPO_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Report Xcode version
+        run: xcodebuild -version
+      - name: Install pinned workspace dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Generate iOS project using Expo config plugins
+        working-directory: apps/mobile
+        run: npx expo prebuild --platform ios --non-interactive --clean
+      - name: Build for iOS Simulator without Apple credentials
+        shell: bash
+        working-directory: apps/mobile/ios
+        run: |
+          set -euo pipefail
+          PROJECT="$(find . -maxdepth 1 -type d -name '*.xcodeproj' -print -quit)"
+          test -n "$PROJECT"
+          SCHEME="$(basename "$PROJECT" .xcodeproj)"
+          test -d "$SCHEME.xcworkspace"
+          echo "Building $SCHEME.xcworkspace / $SCHEME for iOS Simulator"
+          xcodebuild \
+            -workspace "$SCHEME.xcworkspace" \
+            -scheme "$SCHEME" \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/ios-derived-data" \
+            -jobs 2 \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+      - name: Package simulator app for inspection
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="$(find "$RUNNER_TEMP/ios-derived-data/Build/Products/Debug-iphonesimulator" -maxdepth 1 -type d -name '*.app' -print -quit)"
+          test -n "$APP"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "$RUNNER_TEMP/ai-smart-collection-ios-simulator.zip"
+      - name: Upload simulator app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-smart-collection-ios-simulator
+          path: ${{ runner.temp }}/ai-smart-collection-ios-simulator.zip
+          retention-days: 3
+          if-no-files-found: error
