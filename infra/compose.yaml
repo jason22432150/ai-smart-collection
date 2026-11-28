@@ -15,6 +15,18 @@ services:
       timeout: 3s
       retries: 20
     networks: [backend]
+  migrate:
+    image: postgres:17-alpine
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - ../apps/api/db/002_bookmark_requests.sql:/migrations/002_bookmark_requests.sql:ro
+    entrypoint: ["/bin/sh", "-ec"]
+    command: ["psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/002_bookmark_requests.sql"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [backend]
   redis:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes"]
@@ -29,8 +41,8 @@ services:
       DATABASE_URL: postgres://smart_collection:${POSTGRES_PASSWORD}@postgres:5432/smart_collection
       DEMO_BEARER_TOKEN: ${DEMO_BEARER_TOKEN:?Set DEMO_BEARER_TOKEN in .env}
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     ports: [ "127.0.0.1:3000:3000" ]
     networks: [backend]
 networks:

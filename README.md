@@ -11,7 +11,7 @@
 ## 已有程式碼（M0）
 
 - `apps/mobile`：Expo SDK 58 + Expo Router + `expo-sharing` 的實驗性分享接收；以 SQLite 儲存待同步 URL；手動新增、同步、開啟來源頁面；Demo API Token 儲於 SecureStore。
-- `apps/api`：NestJS 的 `GET /health`、`GET /api/v1/bookmarks`、`POST /api/v1/bookmarks`，簡單 Demo Token Guard、PostgreSQL 儲存與 URL 去重。
+- `apps/api`：NestJS 的 `GET /health`、`GET /api/v1/bookmarks`、`POST /api/v1/bookmarks`，簡單 Demo Token Guard、PostgreSQL 儲存、URL 去重及 `(owner_id, clientRequestId)` 冪等契約。
 - `infra/compose.yaml`：PostgreSQL、Redis（供後續 Worker 使用）及 API；API image 以 Monorepo 根目錄及已提交的 `package-lock.json` 進行可重現建置。
 - `.github/workflows/ci.yml`：原始碼結構檢查、無相依單元測試、Node TypeScript 檢查、Expo 設定檢查及 API Docker Build。
 - `docs/m0-acceptance.md`：Android/iOS/離線驗收矩陣。
@@ -25,7 +25,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## 本機啟動（每個指令的原因）
 
 1. `cp .env.example .env`：建立本機設定副本；**作用**：保留 Git 內公開的範本、不會提交你的私人密碼。然後修改 `.env` 中的 `POSTGRES_PASSWORD` 與 `DEMO_BEARER_TOKEN` 為長度足夠的隨機值。**不要沿用範例的佔位符。**
-2. `docker compose --env-file .env -f infra/compose.yaml up -d --build`：啟動 PostgreSQL、Redis 與 NestJS API；首次啟動會執行 `apps/api/db/001_init.sql` Migration。**作用**：產生本機 PoC 後端服務，不會部署到外網。
+2. `docker compose --env-file .env -f infra/compose.yaml up -d --build`：啟動 PostgreSQL、Redis 與 NestJS API；全新資料卷會執行 `001_init.sql`，另由獨立 `migrate` 服務對新舊資料卷皆執行可重複的 `002_bookmark_requests.sql`。**作用**：產生本機 PoC 後端服務，不會部署到外網。
 3. `docker compose --env-file .env -f infra/compose.yaml ps`：檢查容器健康狀態；**作用**：確認 API 與 PostgreSQL 是否正常起來。
 4. `npm ci`：根據已提交的 `package-lock.json` 安裝 Workspace 相依套件；**作用**：固定解析版本，且在 Manifest／Lockfile 不一致時拒絕安裝，避免開發機與 CI 不一致。
 5. `npm run typecheck`：執行 API 與 Mobile TypeScript 檢查；**作用**：提前發現型別或不相容套件錯誤。

@@ -35,3 +35,38 @@ test('API/PostgreSQL E2E: auth/create/dedupe/list/invalid URL', {timeout: 90000}
   const invalid=await request('/api/v1/bookmarks',{method:'POST',headers,body:JSON.stringify({url:'file:///etc/passwd'})});
   assert.equal(invalid.status,400);
 });
+
+test('request ID is durable: repeat same ID is idempotent; different URL conflicts', {timeout:90000}, async()=>{
+  assert.ok(token?.length>=20);
+  await healthy();
+  const headers={'Content-Type':'application/json',Authorization:'Bearer '+token};
+  const id='request-id-' + (process.env.GITHUB_RUN_ID || Date.now());
+  const url='https://example.com/m0-idempotency?utm_source=ci';
+  const first=await request('/api/v1/bookmarks',{method:'POST',headers,body:JSON.stringify({url,clientRequestId:id})});
+  assert.equal(first.status,201);
+  const saved=await first.json();
+  assert.equal(saved.alreadySaved,false);
+  const again=await request('/api/v1/bookmarks',{method:'POST',headers,body:JSON.stringify({url:'https://example.com/m0-idempotency',clientRequestId:id})});
+  assert.equal(again.status,201);
+  const repeated=await again.json();
+  assert.equal(repeated.alreadySaved,true);
+  assert.equal(repeated.data.id,saved.data.id);
+  const clash=await request('/api/v1/bookmarks',{method:'POST',headers,body:JSON.stringify({url:'https://example.com/other-url',clientRequestId:id})});
+  assert.equal(clash.status,409);
+  for(const bad of ['', ' '.repeat(3),'x'.repeat(129),42]){
+    const res=await request('/api/v1/bookmarks',{method:'POST',headers,body:JSON.stringify({url:'https://example.com/another',clientRequestId:bad})});
+    assert.equal(res.status,400);
+  }
+});
+test('concurrent POST retries with same request ID return one durable bookmark', {timeout:90000}, async()=>{
+  const headers={'Content-Type':'application/json',Authorization:'Bearer '+token};
+  const requestId='parallel-' + (process.env.GITHUB_RUN_ID || Date.now());
+  const url='https://example.com/m0-parallel-'+encodeURIComponent(requestId);
+  const results=await Promise.all(Array.from({length:5},()=>request('/api/v1/bookmarks',{
+    method:'POST',headers,body:JSON.stringify({url,clientRequestId:requestId}),
+  })));
+  assert.ok(results.every(r=>r.status===201), 'parallel statuses: '+results.map(r=>r.status));
+  const payloads=await Promise.all(results.map(r=>r.json()));
+  assert.equal(new Set(payloads.map(p=>p.data?.id)).size,1);
+  assert.equal(payloads.filter(p=>p.alreadySaved===false).length,1);
+});
