@@ -19,3 +19,9 @@
 - 產生 APK 的 CI 成功只代表可建置與簽章格式檢查，不能當作真機驗收成功。
 
 官方參考：https://docs.expo.dev/guides/local-app-production/ 、https://docs.expo.dev/build-reference/apk/
+
+## 最新 main 產物
+
+每當 main 的 apps/mobile、Workspace package.json/package-lock.json 或 QA workflow 變動時，GitHub Actions 會重新建置獨立 QA APK。這是為了避免 QA 下載到舊 PR 的 App，漏掉已合併的新功能。純後端/文件變更則不觸發此資源較重的編譯。
+
+請在 GitHub Actions 查看 Android Standalone QA APK 的最新成功工作流程，下載對應 main Commit 的 Artifact。公開儲存庫的 APK 不含正式憑證，只適用於開發驗收。簽章可能隨建置變動，覆蓋安裝前先備份本機資料。
