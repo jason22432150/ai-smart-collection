@@ -21,8 +21,9 @@ services:
       PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
       - ../apps/api/db/002_bookmark_requests.sql:/migrations/002_bookmark_requests.sql:ro
+      - ../apps/api/db/003_auth_identity.sql:/migrations/003_auth_identity.sql:ro
     entrypoint: ["/bin/sh", "-ec"]
-    command: ["psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/002_bookmark_requests.sql"]
+    command: ["psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/002_bookmark_requests.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/003_auth_identity.sql"]
     depends_on:
       postgres:
         condition: service_healthy
