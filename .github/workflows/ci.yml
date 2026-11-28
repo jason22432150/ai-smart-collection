@@ -69,6 +69,8 @@ jobs:
         run: node --test tests/api.integration.test.cjs
       - name: Test AUTH-01 schema constraints in disposable PostgreSQL
         run: docker compose --env-file .env -f infra/compose.yaml exec -T postgres psql -U smart_collection -d smart_collection -v ON_ERROR_STOP=1 < tests/sql/auth_identity.smoke.sql
+      - name: AUTH-03 private refresh-session PostgreSQL integration tests
+        run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-session.integration.cjs
       - name: Reuse volume, rerun migration, verify retained API data
         env:
           DEMO_BEARER_TOKEN: ci_local_test_only_bearer_token_0123456789
