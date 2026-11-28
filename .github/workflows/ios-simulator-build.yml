@@ -6,6 +6,7 @@ on:
       - 'apps/mobile/**'
       - '.github/workflows/ios-simulator-build.yml'
       - 'scripts/verify_ios_share_extension.py'
+      - 'scripts/ci/ios-simulator-launch-smoke.sh'
       - 'package.json'
       - 'package-lock.json'
   workflow_dispatch:
@@ -65,6 +66,17 @@ jobs:
           APP="$(find "$RUNNER_TEMP/ios-derived-data/Build/Products/Debug-iphonesimulator" -maxdepth 1 -type d -name '*.app' -print -quit)"
           test -n "$APP"
           python3 scripts/verify_ios_share_extension.py "$APP"
+      - name: Install and launch app on iPhone Simulator
+        shell: bash
+        run: bash scripts/ci/ios-simulator-launch-smoke.sh
+      - name: Upload iPhone Simulator launch screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-smart-collection-ios-simulator-launch
+          path: ${{ runner.temp }}/ios-simulator-launch.png
+          retention-days: 3
+          if-no-files-found: warn
       - name: Package simulator app for inspection
         shell: bash
         run: |
