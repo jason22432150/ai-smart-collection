@@ -1,1 +1,50 @@
-# ai-smart-collection
+# AI Smart Collection（智慧收藏）
+
+> React Native + Expo / NestJS / PostgreSQL / Docker Compose — Milestone 0 開發骨架。
+>
+> **狀態：可供開發的 PoC 原始碼；尚未完成 Android/iOS 真機驗收、正式登入或 AI 分析。**
+
+## 產品目標
+
+從 Instagram、YouTube、Threads 等 App 的系統分享介面，可靠地收藏 URL；允許離線保存、恢復後同步、跳回原平台。後續依 [PRD v1.9.1](docs/PRD-v1.9.1.md) 加入文章／影音／留言 AI、每任務模型路由、好友指定分享、RAG 與查證。
+
+## 已有程式碼（M0）
+
+- `apps/mobile`：Expo SDK 58 + Expo Router + `expo-sharing` 的實驗性分享接收；以 SQLite 儲存待同步 URL；手動新增、同步、開啟來源頁面；Demo API Token 儲於 SecureStore。
+- `apps/api`：NestJS 的 `GET /health`、`GET /api/v1/bookmarks`、`POST /api/v1/bookmarks`，簡單 Demo Token Guard、PostgreSQL 儲存與 URL 去重。
+- `infra/compose.yaml`：PostgreSQL、Redis（供後續 Worker 使用）及 API。
+- `.github/workflows/ci.yml`：原始碼結構檢查、無相依單元測試、Node TypeScript 檢查、Expo 設定檢查及 API Docker Build。
+- `docs/m0-acceptance.md`：Android/iOS/離線驗收矩陣。
+
+**未完成**：正式 Email/Google/Apple 登入、好友、媒體持久化、AI 工作佇列、RAG、Credits、商店上架；Android/iOS 真機分享接收需要驗證。不能把 Demo Bearer Token 當正式認證。
+
+## 先決條件
+
+Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原生 Development Build。此專案不要使用 Expo Go 來驗收 Share Extension。
+
+## 本機啟動（每個指令的原因）
+
+1. `cp .env.example .env`：建立本機設定副本；**作用**：保留 Git 內公開的範本、不會提交你的私人密碼。然後修改 `.env` 中的 `POSTGRES_PASSWORD` 與 `DEMO_BEARER_TOKEN` 為長度足夠的隨機值。**不要沿用範例的佔位符。**
+2. `docker compose --env-file .env -f infra/compose.yaml up -d --build`：啟動 PostgreSQL、Redis 與 NestJS API；首次啟動會執行 `apps/api/db/001_init.sql` Migration。**作用**：產生本機 PoC 後端服務，不會部署到外網。
+3. `docker compose --env-file .env -f infra/compose.yaml ps`：檢查容器健康狀態；**作用**：確認 API 與 PostgreSQL 是否正常起來。
+4. `npm install`：安裝 Workspace/Expo/NestJS 的相依套件並產生 `package-lock.json`；**作用**：使 TypeScript 與 Expo 能編譯。**首次安裝後請把 lockfile 提交，以便後續 CI 改成 `npm ci`。**
+5. `npm run typecheck`：執行 API 與 Mobile TypeScript 檢查；**作用**：提前發現型別或不相容套件錯誤。
+6. `npm run mobile:start`：啟動 Expo Metro；**作用**：供開發版手機 App 連線。Share Receiving 需要實際 Development Build，非 Expo Go。
+7. `npm run test:unit`：執行無外部相依的 URL 正規化與結構測試；**作用**：檢查去重及危險 URL 的基本防護。
+
+如果 Android 模擬器使用 `localhost` 存取主機 API，可用 `http://10.0.2.2:3000` 作開發測試；實際手機需可到達的 HTTPS URL，**不要在公網上暴露 Demo API**。正式版必須以真正 Session/OIDC 取代 Demo Token，並通過完整授權測試。
+
+## GitHub 設定
+
+建議建立**公開**的 `ai-smart-collection` 儲存庫，以 `main` 為預設分支；將本專案檔案提交後，`GitHub Actions` 會在 push / PR / 手動觸發。不要提交 `.env`、Token、API Key、憑證或真實使用者資料。公開專案的 PR 不能取得部署用 Secrets。
+
+目前 **沒有實際執行遠端 GitHub Actions**，因此 CI 通過與否尚待儲存庫建立後確認。`npm install` 因執行環境無法連上 npm Registry，尚未經本次環境實際驗證。首次成功產生 lockfile 後，須將 CI 中的 `npm install` 改為 `npm ci`。
+
+## 安全界線
+
+- 首次收藏時只保存 URL，**不會主動去讀取外部網頁**；後續解析、AI、查證遵守各自使用者授權。
+- Demo Token 只用於受信任的本機網路／PoC，不是正式身份驗證。
+- 只有 HTTPS/HTTP URL 可收藏，禁止包含帳密的 URL；後端不使用此 URL 發起外部請求。
+- Expo 分享接收仍為實驗性能力；官方註明 iOS 目前開啟主 App 的方式可能因平台政策變動。
+
+官方文件： [Expo Sharing](https://docs.expo.dev/versions/latest/sdk/sharing/) · [Expo Development Builds](https://docs.expo.dev/develop/development-builds/introduction/) · [GitHub Actions](https://docs.github.com/actions)

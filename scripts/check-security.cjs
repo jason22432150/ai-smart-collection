@@ -1,0 +1,10 @@
+const fs=require('node:fs');
+const assert=require('node:assert/strict');
+const gitignore=fs.readFileSync('.gitignore','utf8');
+assert.match(gitignore,/^\.env$/m);
+assert.match(gitignore,/node_modules/);
+const config=JSON.parse(fs.readFileSync('apps/mobile/app.json','utf8'));
+assert.equal(config.expo.plugins.some(p=>Array.isArray(p)&&p[0]==='expo-sharing'),true);
+assert.equal(config.expo.plugins.some(p=>Array.isArray(p)&&p[0]==='expo-sharing'&&p[1]?.ios?.enabled===true),true);
+assert.equal(config.expo.plugins.some(p=>Array.isArray(p)&&p[0]==='expo-sharing'&&p[1]?.android?.enabled===true),true);
+console.log('Gitignore and native share config validated.');

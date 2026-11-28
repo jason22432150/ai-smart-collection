@@ -1,0 +1,17 @@
+name: 功能需求
+description: 追蹤 PRD 與 PoC 工作
+labels: [enhancement]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: 功能與目的
+      description: 請標明 PRD 章節與使用者價值
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 驗收條件
+    validations:
+      required: true

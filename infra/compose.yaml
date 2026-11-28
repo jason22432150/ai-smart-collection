@@ -1,0 +1,41 @@
+name: ai-smart-collection
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: smart_collection
+      POSTGRES_USER: smart_collection
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ../apps/api/db/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U smart_collection -d smart_collection"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [backend]
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [ "redis_data:/data" ]
+    networks: [backend]
+  api:
+    build:
+      context: ../apps/api
+      dockerfile: Dockerfile
+    environment:
+      PORT: 3000
+      DATABASE_URL: postgres://smart_collection:${POSTGRES_PASSWORD}@postgres:5432/smart_collection
+      DEMO_BEARER_TOKEN: ${DEMO_BEARER_TOKEN:?Set DEMO_BEARER_TOKEN in .env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports: [ "127.0.0.1:3000:3000" ]
+    networks: [backend]
+networks:
+  backend:
+    driver: bridge
+volumes:
+  postgres_data:
+  redis_data:

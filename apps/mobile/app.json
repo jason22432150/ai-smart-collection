@@ -1,0 +1,46 @@
+{
+  "expo": {
+    "name": "AI Smart Collection",
+    "slug": "ai-smart-collection",
+    "scheme": "aismartcollection",
+    "version": "0.0.1",
+    "orientation": "portrait",
+    "ios": {
+      "bundleIdentifier": "com.example.aismartcollection",
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.example.aismartcollection"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-sharing",
+        {
+          "ios": {
+            "enabled": true,
+            "activationRule": {
+              "supportsText": true,
+              "supportsWebUrlWithMaxCount": 1,
+              "supportsWebPageWithMaxCount": 1,
+              "supportsImageWithMaxCount": 5
+            }
+          },
+          "android": {
+            "enabled": true,
+            "singleShareMimeTypes": [
+              "text/plain",
+              "image/*"
+            ],
+            "multipleShareMimeTypes": [
+              "image/*"
+            ]
+          }
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
