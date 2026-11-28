@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { extractSharedWebUrls, normalizeSharedUrl } from '../apps/mobile/src/share-utils.ts';
-import { sendBookmark, validateApiBaseUrl } from '../apps/mobile/src/sync-client.ts';
+import { createSingleFlight, sendBookmark, validateApiBaseUrl } from '../apps/mobile/src/sync-client.ts';
 test('native text share extracts and deduplicates URLs', () => {
   assert.deepEqual(extractSharedWebUrls([
     {shareType:'text',value:'看看這篇（https://www.instagram.com/reel/abc/?utm_source=ig_web_copy_link）。'},
@@ -23,4 +23,32 @@ test('sync transport includes idempotency key and validates response', async () 
   assert.equal(await sendBookmark('https://api.example.com','test-token','https://example.com/a','local-id',http),'bookmark-id');
   assert.equal(JSON.parse(calls[0].options.body).clientRequestId,'local-id');
   assert.equal(calls[0].options.headers.Authorization,'Bearer test-token');
+});
+
+
+test('foreground and manual sync calls are single-flight and can retry after success', async () => {
+  let count = 0;
+  const worker = createSingleFlight(async () => {
+    count++;
+    await new Promise(resolve => setTimeout(resolve, 10));
+    return count;
+  });
+  const a = worker();
+  const b = worker();
+  assert.strictEqual(a, b);
+  assert.equal(await a, 1);
+  assert.equal(count, 1);
+  assert.equal(await worker(), 2);
+});
+
+test('single-flight resets after failed request (offline -> online)', async () => {
+  let count = 0;
+  const worker = createSingleFlight(async () => {
+    count++;
+    if (count === 1) throw new Error('offline');
+    return 'synced';
+  });
+  await assert.rejects(worker(), /offline/);
+  assert.equal(await worker(), 'synced');
+  assert.equal(count, 2);
 });

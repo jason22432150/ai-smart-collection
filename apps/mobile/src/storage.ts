@@ -1,7 +1,7 @@
 import * as SQLite from 'expo-sqlite';
 import { normalizeSharedUrl } from './share-utils';
 export { normalizeSharedUrl } from './share-utils';
-import { sendBookmark, validateApiBaseUrl } from './sync-client';
+import { createSingleFlight, sendBookmark, validateApiBaseUrl } from './sync-client';
 export interface PendingBookmark {
  id:string;canonicalUrl:string;originalUrl:string;
  state:'QUEUED'|'SYNCED';remoteId:string|null;errorMessage:string|null;createdAt:string;
@@ -32,7 +32,17 @@ export async function getApiUrl():Promise<string>{
  const row=await db.getFirstAsync<{value:string}>('SELECT value FROM app_settings WHERE name=?','apiUrl');
  return row?.value??'';
 }
-export async function syncQueued(apiUrl: string, token: string): Promise<{done:number;failed:number}> {
+/** Defaults OFF. User must opt in before foreground-only retry sends URLs to API. */
+export async function getForegroundAutoSyncEnabled():Promise<boolean>{
+ const db=await prepareStore();
+ const row=await db.getFirstAsync<{value:string}>('SELECT value FROM app_settings WHERE name=?','foregroundAutoSync');
+ return row?.value==='true';
+}
+export async function setForegroundAutoSyncEnabled(value:boolean):Promise<void>{
+ const db=await prepareStore();
+ await db.runAsync('INSERT INTO app_settings (name,value) VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value','foregroundAutoSync',value?'true':'false');
+}
+async function syncQueuedInternal(apiUrl: string, token: string): Promise<{done:number;failed:number}> {
   if(!apiUrl || !token) throw Error('請先設定 API URL 與 Demo Token');
   const baseUrl=validateApiBaseUrl(apiUrl);
   const db=await prepareStore();
@@ -50,3 +60,7 @@ export async function syncQueued(apiUrl: string, token: string): Promise<{done:n
   }
   return {done,failed};
 }
+
+
+// Calls from the manual button and foreground retry share one SQLite/network pass.
+export const syncQueued = createSingleFlight(syncQueuedInternal);
