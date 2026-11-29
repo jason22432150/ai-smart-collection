@@ -148,3 +148,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-04a OIDC 登入交易
 
 [State、Nonce 與 PKCE 基礎](docs/architecture/auth-04a-oidc-attempt.md)：一次性登入交易、用戶端綁定及固定 callback profile；尚未連線 Google／Apple 或開放登入端點。
+
+## AUTH-04b Google OIDC
+
+[Google 授權碼交換及 ID Token 驗證](docs/architecture/auth-04b-google-oidc.md)：固定 HTTPS 端點、RS256、Nonce、at_hash 及一次性 PKCE 交易。尚未開放正式登入。
