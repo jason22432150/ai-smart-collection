@@ -92,3 +92,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-02d 密碼重設內部核心
 
 [AUTH-02d 技術說明](docs/architecture/auth-02d-password-reset.md)：Email 綁定的一次性重設 Token、交易式 Argon2id 密碼更新與全部 Session 撤銷；與 Refresh 輪替共用帳號鎖。尚未提供對外郵件或登入 API。
+
+## AUTH-02e1 分散式限流核心
+
+[Redis 限流與安全政策](docs/architecture/auth-02e1-rate-limit.md)：內部 Lua 原子限流、IP/Subject/全域限制、重寄冷卻、HMAC key 與 Redis CI。尚未連接正式 Redis client 或 HTTP 路由。
