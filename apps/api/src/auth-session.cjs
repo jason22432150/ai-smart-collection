@@ -69,7 +69,7 @@ async function rotateRefreshSession(pool,oldToken,finalize=null){
     await client.query('BEGIN');
     await lockSessionOwner(client,oldHash);
     const found=await client.query(
-      "SELECT s.id,s.user_id,s.refresh_family_id,s.expires_at,s.revoked_at,s.device_label,u.status AS user_status,(s.expires_at<=clock_timestamp()) AS expired "+
+      "SELECT s.id,s.user_id,s.refresh_family_id,s.expires_at,s.revoked_at,s.device_label,u.status AS user_status,(s.expires_at<=clock_timestamp() OR (s.delivery_deadline IS NOT NULL AND s.delivery_confirmed_at IS NULL AND s.delivery_deadline<=clock_timestamp())) AS expired "+
       "FROM auth_sessions s JOIN auth_users u ON u.id=s.user_id "+
       "WHERE s.refresh_token_hash=$1 FOR UPDATE OF s",
       [oldHash]

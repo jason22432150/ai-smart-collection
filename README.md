@@ -140,3 +140,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-03c5a 原子 Token Pair 簽發
 
 [交易內 JWT 簽發](docs/architecture/auth-03c5a-token-issuance.md)：登入與 Refresh 在提交前完成簽發，失敗回滾；網路交付不確定性另行處理。
+
+## AUTH-03c5b 未確認交付 Session
+
+[首次使用確認與安全復原](docs/architecture/auth-03c5b-delivery.md)：新 Token Pair 5 分鐘確認期限、逾期拒絕及重播紀錄保留。未啟用公開 Auth API。
