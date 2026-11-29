@@ -180,3 +180,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## PRIVATE-02 本機管理工具
 
 [管理員 CLI 操作說明](docs/architecture/private-02-operator.md)：使用既有伺服器 Docker 權限管理邀請、帳號核准及停權，不額外開放管理 API。
+
+## Session 安全性補強
+
+重播撤銷不因單一稽核寫入失敗而回滾；保留固定警告供維護。Session 清理先鎖定帳號並保護未驗證 EMAIL 歷史紀錄。仍無公開 Auth API。

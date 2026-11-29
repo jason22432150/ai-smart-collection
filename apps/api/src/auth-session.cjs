@@ -82,9 +82,16 @@ async function rotateRefreshSession(pool,oldToken,finalize=null){
         "UPDATE auth_sessions SET revoked_at=COALESCE(revoked_at,NOW()) WHERE refresh_family_id=$1 AND user_id=$2",
         [row.refresh_family_id,row.user_id]
       );
-      await recordSecurityEvent(client,'REFRESH_REJECTED',row.user_id,row.refresh_family_id);
+      // Revocation is security-critical. A failed audit insert must not undo it.
+      // A savepoint also clears PostgreSQL's aborted-transaction state.
+      await client.query('SAVEPOINT refresh_rejected_audit');
+      let auditFailed=false;
+      try{await recordSecurityEvent(client,'REFRESH_REJECTED',row.user_id,row.refresh_family_id);}
+      catch{await client.query('ROLLBACK TO SAVEPOINT refresh_rejected_audit');auditFailed=true;}
+      await client.query('RELEASE SAVEPOINT refresh_rejected_audit');
       await client.query('COMMIT');
       committed=true; // Rejection must not roll back the family revocation.
+      if(auditFailed)process.emitWarning('refresh_rejection_audit_unavailable',{code:'AUTH_AUDIT_UNAVAILABLE'});
       throw new InvalidRefreshSessionError();
     }
     const newToken=issueSecret();
