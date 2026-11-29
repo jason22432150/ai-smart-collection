@@ -156,3 +156,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-04c Apple OIDC
 
 [Apple 授權交換與驗證](docs/architecture/auth-04c-apple-oidc.md)：ES256 Client Secret、RS256 ID Token、Nonce、固定 HTTPS 端點；Private Relay Email 不作帳號識別。未開放正式登入。
+
+## AUTH-04d 第三方帳號與 Session
+
+[Provider Subject 身分與原子登入](docs/architecture/auth-04d-oidc-login.md)：Google／Apple 獨立帳號、交易內簽發與稽核、不依 Email 自動連結。尚無公開登入端點。
