@@ -9,3 +9,5 @@
 - 郵件採純文字碼，不自動點擊連結，不把 token 放進 URL、日誌、HTTP response 或 CI artifacts。SMTP acceptance 不代表送達，超時或中斷亦不代表未送達；不盲目重試。
 - CI SMTP fixture 採 127.0.0.1 + OS 配發高位 port，不使用 root 或調整 Runner 系統權限；測試可信憑證、不受信憑證、禁止 plaintext fallback、模板及輸入。Redis 使用 disposable service container。全部憑證與帳密為 CI 臨時測試資料。
 - 後續加入非同步寄信編排、防帳號列舉、密碼封鎖清單、正式配置與 HTTP 限流。真實 SMTP 憑證僅在部署時透過安全環境配置，不提交 Git。
+
+- SMTP fixture 驗收依 MIME Content-Transfer-Encoding 解碼 UTF-8 純文字（Base64 / Quoted-Printable / 7bit / 8bit），核對唯一完整 Token、用途、期限及安全提示，而非直接比對傳輸編碼文字。此解析器僅限測試 fixture，不用於正式入站郵件。
