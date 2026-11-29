@@ -23,8 +23,9 @@ services:
       - ../apps/api/db/002_bookmark_requests.sql:/migrations/002_bookmark_requests.sql:ro
       - ../apps/api/db/003_auth_identity.sql:/migrations/003_auth_identity.sql:ro
       - ../apps/api/db/004_email_verification_target.sql:/migrations/004_email_verification_target.sql:ro
+      - ../apps/api/db/005_auth_mail_requests.sql:/migrations/005_auth_mail_requests.sql:ro
     entrypoint: ["/bin/sh", "-ec"]
-    command: ["psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/002_bookmark_requests.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/003_auth_identity.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/004_email_verification_target.sql"]
+    command: ["psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/002_bookmark_requests.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/003_auth_identity.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/004_email_verification_target.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/005_auth_mail_requests.sql"]
     depends_on:
       postgres:
         condition: service_healthy

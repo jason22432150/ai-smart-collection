@@ -100,3 +100,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-02e2 Redis 與 SMTP 內部傳輸層
 
 [傳輸層技術說明](docs/architecture/auth-02e2-transport-adapters.md)：固定版本的 Redis Client 與憑證驗證 SMTP、一次性郵件碼範本、真實 Redis 與本機 TLS SMTP CI。仍未提供對外 Auth API 或實際郵件工作佇列。
+
+## AUTH-02e3 非同步郵件請求核心
+
+[郵件佇列設計](docs/architecture/auth-02e3-mail-queue.md)：加密短期佇列、已知/未知 Email 統一請求、原子單次領取與不確定投遞不自動重試。尚未啟動正式 Worker 或公開路由。

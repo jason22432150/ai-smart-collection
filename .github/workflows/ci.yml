@@ -85,6 +85,8 @@ jobs:
         run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-password-reset.integration.cjs
       - name: AUTH-02e1 real Redis distributed rate limit integration tests
         run: node tests/auth-rate-limit.redis.integration.cjs
+      - name: AUTH-02e3 encrypted async mail queue PostgreSQL integration tests
+        run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-mail-queue.integration.cjs
       - name: Reuse volume, rerun migration, verify retained API data
         env:
           DEMO_BEARER_TOKEN: ci_local_test_only_bearer_token_0123456789
