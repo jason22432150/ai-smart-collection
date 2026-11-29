@@ -102,3 +102,35 @@ jobs:
       - name: Cleanup disposable integration containers
         if: always()
         run: docker compose --env-file .env -f infra/compose.yaml down -v --remove-orphans
+  auth-transport:
+    name: AUTH Redis + TLS SMTP integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Install committed workspace lockfile
+        run: npm ci --workspace @smart-collection/api --include-workspace-root --no-audit --no-fund
+      - name: Real Redis adapter
+        env:
+          AUTH_TEST_REDIS_URL: redis://127.0.0.1:6379
+        run: node tests/auth-redis-adapter.integration.cjs
+      - name: Generate disposable TLS test certificates and test SMTP
+        run: |
+          d="$(mktemp -d)"
+          trap 'rm -rf "$d"' EXIT
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout "$d/key.pem" -out "$d/cert.pem" 2>/dev/null
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout "$d/untrusted-key.pem" -out "$d/untrusted-cert.pem" 2>/dev/null
+          NODE_EXTRA_CA_CERTS="$d/cert.pem" AUTH_TEST_TLS_KEY="$d/key.pem" AUTH_TEST_TLS_CERT="$d/cert.pem" AUTH_TEST_UNTRUSTED_KEY="$d/untrusted-key.pem" AUTH_TEST_UNTRUSTED_CERT="$d/untrusted-cert.pem" node tests/auth-mailer.integration.cjs

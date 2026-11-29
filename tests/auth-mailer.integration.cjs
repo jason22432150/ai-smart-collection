@@ -8,7 +8,7 @@ const {once}=require('node:events');
 const {createAuthMailer,AuthMailDeliveryError}=require('../apps/api/src/auth-mailer.cjs');
 const token='A'.repeat(43);
 const envelope={targetEmail:'fixture@example.test',token,expiresAt:new Date(Date.now()+900000).toISOString()};
-const config={host:'localhost',port:465,user:'ci-only',password:'ci-only-password',from:'sender@example.test'};
+const config={host:'localhost',mode:'implicit',user:'ci-only',password:'ci-only-password',from:'sender@example.test'};
 function fakeSmtp(socket,messages){
   let buffer='',data=false,body='',authed=false;
   socket.setEncoding('utf8');socket.on('error',()=>{});
@@ -28,15 +28,15 @@ function fakeSmtp(socket,messages){
     }
   });
 }
-async function listen(server,port){server.listen(port);await once(server,'listening');}
+async function listen(server){server.listen(0,'127.0.0.1');await once(server,'listening');return server.address().port;}
 async function close(server){await new Promise(resolve=>server.close(resolve));}
 async function main(){
   const messages=[];
   const trusted=tls.createServer({key:fs.readFileSync(process.env.AUTH_TEST_TLS_KEY),cert:fs.readFileSync(process.env.AUTH_TEST_TLS_CERT)},s=>fakeSmtp(s,messages));
   trusted.on('tlsClientError',()=>{});
-  await listen(trusted,465);
+  const trustedPort=await listen(trusted);
   try{
-    const mailer=createAuthMailer(config);
+    const mailer=createAuthMailer({...config,port:trustedPort});
     assert.deepEqual(await mailer.send('EMAIL_VERIFY',envelope),{accepted:true});
     assert.deepEqual(await mailer.send('PASSWORD_RESET',envelope),{accepted:true});
     assert.equal(messages.length,2);
@@ -44,21 +44,22 @@ async function main(){
     await assert.rejects(mailer.send('UNKNOWN',envelope),TypeError);
     await assert.rejects(mailer.send('EMAIL_VERIFY',{...envelope,targetEmail:'fixture@example.test\r\nBcc:bad@example.test'}),TypeError);
     await assert.rejects(mailer.send('EMAIL_VERIFY',{...envelope,expiresAt:new Date(0).toISOString()}),TypeError);
-    assert.throws(()=>createAuthMailer({...config,port:25}),TypeError);
+    assert.throws(()=>createAuthMailer({...config,port:25,mode:undefined}),TypeError);
+    assert.throws(()=>createAuthMailer({...config,port:trustedPort,mode:'plaintext'}),TypeError);
     assert.equal(messages.length,2);
   }finally{await close(trusted);}
   const untrusted=tls.createServer({key:fs.readFileSync(process.env.AUTH_TEST_UNTRUSTED_KEY),cert:fs.readFileSync(process.env.AUTH_TEST_UNTRUSTED_CERT)},s=>fakeSmtp(s,messages));
   untrusted.on('tlsClientError',()=>{});
-  await listen(untrusted,465);
-  try{await assert.rejects(createAuthMailer(config).send('EMAIL_VERIFY',envelope),AuthMailDeliveryError);}finally{await close(untrusted);}
+  const untrustedPort=await listen(untrusted);
+  try{await assert.rejects(createAuthMailer({...config,port:untrustedPort}).send('EMAIL_VERIFY',envelope),AuthMailDeliveryError);}finally{await close(untrusted);}
   assert.equal(messages.length,2);
   let sentAuth=false;
   const plaintext=net.createServer(s=>{
     s.setEncoding('utf8');s.on('error',()=>{});s.write('220 localhost fixture\r\n');
     s.on('data',chunk=>{if(/AUTH /i.test(chunk))sentAuth=true;if(/EHLO /i.test(chunk))s.write('250 localhost\r\n');else if(/STARTTLS/i.test(chunk))s.write('454 unavailable\r\n');else if(/QUIT/i.test(chunk))s.end('221 bye\r\n');});
   });
-  await listen(plaintext,587);
-  try{await assert.rejects(createAuthMailer({...config,port:587}).send('PASSWORD_RESET',envelope),AuthMailDeliveryError);}finally{await close(plaintext);}
+  const plaintextPort=await listen(plaintext);
+  try{await assert.rejects(createAuthMailer({...config,port:plaintextPort,mode:'starttls'}).send('PASSWORD_RESET',envelope),AuthMailDeliveryError);}finally{await close(plaintext);}
   assert.equal(sentAuth,false);
   console.log('AUTH-02e2 SMTP adapter PASS: TLS trust, purpose-bound templates, input validation, no plaintext fallback.');
 }

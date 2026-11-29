@@ -96,3 +96,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-02e1 分散式限流核心
 
 [Redis 限流與安全政策](docs/architecture/auth-02e1-rate-limit.md)：內部 Lua 原子限流、IP/Subject/全域限制、重寄冷卻、HMAC key 與 Redis CI。尚未連接正式 Redis client 或 HTTP 路由。
+
+## AUTH-02e2 Redis 與 SMTP 內部傳輸層
+
+[傳輸層技術說明](docs/architecture/auth-02e2-transport-adapters.md)：固定版本的 Redis Client 與憑證驗證 SMTP、一次性郵件碼範本、真實 Redis 與本機 TLS SMTP CI。仍未提供對外 Auth API 或實際郵件工作佇列。

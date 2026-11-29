@@ -11,14 +11,14 @@ const templates=Object.freeze({
   PASSWORD_RESET:Object.freeze({subject:'AI 智慧收藏：重設密碼',intro:'請在 AI 智慧收藏 App 輸入以下重設碼，並設定新密碼。'})
 });
 function createAuthMailer(config={}){
-  const {host,port=465,user,password,from}=config;
+  const {host,port=465,user,password,from,mode=port===465?'implicit':port===587?'starttls':null}=config;
   if(typeof host!=='string'||host.length>253||isIP(host)||!host.split('.').every(x=>/^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(x))||
-     ![465,587].includes(port)||typeof user!=='string'||!user||user.length>512||/[\r\n\0]/.test(user)||
+     !Number.isInteger(port)||port<1||port>65535||!['implicit','starttls'].includes(mode)||typeof user!=='string'||!user||user.length>512||/[\r\n\0]/.test(user)||
      typeof password!=='string'||!password||password.length>4096||/[\r\n\0]/.test(password))throw new TypeError('invalid_auth_smtp_configuration');
   let sender;
   try{sender=normalizeEmail(from);}catch{throw new TypeError('invalid_auth_smtp_configuration');}
   const transport=nodemailer.createTransport({
-    host,port,secure:port===465,requireTLS:port===587,
+    host,port,secure:mode==='implicit',requireTLS:mode==='starttls',
     auth:{user,pass:password},tls:{servername:host,minVersion:'TLSv1.2',rejectUnauthorized:true},
     pool:false,connectionTimeout:5000,greetingTimeout:5000,socketTimeout:10000,
     disableFileAccess:true,disableUrlAccess:true,logger:false,debug:false
@@ -44,8 +44,7 @@ function createAuthMailer(config={}){
           subject:t.subject,
           text:t.intro+'\n\n'+envelope.token+'\n\n有效期限（UTC）：'+new Date(expiry).toISOString()+
             '\n請勿將驗證碼分享給他人。如果不是你提出的要求，請忽略此郵件。\n',
-          disableFileAccess:true,disableUrlAccess:true,
-          signal:AbortSignal.timeout(15000)
+          disableFileAccess:true,disableUrlAccess:true
         });
         if(!Array.isArray(info.accepted)||info.accepted.length!==1||info.accepted[0]!==to||
            !Array.isArray(info.rejected)||info.rejected.length!==0)throw new AuthMailDeliveryError();
