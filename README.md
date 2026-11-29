@@ -112,3 +112,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-03a 原子 Email 登入核心
 
 [登入交易設計](docs/architecture/auth-03a-atomic-email-session.md)：先限流與 Argon2id，再以帳號鎖重新核對密碼雜湊並原子發放 Refresh Session；仍無公開 Auth API。
+
+## AUTH-03b Access Token 核心
+
+[JWT 與 Session 驗證設計](docs/architecture/auth-03b-access-token.md)：ES256 短效 JWT、固定 issuer/audience、金鑰輪替與每次資料庫 Session 活性檢查。仍未啟用公開 Auth API。
