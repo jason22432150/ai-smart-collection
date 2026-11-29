@@ -25,6 +25,8 @@ jobs:
       - run: npm run check
       - name: AUTH-02a email verification token unit tests
         run: node --test tests/auth-email-verification.unit.test.cjs
+      - name: AUTH-02e1 rate limit unit tests
+        run: node --test tests/auth-rate-limit.unit.test.cjs
   typecheck:
     name: TypeScript / Expo config
     runs-on: ubuntu-latest
@@ -81,6 +83,8 @@ jobs:
         run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-email-activation.integration.cjs
       - name: AUTH-02d password reset and concurrent session revocation PostgreSQL tests
         run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-password-reset.integration.cjs
+      - name: AUTH-02e1 real Redis distributed rate limit integration tests
+        run: node tests/auth-rate-limit.redis.integration.cjs
       - name: Reuse volume, rerun migration, verify retained API data
         env:
           DEMO_BEARER_TOKEN: ci_local_test_only_bearer_token_0123456789
