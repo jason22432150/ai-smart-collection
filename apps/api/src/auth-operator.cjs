@@ -1,0 +1,59 @@
+'use strict';
+// Local trusted operator CLI. Docker/host access is the administrative boundary.
+const {Pool}=require('pg');
+const {issueInvitation,revokeInvitation}=require('./auth-invitations.cjs');
+const {approveAccount,suspendAccount}=require('./auth-admission.cjs');
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const HELP='Commands: invite EMAIL|GOOGLE address [ttlSeconds]; invitations [limit] [afterUUID]; users [limit] [afterUUID]; revoke-invite UUID; approve UUID; suspend UUID';
+class UsageError extends Error{constructor(){super('invalid_command');}}
+function parse(args){
+ const [command,...rest]=args;
+ if(command==='help'||command==='--help'||args.length===0){if(rest.length)throw new UsageError();return {command:'help'};}
+ if(command==='invite'&&(rest.length===2||rest.length===3)&&['EMAIL','GOOGLE'].includes(rest[0])){
+   const ttl=rest[2]===undefined?86400:Number(rest[2]);
+   if(!Number.isSafeInteger(ttl)||ttl<60||ttl>604800||(rest[2]!==undefined&&!/^\d+$/.test(rest[2])))throw new UsageError();
+   return {command,provider:rest[0],email:rest[1],ttl};
+ }
+ if(['users','invitations'].includes(command)&&rest.length<=2){
+   const limit=rest[0]===undefined?50:Number(rest[0]),after=rest[1]??null;
+   if(!Number.isSafeInteger(limit)||limit<1||limit>100||(rest[0]!==undefined&&!/^\d+$/.test(rest[0]))||(after!==null&&!UUID.test(after)))throw new UsageError();
+   return {command,limit,after};
+ }
+ if(['approve','suspend','revoke-invite'].includes(command)&&rest.length===1&&UUID.test(rest[0]))return {command,id:rest[0]};
+ throw new UsageError();
+}
+async function execute(pool,cmd){
+ switch(cmd.command){
+ case 'invite':return issueInvitation(pool,{provider:cmd.provider,email:cmd.email},{ttlSeconds:cmd.ttl});
+ case 'approve':return approveAccount(pool,cmd.id);
+ case 'suspend':return suspendAccount(pool,cmd.id);
+ case 'revoke-invite':return revokeInvitation(pool,cmd.id);
+ case 'users':
+ case 'invitations':{
+   const sql=cmd.command==='users'?
+     "SELECT u.id,u.username,u.status,u.admission_status,u.created_at,ARRAY(SELECT DISTINCT i.provider FROM auth_identities i WHERE i.user_id=u.id AND i.provider IN ('EMAIL','GOOGLE') ORDER BY i.provider) AS providers FROM auth_users u WHERE ($1::uuid IS NULL OR u.id>$1) ORDER BY u.id LIMIT $2":
+     "SELECT id,provider,target_email::text AS email,expires_at,redeemed_user_id,CASE WHEN consumed_at IS NOT NULL THEN 'CONSUMED' WHEN revoked_at IS NOT NULL THEN 'REVOKED' WHEN expires_at<=clock_timestamp() THEN 'EXPIRED' ELSE 'PENDING' END AS status FROM auth_invitations WHERE ($1::uuid IS NULL OR id>$1) ORDER BY id LIMIT $2";
+   const result=await pool.query(sql,[cmd.after,cmd.limit+1]);
+   const items=result.rows.slice(0,cmd.limit);
+   return {items,nextCursor:result.rows.length>cmd.limit?items.at(-1).id:null};
+ }
+ default:throw new UsageError();
+ }
+}
+async function main(){
+ let pool;
+ try{
+   const cmd=parse(process.argv.slice(2));
+   if(cmd.command==='help'){process.stdout.write(HELP+'\n');return;}
+   // Explicit opt-in helps avoid accidental invocation from a service process.
+   if(process.env.AUTH_OPERATOR_LOCAL!=='1'||!process.env.DATABASE_URL)throw new UsageError();
+   pool=new Pool({connectionString:process.env.DATABASE_URL,max:1,connectionTimeoutMillis:3000,statement_timeout:5000,lock_timeout:2000,query_timeout:8000});
+   const result=await execute(pool,cmd);
+   process.stdout.write(JSON.stringify(result)+'\n');
+ }catch(e){
+   const rejected=e instanceof UsageError||['AdmissionRejectedError','InvitationRejectedError'].includes(e?.name);
+   process.stderr.write(rejected?'operator_rejected\n':'operator_unavailable\n');process.exitCode=rejected?2:1;
+ }finally{if(pool)await pool.end();}
+}
+if(require.main===module)main().catch(()=>{process.stderr.write('operator_unavailable\n');process.exitCode=1;});
+module.exports={parse,execute};
