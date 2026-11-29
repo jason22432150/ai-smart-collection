@@ -111,6 +111,8 @@ jobs:
         run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-oidc-attempt.integration.cjs
       - name: AUTH-04b Google OIDC exchange and signature integration tests
         run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-google-oidc.integration.cjs
+      - name: AUTH-04c Apple OIDC client secret and identity verification integration tests
+        run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-apple-oidc.integration.cjs
       - name: Reuse volume, rerun migration, verify retained API data
         env:
           DEMO_BEARER_TOKEN: ci_local_test_only_bearer_token_0123456789
