@@ -25,7 +25,8 @@ RUN npm run build --workspace @smart-collection/api \
  && cp apps/api/src/auth-access-token.cjs apps/api/dist/auth-access-token.cjs \
  && cp apps/api/src/auth-session-manager.cjs apps/api/dist/auth-session-manager.cjs \
  && cp apps/api/src/auth-security-events.cjs apps/api/dist/auth-security-events.cjs \
- && cp apps/api/src/auth-retention.cjs apps/api/dist/auth-retention.cjs
+ && cp apps/api/src/auth-retention.cjs apps/api/dist/auth-retention.cjs \
+ && cp apps/api/src/auth-oidc-attempt.cjs apps/api/dist/auth-oidc-attempt.cjs
 
 FROM node:22-alpine AS runtime
 ENV NODE_ENV=production
