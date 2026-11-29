@@ -48,8 +48,8 @@ async function jsonRequest(fetcher,url,options={}){
     throw new GoogleOidcUnavailableError();
   }finally{if(reader)reader.releaseLock();}
 }
-function createGoogleOidcService({attempts,profileId,clientId,clientSecret,redirectUri,fetcher=globalThis.fetch}={}){
-  if(!attempts||typeof attempts.begin!=='function'||typeof attempts.consume!=='function'||
+function createGoogleOidcService({attempts,profileId,clientId,clientSecret,redirectUri,purpose='LOGIN',fetcher=globalThis.fetch}={}){
+  if(!['LOGIN','LINK_GOOGLE'].includes(purpose)||!attempts||typeof attempts.begin!=='function'||typeof attempts.consume!=='function'||
     typeof profileId!=='string'||!(/^[a-z0-9_-]{1,64}$/).test(profileId)||
     !safeString(clientId,255)||!clientId.endsWith('.apps.googleusercontent.com')||
     !safeString(clientSecret,512)||typeof fetcher!=='function'||typeof redirectUri!=='string'||redirectUri.length>1024)
@@ -84,18 +84,19 @@ function createGoogleOidcService({attempts,profileId,clientId,clientSecret,redir
     return loading;
   }
   function matched(a){
-    return a?.provider==='GOOGLE'&&a.profileId===profileId&&a.clientId===clientId&&a.redirectUri===redirectUri;
+    return a?.provider==='GOOGLE'&&a.purpose===purpose&&a.profileId===profileId&&a.clientId===clientId&&a.redirectUri===redirectUri;
   }
   async function begin(input){
-    const a=await attempts.begin({profileId,clientBinding:input?.clientBinding,clientIp:input?.clientIp});
+    const a=await attempts.begin({profileId,purpose,clientBinding:input?.clientBinding,clientIp:input?.clientIp});
     if(!matched(a)||!safeString(a.state,43)||!safeString(a.nonce,43)||a.pkce?.method!=='S256'||!safeString(a.pkce.challenge,43))throw new GoogleOidcUnavailableError();
     const url=new URL(AUTH);
     url.search=new URLSearchParams({client_id:clientId,redirect_uri:redirectUri,response_type:'code',scope:'openid email',state:a.state,nonce:a.nonce,code_challenge:a.pkce.challenge,code_challenge_method:'S256',access_type:'online'}).toString();
+    if(purpose==='LINK_GOOGLE')url.searchParams.set('prompt','select_account');
     return Object.freeze({authorizationUrl:url.href,expiresAt:a.expiresAt});
   }
   async function complete(input){
     if(!safeString(input?.code,4096))throw new GoogleOidcRejectedError();
-    const a=await attempts.consume({profileId,state:input?.state,clientBinding:input?.clientBinding,clientIp:input?.clientIp});
+    const a=await attempts.consume({profileId,purpose,state:input?.state,clientBinding:input?.clientBinding,clientIp:input?.clientIp});
     if(!matched(a)||!safeString(a.expectedNonce,43)||!safeString(a.codeVerifier,43))throw new GoogleOidcUnavailableError();
     const data=await jsonRequest(fetcher,TOKEN,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded',accept:'application/json'},
       body:new URLSearchParams({grant_type:'authorization_code',code:input.code,client_id:clientId,client_secret:clientSecret,redirect_uri:redirectUri,code_verifier:a.codeVerifier}).toString()});
@@ -128,6 +129,6 @@ function createGoogleOidcService({attempts,profileId,clientId,clientSecret,redir
     }
     return Object.freeze({provider:'GOOGLE',subject:payload.sub,verifiedEmail});
   }
-  return Object.freeze({begin,complete});
+  return Object.freeze({purpose,begin,complete});
 }
 module.exports={createGoogleOidcService,GoogleOidcRejectedError,GoogleOidcUnavailableError};

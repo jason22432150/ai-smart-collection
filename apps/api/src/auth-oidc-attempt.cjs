@@ -1,5 +1,5 @@
 'use strict';
-// AUTH-04a login-only state machine. No provider HTTP, token verification or linking.
+// Purpose-separated OIDC state machine; no provider HTTP or identity mutation.
 const {randomBytes,createHash,createHmac}=require('node:crypto');
 const TOKEN=/^[A-Za-z0-9_-]{43}$/;
 const PROFILE=/^[a-z0-9_-]{1,64}$/;
@@ -19,12 +19,12 @@ function createOidcAttemptService({pool,limiter,secret,profiles}={}){
   const key=Buffer.from(secret),configured=new Map();
   for(const item of profiles){
     if(!item||typeof item.id!=='string'||!PROFILE.test(item.id)||configured.has(item.id)||
-       item.provider!=='GOOGLE'||typeof item.clientId!=='string'||item.clientId.length<1||item.clientId.length>255||
+       item.provider!=='GOOGLE'||!['LOGIN','LINK_GOOGLE'].includes(item.purpose??'LOGIN')||typeof item.clientId!=='string'||item.clientId.length<1||item.clientId.length>255||
        !/^[A-Za-z0-9._-]+$/.test(item.clientId)||typeof item.redirectUri!=='string'||item.redirectUri.length>1024)throw configError();
     let uri;try{uri=new URL(item.redirectUri);}catch{throw configError();}
     // Initial backend callback profile only. Native custom-scheme flows are separate.
     if(uri.protocol!=='https:'||uri.username||uri.password||uri.hash||uri.search||uri.href!==item.redirectUri)throw configError();
-    const p=Object.freeze({id:item.id,provider:item.provider,clientId:item.clientId,redirectUri:item.redirectUri});
+    const p=Object.freeze({id:item.id,provider:item.provider,clientId:item.clientId,redirectUri:item.redirectUri,purpose:item.purpose??'LOGIN'});
     configured.set(p.id,Object.freeze({...p,configHash:createHmac('sha256',key).update(JSON.stringify(p)).digest('hex')}));
   }
   const derive=(kind,p,state)=>createHmac('sha256',key).update(JSON.stringify(['oidc-attempt-v1',kind,p.configHash,state])).digest('base64url');
@@ -37,7 +37,8 @@ function createOidcAttemptService({pool,limiter,secret,profiles}={}){
   }
   function profile(input){
     if(typeof input?.profileId!=='string'||!PROFILE.test(input.profileId))return null;
-    return configured.get(input.profileId)??null;
+    const p=configured.get(input.profileId);
+    return p&&p.purpose===(input.purpose??'LOGIN')?p:null;
   }
   async function begin(input){
     const p=profile(input),binding=input?.clientBinding;
@@ -62,7 +63,7 @@ function createOidcAttemptService({pool,limiter,secret,profiles}={}){
       await client.query('COMMIT');
       const nonce=derive('nonce',p,state);
       const pkce=Object.freeze({method:'S256',challenge:createHash('sha256').update(derive('pkce',p,state),'ascii').digest('base64url')});
-      return Object.freeze({provider:p.provider,profileId:p.id,clientId:p.clientId,redirectUri:p.redirectUri,state,nonce,pkce,expiresAt:new Date(created.rows[0].expires_at).toISOString()});
+      return Object.freeze({provider:p.provider,purpose:p.purpose,profileId:p.id,clientId:p.clientId,redirectUri:p.redirectUri,state,nonce,pkce,expiresAt:new Date(created.rows[0].expires_at).toISOString()});
     }catch(e){if(client){try{await client.query('ROLLBACK');}catch{}}throw new OidcAttemptUnavailableError();}
     finally{if(client)client.release();}
   }
@@ -79,7 +80,7 @@ function createOidcAttemptService({pool,limiter,secret,profiles}={}){
     }catch{throw new OidcAttemptUnavailableError();}
     if(result.rowCount!==1)throw new OidcAttemptRejectedError();
     // Trusted server-side exchange only. Never return the verifier to a public client.
-    return Object.freeze({provider:p.provider,profileId:p.id,clientId:p.clientId,redirectUri:p.redirectUri,expectedNonce:derive('nonce',p,state),codeVerifier:derive('pkce',p,state)});
+    return Object.freeze({provider:p.provider,purpose:p.purpose,profileId:p.id,clientId:p.clientId,redirectUri:p.redirectUri,expectedNonce:derive('nonce',p,state),codeVerifier:derive('pkce',p,state)});
   }
   return Object.freeze({begin,consume});
 }

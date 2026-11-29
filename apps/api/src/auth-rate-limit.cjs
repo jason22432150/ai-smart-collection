@@ -5,6 +5,8 @@ const {isIP}=require('node:net');
 const MINUTE=60000;
 const HOUR=60*MINUTE;
 const policies=Object.freeze({
+  googleLinkBegin:Object.freeze({ip:[20,15*MINUTE],subject:[5,15*MINUTE],global:[120,MINUTE]}),
+  googleLinkComplete:Object.freeze({ip:[20,15*MINUTE],subject:[5,15*MINUTE],global:[120,MINUTE]}),
   reauthEmail:Object.freeze({ip:[20,15*MINUTE],subject:[5,15*MINUTE],global:[120,MINUTE]}),
   inviteEmailRequest:Object.freeze({ip:[10,HOUR],subject:[5,HOUR],global:[120,MINUTE],cooldown:[1,MINUTE]}),
   inviteEmailActivate:Object.freeze({ip:[20,15*MINUTE],subject:[5,15*MINUTE],global:[120,MINUTE]}),

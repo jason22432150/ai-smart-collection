@@ -188,3 +188,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-04e1 帳號連結重新驗證
 
 [短效一次性授權](docs/architecture/auth-04e1-reauth.md)：現有 Email 密碼重新驗證、Session 綁定、5 分鐘期限；Google 實際連結尚待實作。
+
+## AUTH-04e2 Google 帳號連結
+
+[顯式 Google 身分連結](docs/architecture/auth-04e2-google-link.md)：獨立 OAuth 用途、一次性重新驗證、同帳號綁定、交易式稽核及舊 Session 撤銷；尚無公開 API。
