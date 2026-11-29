@@ -30,7 +30,7 @@ async function snapshot(id){
 // Inject an error in the exact post-insert/pre-sign liveness query.
 const brokenPool={query:(...args)=>pool.query(...args),connect:async()=>{
   const c=await pool.connect();
-  return {query:(sql,args)=>sql.startsWith('SELECT s.id,s.user_id,s.expires_at FROM auth_sessions')?
+  return {query:(sql,args)=>sql.startsWith('SELECT s.id,s.user_id,s.expires_at,s.delivery_deadline,s.delivery_confirmed_at FROM auth_sessions')?
     Promise.reject(Error('private database fault')):c.query(sql,args),release:()=>c.release()};
 }};
 async function main(){

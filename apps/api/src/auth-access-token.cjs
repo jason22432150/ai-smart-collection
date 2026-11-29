@@ -6,6 +6,7 @@ const {loginEmailSession}=require('./auth-email-login.cjs');
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const KID=/^[a-zA-Z0-9_-]{1,64}$/;
 const TTL=900;
+const DELIVERY_WINDOW_SECONDS=300;
 class InvalidAccessTokenError extends Error{
   constructor(){super('invalid_access_token');this.name='InvalidAccessTokenError';}
 }
@@ -42,8 +43,8 @@ function createAccessTokenService({pool,limiter,issuer,audience,activeKid,privat
   async function liveSession(sessionId,condition,value,queryable=pool){
     let result;
     try{result=await queryable.query(
-      "SELECT s.id,s.user_id,s.expires_at FROM auth_sessions s JOIN auth_users u ON u.id=s.user_id "+
-      "WHERE s.id=$1 AND "+condition+"=$2 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()"+eligibility,
+      "SELECT s.id,s.user_id,s.expires_at,s.delivery_deadline,s.delivery_confirmed_at FROM auth_sessions s JOIN auth_users u ON u.id=s.user_id "+
+      "WHERE s.id=$1 AND "+condition+"=$2 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND (s.delivery_deadline IS NULL OR s.delivery_confirmed_at IS NOT NULL OR s.delivery_deadline>clock_timestamp())"+eligibility,
       [sessionId,value]);}catch{throw new AccessTokenUnavailableError();}
     if(result.rowCount!==1)throw new InvalidAccessTokenError();
     return result.rows[0];
@@ -54,10 +55,15 @@ function createAccessTokenService({pool,limiter,issuer,audience,activeKid,privat
     const now=Math.floor(Date.now()/1000),exp=Math.min(now+TTL,Math.floor(new Date(row.expires_at).getTime()/1000));
     if(exp<=now)throw new InvalidAccessTokenError();
     try{
+      const pending=await client.query(
+        "UPDATE auth_sessions SET delivery_deadline=LEAST(expires_at,clock_timestamp()+($2::int*interval '1 second')) "+
+        "WHERE id=$1 AND delivery_deadline IS NULL AND delivery_confirmed_at IS NULL AND revoked_at IS NULL RETURNING delivery_deadline",
+        [row.id,DELIVERY_WINDOW_SECONDS]);
+      if(pending.rowCount!==1)throw new AccessTokenUnavailableError();
       const {SignJWT}=await jose();
       const accessToken=await new SignJWT({sid:row.id}).setProtectedHeader({alg:'ES256',typ:'at+jwt',kid:activeKid})
         .setIssuer(issuer).setAudience(audience).setSubject(row.user_id).setJti(randomUUID()).setIssuedAt(now).setExpirationTime(exp).sign(signingKey);
-      return Object.freeze({userId:row.user_id,...session,accessToken,accessExpiresAt:new Date(exp*1000).toISOString()});
+      return Object.freeze({userId:row.user_id,...session,accessToken,accessExpiresAt:new Date(exp*1000).toISOString(),confirmBy:new Date(pending.rows[0].delivery_deadline).toISOString()});
     }catch{throw new AccessTokenUnavailableError();}
   }
   async function login(input,options={}){
@@ -92,6 +98,35 @@ function createAccessTokenService({pool,limiter,issuer,audience,activeKid,privat
     }catch{throw new InvalidAccessTokenError();}
     const row=await liveSession(payload.sid,'s.user_id',payload.sub);
     if(payload.exp*1000>new Date(row.expires_at).getTime())throw new InvalidAccessTokenError();
+    if(row.delivery_deadline!==null&&row.delivery_confirmed_at===null){
+      // First successful JWT use proves possession, not delivery of both secrets.
+      // Serialize confirmation with refresh, logout, reset and account changes.
+      let client;
+      try{
+        client=await pool.connect();
+        await client.query('BEGIN');
+        await client.query("SET LOCAL lock_timeout='1s'");
+        await client.query("SET LOCAL statement_timeout='5s'");
+        const owner=await client.query("SELECT id FROM auth_users WHERE id=$1 AND status='ACTIVE' FOR UPDATE",[payload.sub]);
+        if(owner.rowCount!==1)throw new InvalidAccessTokenError();
+        const current=await liveSession(payload.sid,'s.user_id',payload.sub,client);
+        if(payload.exp<=Math.floor(Date.now()/1000)||payload.exp*1000>new Date(current.expires_at).getTime())throw new InvalidAccessTokenError();
+        if(current.delivery_deadline!==null&&current.delivery_confirmed_at===null){
+          const confirmed=await client.query(
+            "WITH stamp AS MATERIALIZED (SELECT clock_timestamp() AS t) "+
+            "UPDATE auth_sessions s SET delivery_confirmed_at=stamp.t FROM stamp "+
+            "WHERE s.id=$1 AND s.user_id=$2 AND s.revoked_at IS NULL AND s.expires_at>stamp.t "+
+            "AND s.delivery_confirmed_at IS NULL AND s.delivery_deadline>stamp.t RETURNING s.id",
+            [payload.sid,payload.sub]);
+          if(confirmed.rowCount!==1)throw new InvalidAccessTokenError();
+        }
+        await client.query('COMMIT');
+      }catch(e){
+        if(client){try{await client.query('ROLLBACK');}catch{}}
+        if(e instanceof InvalidAccessTokenError)throw e;
+        throw new AccessTokenUnavailableError();
+      }finally{if(client)client.release();}
+    }
     return Object.freeze({userId:row.user_id,sessionId:row.id});
   }
   return Object.freeze({login,refresh,verify});

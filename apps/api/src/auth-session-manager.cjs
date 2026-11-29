@@ -44,7 +44,7 @@ function createSessionManager({pool,accessTokens,limiter}={}){
       // Revalidate the exact JWT sid under the account lock, never a successor.
       const actor=await client.query(
         "SELECT s.refresh_family_id FROM auth_sessions s JOIN auth_users u ON u.id=s.user_id "+
-        "WHERE s.id=$1 AND s.user_id=$2 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() "+
+        "WHERE s.id=$1 AND s.user_id=$2 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND (s.delivery_deadline IS NULL OR s.delivery_confirmed_at IS NOT NULL OR s.delivery_deadline>clock_timestamp()) "+
         "AND EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id) "+
         "AND (NOT EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider='EMAIL') "+
         "OR (u.email_verified_at IS NOT NULL AND EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider='EMAIL' AND i.provider_subject=u.primary_email::text))) "+
@@ -68,7 +68,7 @@ function createSessionManager({pool,accessTokens,limiter}={}){
       const found=await client.query(
         "SELECT DISTINCT ON (s.refresh_family_id) s.refresh_family_id AS family_id,s.device_label,s.created_at AS last_refresh_at,s.expires_at,"+
         "(SELECT min(h.created_at) FROM auth_sessions h WHERE h.user_id=s.user_id AND h.refresh_family_id=s.refresh_family_id) AS created_at "+
-        "FROM auth_sessions s WHERE s.user_id=$1 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() "+
+        "FROM auth_sessions s WHERE s.user_id=$1 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND (s.delivery_deadline IS NULL OR s.delivery_confirmed_at IS NOT NULL OR s.delivery_deadline>clock_timestamp()) "+
         "AND ($2::uuid IS NULL OR s.refresh_family_id>$2::uuid) "+
         "ORDER BY s.refresh_family_id,s.created_at DESC,s.id DESC LIMIT $3",
         [proof.userId,after,limit+1]);
