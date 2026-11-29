@@ -32,7 +32,8 @@ RUN npm run build --workspace @smart-collection/api \
  && cp apps/api/src/auth-invitations.cjs apps/api/dist/auth-invitations.cjs \
  && cp apps/api/src/auth-invited-email.cjs apps/api/dist/auth-invited-email.cjs \
  && cp apps/api/src/auth-admission.cjs apps/api/dist/auth-admission.cjs \
- && cp apps/api/src/auth-operator.cjs apps/api/dist/auth-operator.cjs
+ && cp apps/api/src/auth-operator.cjs apps/api/dist/auth-operator.cjs \
+ && cp apps/api/src/auth-reauth.cjs apps/api/dist/auth-reauth.cjs
 
 FROM node:22-alpine AS runtime
 ENV NODE_ENV=production

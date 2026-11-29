@@ -184,3 +184,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## Session 安全性補強
 
 重播撤銷不因單一稽核寫入失敗而回滾；保留固定警告供維護。Session 清理先鎖定帳號並保護未驗證 EMAIL 歷史紀錄。仍無公開 Auth API。
+
+## AUTH-04e1 帳號連結重新驗證
+
+[短效一次性授權](docs/architecture/auth-04e1-reauth.md)：現有 Email 密碼重新驗證、Session 綁定、5 分鐘期限；Google 實際連結尚待實作。
