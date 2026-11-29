@@ -164,3 +164,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## PRIVATE-01a 私人邀請核心
 
 [邀請碼生命週期](docs/architecture/private-01a-invitations.md)：指定 Email 與登入方式、短效一次性邀請、雜湊保存、交易式兌換。尚未接入正式註冊或管理入口。
+
+## PRIVATE-01b 受邀 Email 註冊
+
+[信箱驗證後原子建立帳號](docs/architecture/private-01b-invited-email.md)：無預先佔用帳號、15 分鐘驗證碼、邀請與信箱雙重證明，尚無公開 API。
