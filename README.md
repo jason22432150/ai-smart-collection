@@ -132,3 +132,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-03c3 安全事件紀錄
 
 [安全稽核設計](docs/architecture/auth-03c3-security-events.md)：固定事件類型、交易一致性及敏感資訊最小化。尚無公開稽核端點。
+
+## AUTH-03c4 Session 與稽核保留政策
+
+[批次清理設計](docs/architecture/auth-03c4-retention.md)：Session 到期後保留 7 天、稽核 90 天、受限批次與重播紀錄保護；尚未啟用正式清理排程。
