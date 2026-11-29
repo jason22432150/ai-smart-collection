@@ -2,11 +2,11 @@
 const assert=require('node:assert/strict');
 const {generateKeyPairSync,randomBytes,randomUUID}=require('node:crypto');
 const {Pool}=require('pg');
-const {registerEmailAccount}=require('../apps/api/src/auth-email-password.cjs');
-const {issueEmailVerificationToken,activateEmailAccount}=require('../apps/api/src/auth-email-verification.cjs');
-const {issuePasswordResetToken,resetEmailPassword}=require('../apps/api/src/auth-password-reset.cjs');
-const {revokeRefreshFamily,InvalidRefreshSessionError,hashRefreshToken}=require('../apps/api/src/auth-session.cjs');
-const {createAccessTokenService,InvalidAccessTokenError,AccessTokenUnavailableError}=require('../apps/api/src/auth-access-token.cjs');
+const {registerEmailAccount}=require('./apps/api/dist/auth-email-password.cjs');
+const {issueEmailVerificationToken,activateEmailAccount}=require('./apps/api/dist/auth-email-verification.cjs');
+const {issuePasswordResetToken,resetEmailPassword}=require('./apps/api/dist/auth-password-reset.cjs');
+const {revokeRefreshFamily,InvalidRefreshSessionError,hashRefreshToken}=require('./apps/api/dist/auth-session.cjs');
+const {createAccessTokenService,InvalidAccessTokenError,AccessTokenUnavailableError}=require('./apps/api/dist/auth-access-token.cjs');
 const pool=new Pool({connectionString:process.env.DATABASE_URL,max:6});
 const makeKey=()=>generateKeyPairSync('ec',{namedCurve:'prime256v1',privateKeyEncoding:{type:'pkcs8',format:'pem'},publicKeyEncoding:{type:'spki',format:'pem'}});
 const first=makeKey(),second=makeKey();
