@@ -88,3 +88,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-02c 安全 Email 帳號啟用
 
 [AUTH-02c 技術說明](docs/architecture/auth-02c-email-activation.md)：Email 持有者設定最終密碼、交易式替換預註冊密碼及消耗驗證 Token，防止 token-only 啟用 EMAIL 帳號。仍未提供 HTTP 登入服務。
+
+## AUTH-02d 密碼重設內部核心
+
+[AUTH-02d 技術說明](docs/architecture/auth-02d-password-reset.md)：Email 綁定的一次性重設 Token、交易式 Argon2id 密碼更新與全部 Session 撤銷；與 Refresh 輪替共用帳號鎖。尚未提供對外郵件或登入 API。
