@@ -72,3 +72,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## Demo API 啟動安全限制
 
 [規則與指令說明](docs/m0-demo-auth-safety.md)：必須明確設定 `ALLOW_DEMO_AUTH=true` 且 `NODE_ENV=development` 或 `test` 才能啟動 Demo 身分驗證；`production` 不允許啟動單一固定擁有者的 API。正式登入及 ACL 尚未實作。
+
+## AUTH-03 內部 Refresh Session（仍未開放登入）
+
+[內部 Refresh Token 輪替及 PostgreSQL CI 規格](docs/architecture/auth-03-refresh-session.md)：提供 Token 雜湊儲存、交易式一次性輪替、重播撤銷整個 Family 及跨帳號隔離測試。**尚未開放 Email/Google/Apple 登入或外部 Session API。**

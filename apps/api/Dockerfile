@@ -10,7 +10,8 @@ COPY apps/api/tsconfig.json apps/api/tsconfig.build.json ./apps/api/
 COPY apps/api/src ./apps/api/src
 RUN npm run build --workspace @smart-collection/api \
  && cp apps/api/src/url.cjs apps/api/dist/url.cjs \
- && cp apps/api/src/demo-policy.cjs apps/api/dist/demo-policy.cjs
+ && cp apps/api/src/demo-policy.cjs apps/api/dist/demo-policy.cjs \
+ && cp apps/api/src/auth-session.cjs apps/api/dist/auth-session.cjs
 
 FROM node:22-alpine AS runtime
 ENV NODE_ENV=production
