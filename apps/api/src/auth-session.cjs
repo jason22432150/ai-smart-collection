@@ -39,7 +39,7 @@ async function issueRefreshSession(pool,userId,options={}){
   const token=issueSecret();
   const result=await pool.query(
     "INSERT INTO auth_sessions (user_id,refresh_token_hash,refresh_family_id,expires_at,device_label) "+
-    "SELECT u.id,$2,$3,$4,$5 FROM auth_users u WHERE u.id=$1 AND u.status='ACTIVE' AND (u.email_verified_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider='EMAIL')) FOR UPDATE OF u "+
+    "SELECT u.id,$2,$3,$4,$5 FROM auth_users u WHERE u.id=$1 AND u.status='ACTIVE' AND (NOT EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id) OR EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider IN ('EMAIL','GOOGLE'))) AND (u.email_verified_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider='EMAIL')) FOR UPDATE OF u "+
     "RETURNING id,refresh_family_id,expires_at",
     [userId,hashRefreshToken(token),randomUUID(),new Date(Date.now()+ttlMs),deviceLabel]
   );
@@ -69,7 +69,7 @@ async function rotateRefreshSession(pool,oldToken,finalize=null){
     await client.query('BEGIN');
     await lockSessionOwner(client,oldHash);
     const found=await client.query(
-      "SELECT s.id,s.user_id,s.refresh_family_id,s.expires_at,s.revoked_at,s.device_label,u.status AS user_status,(s.expires_at<=clock_timestamp() OR (s.delivery_deadline IS NOT NULL AND s.delivery_confirmed_at IS NULL AND s.delivery_deadline<=clock_timestamp())) AS expired "+
+      "SELECT s.id,s.user_id,s.refresh_family_id,s.expires_at,s.revoked_at,s.device_label,u.status AS user_status,(EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id) AND NOT EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider IN ('EMAIL','GOOGLE'))) AS unsupported_identity,(s.expires_at<=clock_timestamp() OR (s.delivery_deadline IS NOT NULL AND s.delivery_confirmed_at IS NULL AND s.delivery_deadline<=clock_timestamp())) AS expired "+
       "FROM auth_sessions s JOIN auth_users u ON u.id=s.user_id "+
       "WHERE s.refresh_token_hash=$1 FOR UPDATE OF s",
       [oldHash]
@@ -77,7 +77,7 @@ async function rotateRefreshSession(pool,oldToken,finalize=null){
     if(found.rowCount!==1)throw new InvalidRefreshSessionError();
     const row=found.rows[0];
     const expired=row.expired;
-    if(row.revoked_at||expired||row.user_status!=='ACTIVE'){
+    if(row.revoked_at||expired||row.unsupported_identity||row.user_status!=='ACTIVE'){
       await client.query(
         "UPDATE auth_sessions SET revoked_at=COALESCE(revoked_at,NOW()) WHERE refresh_family_id=$1 AND user_id=$2",
         [row.refresh_family_id,row.user_id]

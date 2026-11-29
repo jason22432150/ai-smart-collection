@@ -3,6 +3,7 @@
 const {createPrivateKey,createPublicKey,randomUUID}=require('node:crypto');
 const {hashRefreshToken,rotateRefreshSession,InvalidRefreshSessionError}=require('./auth-session.cjs');
 const {loginEmailSession}=require('./auth-email-login.cjs');
+const {loginOidcSession,OidcLoginRejectedError}=require('./auth-oidc-login.cjs');
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const KID=/^[a-zA-Z0-9_-]{1,64}$/;
 const TTL=900;
@@ -15,12 +16,21 @@ class AccessTokenUnavailableError extends Error{
 }
 function configError(){return TypeError('invalid_access_token_configuration');}
 function ecP256(key){return key.asymmetricKeyType==='ec'&&key.asymmetricKeyDetails?.namedCurve==='prime256v1';}
-function createAccessTokenService({pool,limiter,issuer,audience,activeKid,privateKey,publicKeys}={}){
+function createAccessTokenService({pool,limiter,issuer,audience,activeKid,privateKey,publicKeys,oidcProviders=null}={}){
   if(!pool||typeof pool.query!=='function'||!limiter||typeof limiter.check!=='function'||
      typeof issuer!=='string'||issuer.length<1||issuer.length>256||
      typeof audience!=='string'||audience.length<1||audience.length>256||
      typeof activeKid!=='string'||!KID.test(activeKid)||typeof privateKey!=='string'||
      !publicKeys||typeof publicKeys!=='object'||Array.isArray(publicKeys))throw configError();
+  const providers=new Map();
+  if(oidcProviders!==null){
+    if(typeof oidcProviders!=='object'||Array.isArray(oidcProviders))throw configError();
+    for(const [name,service] of Object.entries(oidcProviders)){
+      if(name!=='GOOGLE'||!service||typeof service.complete!=='function')throw configError();
+      // Capture trusted method at construction, never accept a request-supplied service.
+      providers.set(name,Object.freeze({complete:service.complete.bind(service)}));
+    }
+  }
   const keys=new Map();let signingKey;
   try{
     signingKey=createPrivateKey(privateKey);
@@ -37,7 +47,7 @@ function createAccessTokenService({pool,limiter,issuer,audience,activeKid,privat
   }catch{throw configError();}
   const jose=()=>import('jose');
   // Always query PostgreSQL, no positive validity cache. A JWT alone is never authority.
-  const eligibility=" AND u.status='ACTIVE' AND EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id) "+
+  const eligibility=" AND u.status='ACTIVE' AND EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider IN ('EMAIL','GOOGLE')) "+
     "AND (NOT EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider='EMAIL') "+
     "OR (u.email_verified_at IS NOT NULL AND EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider='EMAIL' AND i.provider_subject=u.primary_email::text)))";
   async function liveSession(sessionId,condition,value,queryable=pool){
@@ -68,6 +78,11 @@ function createAccessTokenService({pool,limiter,issuer,audience,activeKid,privat
   }
   async function login(input,options={}){
     return loginEmailSession(pool,limiter,input,options,mint);
+  }
+  async function loginOidc(provider,input,options={}){
+    const service=providers.get(provider);
+    if(!service)throw new OidcLoginRejectedError();
+    return loginOidcSession(pool,provider,service,input,options,mint);
   }
   async function refresh(input){
     let hash=null;
@@ -129,6 +144,6 @@ function createAccessTokenService({pool,limiter,issuer,audience,activeKid,privat
     }
     return Object.freeze({userId:row.user_id,sessionId:row.id});
   }
-  return Object.freeze({login,refresh,verify});
+  return Object.freeze({login,loginOidc,refresh,verify});
 }
 module.exports={createAccessTokenService,InvalidAccessTokenError,AccessTokenUnavailableError};

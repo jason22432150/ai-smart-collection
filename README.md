@@ -16,7 +16,7 @@
 - `.github/workflows/ci.yml`：原始碼結構檢查、無相依單元測試、Node TypeScript 檢查、Expo 設定檢查及 API Docker Build。
 - `docs/m0-acceptance.md`：Android/iOS/離線驗收矩陣。
 
-**未完成**：正式 Email/Google/Apple 登入、好友、媒體持久化、AI 工作佇列、RAG、Credits、商店上架；Android/iOS 真機分享接收需要驗證。不能把 Demo Bearer Token 當正式認證。
+**未完成**：正式 Email/Google 登入、好友、媒體持久化、AI 工作佇列、RAG、Credits；Android/iOS 真機分享接收需要驗證。不能把 Demo Bearer Token 當正式認證。
 
 ## 先決條件
 
@@ -67,7 +67,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 
 - [OpenAPI 3.1 規格](docs/api/openapi.m0.json)：記錄 Demo Bearer Token、健康檢查、收藏讀寫及 `clientRequestId` 的 409 衝突回應。
 - `npm run check:openapi`：在 CI 內檢查關鍵 API 方法、授權描述與規格中的 schema references，避免欄位描述缺漏；執行只讀取文件，不會啟動 API 或存取資料庫。
-- **注意**：M0 API 仍只適合可信環境 PoC；這份規格不代表 Email/Google/Apple 正式驗證已實作。
+- **注意**：M0 API 仍只適合可信環境 PoC；這份規格不代表 Email/Google 正式驗證已實作。
 
 ## Demo API 啟動安全限制
 
@@ -75,7 +75,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 
 ## AUTH-03 內部 Refresh Session（仍未開放登入）
 
-[內部 Refresh Token 輪替及 PostgreSQL CI 規格](docs/architecture/auth-03-refresh-session.md)：提供 Token 雜湊儲存、交易式一次性輪替、重播撤銷整個 Family 及跨帳號隔離測試。**尚未開放 Email/Google/Apple 登入或外部 Session API。**
+[內部 Refresh Token 輪替及 PostgreSQL CI 規格](docs/architecture/auth-03-refresh-session.md)：提供 Token 雜湊儲存、交易式一次性輪替、重播撤銷整個 Family 及跨帳號隔離測試。**尚未開放 Email/Google 登入或外部 Session API。**
 
 ## AUTH-02a Email 驗證基礎
 
@@ -147,12 +147,16 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 
 ## AUTH-04a OIDC 登入交易
 
-[State、Nonce 與 PKCE 基礎](docs/architecture/auth-04a-oidc-attempt.md)：一次性登入交易、用戶端綁定及固定 callback profile；尚未連線 Google／Apple 或開放登入端點。
+[State、Nonce 與 PKCE 基礎](docs/architecture/auth-04a-oidc-attempt.md)：一次性登入交易、用戶端綁定及固定 callback profile；尚未開放 Google 或開放登入端點。
 
 ## AUTH-04b Google OIDC
 
 [Google 授權碼交換及 ID Token 驗證](docs/architecture/auth-04b-google-oidc.md)：固定 HTTPS 端點、RS256、Nonce、at_hash 及一次性 PKCE 交易。尚未開放正式登入。
 
-## AUTH-04c Apple OIDC
+## AUTH-04d 第三方帳號與 Session
 
-[Apple 授權交換與驗證](docs/architecture/auth-04c-apple-oidc.md)：ES256 Client Secret、RS256 ID Token、Nonce、固定 HTTPS 端點；Private Relay Email 不作帳號識別。未開放正式登入。
+[Provider Subject 身分與原子登入](docs/architecture/auth-04d-oidc-login.md)：Google 獨立帳號、交易內簽發與稽核、不依 Email 自動連結。尚無公開登入端點。
+
+## 私人部署範圍（2026-11-29）
+
+僅供指定人員私人使用，不上架商店；正式登入只支援 Email 與 Google。Apple 登入程式及 CI 測試已移除，保留 iOS 分享與建置。正式登入前須完成邀請／准入 Gate；目前仍無公開註冊或登入 API。歷史 Apple schema 與稽核資料保留，Apple-only 身分不再具備登入或 Token 使用資格。

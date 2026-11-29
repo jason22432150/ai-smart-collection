@@ -1,5 +1,7 @@
 # AI 智慧收藏與社交共享 App｜完整需求與實作交接書
 
+> **2026-11-29 範圍更新（優先於舊規格）**：本 App 僅提供指定人員私人使用，不上架 App Store／Google Play，不支援 Sign in with Apple。保留 iOS／Android 與 Web。正式註冊需受邀或經管理者核准，禁止公開自助註冊；邀請／准入控制在正式登入開放前必須完成。使用者仍可自架或以合法私人安裝方式使用；iOS 簽署及分發限制另行驗證。
+
 **版本：v1.9.1（v1.9 架構修訂；彙整對話 v1.0～v1.8）**  
 **日期：2026-10-30**  
 **用途：交付其他 AI Coding Agent／工程團隊作為需求基準**  
@@ -24,7 +26,7 @@
 | 收藏 | 從系統 Sharesheet 分享；不強迫分類；先保存，再背景 AI 分析；AI 失敗不能遺失收藏 |
 | 原始來源 | 保留 URL，能開啟來源 App／網站；可用時支援影片時間戳 |
 | 內容保存 | 以合法授權為前提，盡可能保留可保存的原始內容副本；未確認授權不可假定永久封存或可供好友轉用 |
-| 登入 | Email、Google、Apple；同一使用者可安全綁定多登入身分 |
+| 登入 | Email、Google；同一使用者可安全綁定多登入身分 |
 | AI 分析 | 文章／貼文、圖片／影音、留言區三層分析後整合；即使只有部分來源也能產生明確標示的部分報告 |
 | AI 策略 | 智慧混合 L1 快速、L2 條件式、L3 手動深度分析；成本超出門檻須確認 |
 | AI 模型 | **每一種 AI 任務可獨立指定 Provider、Model**；可設定自動路由、備援、API 金鑰來源及額度；MVP 後端先支援、進階使用者 UI Beta |
@@ -49,7 +51,7 @@
 
 ### MVP｜私人收藏＋初步 AI＋好友指定分享
 
-- Email／Google／Apple 身分登入，Session、帳號綁定與安全登出。
+- Email／Google 身分登入，Session、帳號綁定與安全登出。
 - 快速收藏 URL、文字、圖片；URL 正規化／重複檢查／離線佇列；原始連結開啟。
 - 收藏原因（個人原始意圖不可被 AI 改寫）、備註、標籤、狀態、搜尋。
 - 一般網頁及可讀貼文本文分析；授權圖片／有限影音；YouTube 官方可用留言樣本分析；IG/TikTok 失敗提示與截圖、貼文文字備援。
@@ -83,7 +85,7 @@
 
 | 分組 | 畫面 | 階段 |
 |---|---|---|
-| Auth | 歡迎、Email 註冊登入、驗證／忘記密碼、Google／Apple 登入、首次授權 | MVP |
+| Auth | 歡迎、Email 註冊登入、驗證／忘記密碼、Google 登入、首次授權 | MVP |
 | 收藏 | 首頁、收藏列表／篩選、系統分享 Sheet、手動新增、詳細總覽、文章、影音、留言、補充附件、編輯、離線同步 | MVP |
 | AI | 分析進度／錯誤、分析偏好、Credits、來源覆蓋提示 | MVP |
 | 好友 | 好友列表／搜尋、邀請收件匣、指定分享、分享收件匣、撤銷、封鎖／檢舉 | MVP |
@@ -200,7 +202,7 @@ HTTPS Gateway/Caddy、NestJS API、Worker、PostgreSQL、Redis、S3 Storage、Nu
 | 資料表 | 關鍵欄位／約束 |
 |---|---|
 | `users` | id, username UNIQUE, email, email_verified_at, status |
-| `auth_identities` | user_id, provider(EMAIL/GOOGLE/APPLE), provider_subject; UNIQUE(provider, provider_subject); 密碼使用 Argon2id |
+| `auth_identities` | user_id, provider(EMAIL/GOOGLE；APPLE 僅歷史 schema 相容保留), provider_subject; UNIQUE(provider, provider_subject); 密碼使用 Argon2id |
 | `sessions` | user_id, refresh_token_hash, expires_at, revoked_at |
 | `contents` | canonical_url UNIQUE, platform, source_content_id, content_type |
 | `bookmarks` | owner_id, content_id, user_intent, personal_note, status, visibility(PRIVATE), deleted_at；未刪除同擁有者＋內容唯一 |
@@ -227,7 +229,7 @@ HTTPS Gateway/Caddy、NestJS API、Worker、PostgreSQL、Redis、S3 Storage、Nu
 
 | 領域 | API |
 |---|---|
-| Auth | `POST /auth/register`, `/auth/login`, `/auth/oauth/google`, `/auth/oauth/apple`, `/auth/refresh`, `/auth/logout`; `GET /users/me`; `POST /auth/identities/link` |
+| Auth | `POST /auth/register`, `/auth/login`, `/auth/oauth/google`, `/auth/refresh`, `/auth/logout`; `GET /users/me`; `POST /auth/identities/link` |
 | 收藏 | `POST /bookmarks`, `GET /bookmarks`, `GET/PATCH/DELETE /bookmarks/:id`, `GET /bookmarks/search` |
 | 附件 | `POST /assets/upload-intents`, `POST /assets/:id/complete`, `GET /assets/:id/access`, `DELETE /assets/:id` |
 | 分析 | `POST /analysis/estimate`, `POST /analysis/jobs`, `GET /analysis/jobs/:id`, `POST /analysis/jobs/:id/cancel`, `GET /bookmarks/:id/analysis` |
@@ -275,7 +277,7 @@ HTTPS Gateway/Caddy、NestJS API、Worker、PostgreSQL、Redis、S3 Storage、Nu
 | 005 | Android Share URL/Text/Image；返回來源 App | PoC |
 | 006 | iOS Share Extension＋App Groups；分享、離線交接 | PoC |
 | 007 | IncomingSharePayload 契約、裝置持久佇列 | PoC |
-| 008 | User/Auth/Sessions；Email、Google、Apple／安全綁定 | MVP |
+| 008 | User/Auth/Sessions；Email、Google／安全綁定 | MVP |
 | 009 | Contents/Bookmarks CRUD、URL Normalizer、去重 | PoC/MVP |
 | 010 | 收藏列表、詳細、編輯、原網址跳轉 | PoC/MVP |
 | 011 | Content Resolver 介面、不同平台 Capability Matrix | MVP |
@@ -321,10 +323,10 @@ HTTPS Gateway/Caddy、NestJS API、Worker、PostgreSQL、Redis、S3 Storage、Nu
 
 1. `ADR-011` 行動框架已確定 React Native + Expo；PoC 只驗證 Expo 共享接收能力、Extension 使用體驗與可能的功能缺口，不重啟框架選型。
 2. 社群平台 API、留言權限、Meta／TikTok 等平台資料保存及 AI 使用條款，隨時可能變更；不得保證所有 URL 都完整可分析。
-3. Google/Apple OAuth 的安全憑證驗證、帳號綁定、Apple 隱藏 Email；不要憑 Email 自動合併。
+3. Google OAuth 的安全憑證驗證、帳號綁定；不要憑 Email 自動合併。
 4. Object Storage：選用目前可維護的 S3-compatible 方案；分離暫存上傳與正式授權儲存。
 5. Prisma／其他 ORM 搭配 PostgreSQL RLS 及多租戶連線池的隔離方式；必須測試，而非只有圖面規劃。
-6. 付款與訂閱政策需上架前重新核對；首發測試 Credits 不代表正式收費已可用。
+6. 私人部署不規劃商店上架；Credits 先供內部配額管理，不代表正式收費已可用。
 7. BYOK 的安全保管、Provider 端帳單差異、允許的資料流向與失敗備援，需要獨立 UX 同意。
 8. Expo 與 React Native 版號、iOS／Android SDK 要以開始實作時的官方相容矩陣決定；不要從舊建議硬套固定版本。
 
