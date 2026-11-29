@@ -1,0 +1,65 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {randomBytes}=require('node:crypto');
+const {Pool}=require('pg');
+const {normalizeEmail,validPassword,hashPassword,verifyPassword,registerEmailAccount,authenticateEmailPassword,InvalidEmailCredentialsError,EmailRegistrationRejectedError}=require('./apps/api/dist/auth-email-password.cjs');
+const {issueEmailVerificationToken,consumeEmailVerificationToken}=require('./apps/api/dist/auth-email-verification.cjs');
+const pool=new Pool({connectionString:process.env.DATABASE_URL,max:6});
+const prefix='auth02b-'+randomBytes(6).toString('hex');
+const password='correct horse battery staple';
+const wrong='incorrect horse battery staple';
+const invalid=e=>e instanceof InvalidEmailCredentialsError;
+const rejected=e=>e instanceof EmailRegistrationRejectedError;
+const input=(suffix,email=prefix+'-'+suffix+'@example.test')=>({username:(prefix+'_'+suffix).replaceAll('-','_'),email,password});
+async function main(){
+  assert.equal(normalizeEmail(' Alice+Tag@Example.TEST '),'alice+tag@example.test');
+  for(const email of ['a..b@example.test','a@-example.test','a@example','a@x. test','a@例子.test','a@@example.test'])assert.throws(()=>normalizeEmail(email),invalid);
+  assert.equal(validPassword('短'.repeat(15)),true);
+  assert.equal(validPassword('a'.repeat(14)),false);
+  assert.equal(validPassword('a'.repeat(129)),false);
+  assert.equal(validPassword('a'.repeat(15)+'\uD800'),false);
+  const first=await hashPassword(password),second=await hashPassword(password);
+  assert.match(first,/^\$argon2id\$v=19\$m=65536,t=3,p=1\$/);
+  assert.notEqual(first,second);
+  assert.equal(await verifyPassword(password,first),true);
+  assert.equal(await verifyPassword(wrong,first),false);
+  assert.equal(await verifyPassword(password,first.replace('m=65536','m=999999999')),false);
+  const a=input('alice');
+  const account=await registerEmailAccount(pool,{...a,email:a.email.toUpperCase()});
+  assert.equal(account.email,a.email);
+  assert.equal(account.requiresVerification,true);
+  const stored=await pool.query('SELECT u.email_verified_at,i.password_hash,i.provider_subject FROM auth_users u JOIN auth_identities i ON i.user_id=u.id WHERE u.id=$1',[account.userId]);
+  assert.equal(stored.rowCount,1);assert.equal(stored.rows[0].email_verified_at,null);
+  assert.equal(stored.rows[0].provider_subject,a.email);
+  assert.notEqual(stored.rows[0].password_hash,password);
+  assert.equal(await verifyPassword(password,stored.rows[0].password_hash),true);
+  await assert.rejects(authenticateEmailPassword(pool,a),invalid);
+  await assert.rejects(registerEmailAccount(pool,input('duplicate',a.email)),rejected);
+  assert.equal((await pool.query('SELECT id FROM auth_users WHERE username=$1',[input('duplicate').username])).rowCount,0);
+  const token=await issueEmailVerificationToken(pool,account.userId);
+  // Internal fixture activates the mailbox; no public verification route is exposed.
+  await consumeEmailVerificationToken(pool,token.token);
+  assert.deepEqual(await authenticateEmailPassword(pool,a),{userId:account.userId});
+  await assert.rejects(authenticateEmailPassword(pool,{...a,password:wrong}),invalid);
+  await assert.rejects(authenticateEmailPassword(pool,input('unknown')),invalid);
+  await pool.query("UPDATE auth_users SET status='LOCKED' WHERE id=$1",[account.userId]);
+  await assert.rejects(authenticateEmailPassword(pool,a),invalid);
+  await pool.query("UPDATE auth_users SET status='ACTIVE',primary_email=$2,email_verified_at=NULL WHERE id=$1",[account.userId,prefix+'-changed@example.test']);
+  await assert.rejects(authenticateEmailPassword(pool,a),invalid);
+  const race=input('race');
+  const results=await Promise.allSettled([registerEmailAccount(pool,race),registerEmailAccount(pool,input('race2',race.email))]);
+  assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
+  assert.equal(results.filter(x=>x.status==='rejected'&&rejected(x.reason)).length,1);
+  assert.equal((await pool.query("SELECT id FROM auth_users WHERE username IN ($1,$2)",[race.username,input('race2').username])).rowCount,1);
+  const oidc=input('oidc');
+  const external=await pool.query('INSERT INTO auth_users(username,primary_email,email_verified_at) VALUES($1,$2,NOW()) RETURNING id',[oidc.username,oidc.email]);
+  await pool.query("INSERT INTO auth_identities(user_id,provider,provider_subject) VALUES($1,'GOOGLE',$2)",[external.rows[0].id,prefix]);
+  const separate=await registerEmailAccount(pool,input('separate',oidc.email));
+  assert.notEqual(separate.userId,external.rows[0].id);
+  assert.equal((await pool.query('SELECT id FROM auth_sessions WHERE user_id=$1',[account.userId])).rowCount,0);
+  console.log('AUTH-02b PASS: Argon2id, validation, atomic registration, duplicate races, verified-only credentials, locked accounts, no automatic provider linking or session issuance.');
+}
+(async()=>{try{await main();}catch(e){console.error('AUTH-02b FAIL:',e);process.exitCode=1;}finally{
+  try{await pool.query('DELETE FROM auth_users WHERE left(username::text,$1)=$2',[prefix.length,prefix.replaceAll('-','_')]);}catch(e){console.error('fixture cleanup failed:',e);process.exitCode=1;}
+  await pool.end();
+}})();
