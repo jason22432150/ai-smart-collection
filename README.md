@@ -152,3 +152,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-04b Google OIDC
 
 [Google 授權碼交換及 ID Token 驗證](docs/architecture/auth-04b-google-oidc.md)：固定 HTTPS 端點、RS256、Nonce、at_hash 及一次性 PKCE 交易。尚未開放正式登入。
+
+## AUTH-04c Apple OIDC
+
+[Apple 授權交換與驗證](docs/architecture/auth-04c-apple-oidc.md)：ES256 Client Secret、RS256 ID Token、Nonce、固定 HTTPS 端點；Private Relay Email 不作帳號識別。未開放正式登入。
