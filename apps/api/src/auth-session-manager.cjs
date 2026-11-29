@@ -39,7 +39,7 @@ function createSessionManager({pool,accessTokens,limiter}={}){
       await client.query('BEGIN');
       // Match the account-first lock order used by refresh, reset and login.
       const owner=await client.query(
-        "SELECT id FROM auth_users WHERE id=$1 AND status='ACTIVE' FOR UPDATE",[proof.userId]);
+        "SELECT id FROM auth_users WHERE id=$1 AND status='ACTIVE' AND admission_status='APPROVED' FOR UPDATE",[proof.userId]);
       if(owner.rowCount!==1)throw new SessionManagementRejectedError();
       // Revalidate the exact JWT sid under the account lock, never a successor.
       const actor=await client.query(

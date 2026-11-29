@@ -39,6 +39,7 @@ async function main(){
   const token=await issueEmailVerificationToken(pool,account.userId);
   await assert.rejects(consumeEmailVerificationToken(pool,token.token),InvalidEmailVerificationError);
   await activateEmailAccount(pool,token.token,password);
+  await pool.query("UPDATE auth_users SET admission_status='APPROVED' WHERE id=$1",[account.userId]);
   assert.deepEqual(await authenticateEmailPassword(pool,a),{userId:account.userId});
   await assert.rejects(authenticateEmailPassword(pool,{...a,password:wrong}),invalid);
   await assert.rejects(authenticateEmailPassword(pool,input('unknown')),invalid);

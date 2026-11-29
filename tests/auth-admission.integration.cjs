@@ -1,0 +1,76 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {randomBytes,generateKeyPairSync}=require('node:crypto');
+const {Pool}=require('pg');
+const {registerEmailAccount,authenticateEmailPassword,InvalidEmailCredentialsError}=require('./apps/api/dist/auth-email-password.cjs');
+const {issueEmailVerificationToken,activateEmailAccount}=require('./apps/api/dist/auth-email-verification.cjs');
+const {issueInvitation}=require('./apps/api/dist/auth-invitations.cjs');
+const {createInvitedEmailService}=require('./apps/api/dist/auth-invited-email.cjs');
+const {createAccessTokenService,InvalidAccessTokenError}=require('./apps/api/dist/auth-access-token.cjs');
+const {issueRefreshSession,InvalidRefreshSessionError}=require('./apps/api/dist/auth-session.cjs');
+const {createSessionManager,SessionManagementRejectedError}=require('./apps/api/dist/auth-session-manager.cjs');
+const {approveAccount,suspendAccount,AdmissionRejectedError,AdmissionUnavailableError}=require('./apps/api/dist/auth-admission.cjs');
+const pool=new Pool({connectionString:process.env.DATABASE_URL,max:8});
+const prefix='admission_'+randomBytes(5).toString('hex'),ids=[],invites=[],mail=[];
+const password='violet comet orchard 47',clientIp='192.0.2.1';
+const limiter={check:async()=>({allowed:true})};
+const keys=generateKeyPairSync('ec',{namedCurve:'prime256v1',privateKeyEncoding:{format:'pem',type:'pkcs8'},publicKeyEncoding:{format:'pem',type:'spki'}});
+const tokens=createAccessTokenService({pool,limiter,issuer:'urn:smart-collection:ci',audience:'smart-collection-api',activeKid:'ci',privateKey:keys.privateKey,publicKeys:{ci:keys.publicKey}});
+const manager=createSessionManager({pool,limiter,accessTokens:tokens});
+const enrollment=createInvitedEmailService({pool,limiter,mailer:{send:async(_,e)=>{mail.push(e);return {accepted:true};}}});
+async function create(label,verified=true){
+ const a=await registerEmailAccount(pool,{username:prefix+'_'+label,email:prefix+'_'+label+'@example.test',password});ids.push(a.userId);
+ if(verified){const t=await issueEmailVerificationToken(pool,a.userId);await activateEmailAccount(pool,t.token,password);}
+ return a;
+}
+const login=a=>tokens.login({email:a.email,password,clientIp});
+const refresh=s=>tokens.refresh({refreshToken:s.refreshToken,clientIp});
+const state=async id=>(await pool.query('SELECT admission_status FROM auth_users WHERE id=$1',[id])).rows[0].admission_status;
+async function main(){
+ const a=await create('alice'),b=await create('bob'),pending=await create('pending',false);
+ assert.equal(await state(a.userId),'PENDING');
+ await assert.rejects(login(a),InvalidEmailCredentialsError);
+ await assert.rejects(authenticateEmailPassword(pool,{email:a.email,password}),InvalidEmailCredentialsError);
+ await assert.rejects(issueRefreshSession(pool,a.userId),InvalidRefreshSessionError);
+ await assert.rejects(approveAccount(pool,pending.userId),AdmissionRejectedError);
+ await approveAccount(pool,a.userId);await approveAccount(pool,b.userId);
+ assert.equal(await state(a.userId),'APPROVED');
+ const first=await login(a),second=await login(a),foreign=await login(b);
+ await tokens.verify(first.accessToken);
+ await suspendAccount(pool,a.userId);await suspendAccount(pool,a.userId);
+ assert.equal(await state(a.userId),'SUSPENDED');
+ assert.equal((await pool.query('SELECT id FROM auth_sessions WHERE user_id=$1 AND revoked_at IS NULL',[a.userId])).rowCount,0);
+ await assert.rejects(tokens.verify(first.accessToken),InvalidAccessTokenError);
+ await assert.rejects(tokens.verify(second.accessToken),InvalidAccessTokenError);
+ await assert.rejects(refresh(second),InvalidRefreshSessionError);
+ await assert.rejects(login(a),InvalidEmailCredentialsError);
+ await assert.rejects(manager.list({accessToken:first.accessToken,clientIp}),SessionManagementRejectedError);
+ assert.equal((await tokens.verify(foreign.accessToken)).userId,b.userId);
+ await approveAccount(pool,a.userId);
+ await assert.rejects(tokens.verify(first.accessToken),InvalidAccessTokenError);
+ await assert.rejects(refresh(second),InvalidRefreshSessionError);
+ const fresh=await login(a);
+ assert.equal((await tokens.verify(fresh.accessToken)).userId,a.userId);
+ const broken={connect:async()=>{const c=await pool.connect();return {query:(sql,args)=>sql.startsWith('INSERT INTO auth_security_events')?Promise.reject(Error('private error')):c.query(sql,args),release:()=>c.release()};}};
+ await assert.rejects(suspendAccount(broken,a.userId),AdmissionUnavailableError);
+ assert.equal(await state(a.userId),'APPROVED');
+ assert.equal((await tokens.verify(fresh.accessToken)).userId,a.userId);
+ // Lock order: either refresh before suspension (successor revoked) or reject.
+ const outcomes=await Promise.allSettled([refresh(fresh),suspendAccount(pool,a.userId)]);
+ assert.equal(outcomes[1].status,'fulfilled');
+ if(outcomes[0].status==='fulfilled')await assert.rejects(tokens.verify(outcomes[0].value.accessToken),InvalidAccessTokenError);
+ else assert.ok(outcomes[0].reason instanceof InvalidRefreshSessionError);
+ assert.equal((await pool.query('SELECT id FROM auth_sessions WHERE user_id=$1 AND revoked_at IS NULL',[a.userId])).rowCount,0);
+ const audit=(await pool.query("SELECT event_type FROM auth_security_events WHERE user_id=$1 AND event_type LIKE 'ADMISSION_%'",[a.userId])).rows.map(x=>x.event_type).sort();
+ assert.deepEqual(audit,['ADMISSION_APPROVED','ADMISSION_APPROVED','ADMISSION_SUSPENDED','ADMISSION_SUSPENDED']);
+ const i=await issueInvitation(pool,{provider:'EMAIL',email:prefix+'_invited@example.test'});invites.push(i.id);
+ const req={email:i.email,invitationToken:i.token,clientIp};await enrollment.requestVerification(req);
+ const invited=await enrollment.activate({...req,verificationToken:mail.at(-1).token,username:prefix+'_invited',password});ids.push(invited.userId);
+ assert.equal(await state(invited.userId),'APPROVED');
+ assert.equal((await tokens.verify((await login(invited)).accessToken)).userId,invited.userId);
+ await pool.query("UPDATE auth_users SET status='LOCKED' WHERE id=$1",[b.userId]);
+ await assert.rejects(approveAccount(pool,b.userId),AdmissionRejectedError);
+ assert.equal(await state(b.userId),'APPROVED');
+ console.log('PRIVATE-01d PASS: default deny, approval, suspension, all-session revocation, reapproval, rollback, concurrent refresh and invitation admission.');
+}
+(async()=>{try{await main();}catch(e){console.error('PRIVATE-01d FAIL:',e.name,e.message);process.exitCode=1;}finally{try{await pool.query('DELETE FROM auth_invitations WHERE id=ANY($1::uuid[])',[invites]);await pool.query('DELETE FROM auth_users WHERE id=ANY($1::uuid[])',[ids]);}catch(e){console.error('fixture cleanup failed:',e.name);process.exitCode=1;}await pool.end();}})();

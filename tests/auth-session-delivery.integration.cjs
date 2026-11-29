@@ -19,7 +19,7 @@ const manager=createSessionManager({pool,accessTokens:service,limiter});
 async function create(label){
   const username=prefix+'_'+label,email=username+'@example.test';
   const a=await registerEmailAccount(pool,{username,email,password});ids.push(a.userId);
-  const t=await issueEmailVerificationToken(pool,a.userId);await activateEmailAccount(pool,t.token,password);return a;
+  const t=await issueEmailVerificationToken(pool,a.userId);await activateEmailAccount(pool,t.token,password);await pool.query("UPDATE auth_users SET admission_status='APPROVED' WHERE id=$1",[a.userId]);return a;
 }
 const login=a=>service.login({email:a.email,password,clientIp});
 const refresh=s=>service.refresh({refreshToken:s.refreshToken,clientIp});

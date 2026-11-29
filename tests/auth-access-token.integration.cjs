@@ -19,7 +19,7 @@ const ip='192.0.2.1';
 async function create(label){
   const username=prefix+'_'+label,email=username+'@example.test';
   const a=await registerEmailAccount(pool,{username,email,password});ids.push(a.userId);
-  const t=await issueEmailVerificationToken(pool,a.userId);await activateEmailAccount(pool,t.token,password);return a;
+  const t=await issueEmailVerificationToken(pool,a.userId);await activateEmailAccount(pool,t.token,password);await pool.query("UPDATE auth_users SET admission_status='APPROVED' WHERE id=$1",[a.userId]);return a;
 }
 async function main(){
   const {SignJWT,decodeJwt,decodeProtectedHeader,importPKCS8}=await import('jose');
