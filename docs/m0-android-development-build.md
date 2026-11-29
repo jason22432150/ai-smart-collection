@@ -6,10 +6,10 @@
 此工作流程 **不使用 EAS Cloud、Expo Token、Google Play 簽章金鑰或人工修改 Kotlin 模組**，符合目前 React Native + Expo 的既定架構。
 
 ## GitHub Actions
-檔案：`.github/workflows/android-development-build.yml`
+檔案：`.github/workflows/native-qa.yml`
 
 - 修改 Mobile / Workspace Lockfile 或工作流程的 PR 時觸發。
-- 也可在 GitHub Actions 頁面選擇 **Android Development Build → Run workflow**。
+- 也可在 GitHub Actions 頁面選擇 **Native QA → Run workflow → android-debug**。
 - 安裝 Node.js 22、JDK 17、Android SDK，執行 `npm ci`。
 - `npx expo prebuild --platform android --non-interactive --clean` 會依 Expo Config Plugins 產生原生工程。
 - `./gradlew :app:assembleDebug --no-daemon --console=plain` 會編譯 Android Debug APK。

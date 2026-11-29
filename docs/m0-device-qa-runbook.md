@@ -4,7 +4,7 @@
 
 ## A. Android：使用 GitHub Actions QA APK
 
-1. 開啟 [Android Standalone QA APK Actions](https://github.com/jason22432150/ai-smart-collection/actions/workflows/android-standalone-qa.yml)，選擇 **main 分支最新且成功**的 Run，在 Artifacts 下載 QA APK ZIP。  
+1. 開啟 [Native QA Actions](https://github.com/jason22432150/ai-smart-collection/actions/workflows/native-qa.yml)，選擇 **main 分支最新且成功**的 Run，在 Artifacts 下載 QA APK ZIP。  
    原因：這是包含 JavaScript Bundle 的 APK，不需一直連著 Metro；選擇 main 可避免測試舊程式。
 2. 從 ZIP 解壓出 app-release.apk，以受信任的方式傳到測試手機，開啟並安裝。  
    原因：驗證 Expo 原生分享接收及本機 SQLite。Android 可能要求授權此來源安裝；請僅針對自己信任的檔案操作。

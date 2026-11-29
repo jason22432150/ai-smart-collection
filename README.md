@@ -59,8 +59,8 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 
 ## GitHub Actions 原生建置證據
 
-- Android 透過 `.github/workflows/android-development-build.yml` 產生 Debug APK，並驗證編譯後 Manifest 的分享宣告。
-- iOS 透過 `.github/workflows/ios-simulator-build.yml` 產生 Simulator `.app`，`scripts/verify_ios_share_extension.py` 會驗證內嵌 Expo Share Extension 的 bundle ID、執行檔及文字／網址／圖片支援。
+- Android 透過 `.github/workflows/native-qa.yml` 產生 Debug APK，並驗證編譯後 Manifest 的分享宣告。
+- iOS 透過 `.github/workflows/native-qa.yml` 產生 Simulator `.app`，`scripts/verify_ios_share_extension.py` 會驗證內嵌 Expo Share Extension 的 bundle ID、執行檔及文字／網址／圖片支援。
 - **CI 編譯成功不等於真機分享驗收完成。** Simulator 版不能裝到實體 iPhone，仍須進行真機簽章與來源 App 實際分享測試。
 
 ## M0 API 契約
@@ -116,3 +116,11 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-03b Access Token 核心
 
 [JWT 與 Session 驗證設計](docs/architecture/auth-03b-access-token.md)：ES256 短效 JWT、固定 issuer/audience、金鑰輪替與每次資料庫 Session 活性檢查。仍未啟用公開 Auth API。
+
+## AUTH-03c1 裝置 Session 管理
+
+[裝置清單與遠端登出](docs/architecture/auth-03c1-device-sessions.md)：固定 family 識別、分頁、帳號隔離及交易內即時撤銷；仍無公開 Auth API。
+
+## CI 與分支管理
+
+日常使用 `CI`，原生建置與驗收集中於 `Native QA`。正常流程保留 `main` 與單一開發分支，PR 驗收後 squash merge，清理已合併分支。原生工作可手動選擇 `development`、`all` 或個別 target。共用 lockfile 變更仍觸發原生檢查，以避免漏掉跨 workspace 依賴。
