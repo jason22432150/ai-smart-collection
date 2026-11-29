@@ -76,3 +76,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-03 內部 Refresh Session（仍未開放登入）
 
 [內部 Refresh Token 輪替及 PostgreSQL CI 規格](docs/architecture/auth-03-refresh-session.md)：提供 Token 雜湊儲存、交易式一次性輪替、重播撤銷整個 Family 及跨帳號隔離測試。**尚未開放 Email/Google/Apple 登入或外部 Session API。**
+
+## AUTH-02a Email 驗證基礎
+
+內部 Email Token 的雜湊保存、原始 Email 綁定、一次性兌換與 PostgreSQL 競態測試請見 [AUTH-02a 技術說明](docs/architecture/auth-02a-email-verification.md)。**尚未提供對外註冊、寄信或登入服務。**

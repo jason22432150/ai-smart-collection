@@ -27,8 +27,15 @@ BEGIN
   IF NOT caught THEN RAISE EXCEPTION 'EMAIL identity without Argon2id hash accepted'; END IF;
   INSERT INTO auth_sessions(user_id,refresh_token_hash,refresh_family_id,expires_at)
     VALUES(user_a,repeat('a',64),gen_random_uuid(),now()+interval '1 day');
-  INSERT INTO auth_one_time_tokens(user_id,purpose,token_hash,expires_at)
-    VALUES(user_a,'EMAIL_VERIFY',repeat('b',64),now()+interval '10 minutes');
+  INSERT INTO auth_one_time_tokens(user_id,purpose,token_hash,expires_at,email_snapshot)
+    VALUES(user_a,'EMAIL_VERIFY',repeat('b',64),now()+interval '10 minutes','a@example.test');
+  caught:=false;
+  BEGIN
+    INSERT INTO auth_one_time_tokens(user_id,purpose,token_hash,expires_at)
+      VALUES(user_a,'EMAIL_VERIFY',repeat('e',64),now()+interval '10 minutes');
+  EXCEPTION WHEN check_violation THEN caught:=true;
+  END;
+  IF NOT caught THEN RAISE EXCEPTION 'EMAIL_VERIFY without email_snapshot accepted'; END IF;
   caught:=false;
   BEGIN
     INSERT INTO auth_sessions(user_id,refresh_token_hash,refresh_family_id,expires_at)
@@ -44,3 +51,7 @@ INSERT INTO auth_identities(user_id,provider,provider_subject)
  SELECT id,'APPLE','ci-persist-apple-sub' FROM auth_users WHERE username='ci-auth-persist'
  ON CONFLICT(provider,provider_subject) DO NOTHING;
 SELECT 'AUTH-01 schema constraints validated' AS result;
+INSERT INTO auth_one_time_tokens(user_id,purpose,token_hash,expires_at,email_snapshot)
+ SELECT id,'EMAIL_VERIFY',repeat('c',64),now()+interval '1 day','persist@example.test'
+ FROM auth_users WHERE username='ci-auth-persist'
+ ON CONFLICT(token_hash) DO NOTHING;
