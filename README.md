@@ -136,3 +136,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-03c4 Session 與稽核保留政策
 
 [批次清理設計](docs/architecture/auth-03c4-retention.md)：Session 到期後保留 7 天、稽核 90 天、受限批次與重播紀錄保護；尚未啟用正式清理排程。
+
+## AUTH-03c5a 原子 Token Pair 簽發
+
+[交易內 JWT 簽發](docs/architecture/auth-03c5a-token-issuance.md)：登入與 Refresh 在提交前完成簽發，失敗回滾；網路交付不確定性另行處理。

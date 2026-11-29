@@ -39,17 +39,18 @@ function createAccessTokenService({pool,limiter,issuer,audience,activeKid,privat
   const eligibility=" AND u.status='ACTIVE' AND EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id) "+
     "AND (NOT EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider='EMAIL') "+
     "OR (u.email_verified_at IS NOT NULL AND EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider='EMAIL' AND i.provider_subject=u.primary_email::text)))";
-  async function liveSession(sessionId,condition,value){
+  async function liveSession(sessionId,condition,value,queryable=pool){
     let result;
-    try{result=await pool.query(
+    try{result=await queryable.query(
       "SELECT s.id,s.user_id,s.expires_at FROM auth_sessions s JOIN auth_users u ON u.id=s.user_id "+
       "WHERE s.id=$1 AND "+condition+"=$2 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()"+eligibility,
       [sessionId,value]);}catch{throw new AccessTokenUnavailableError();}
     if(result.rowCount!==1)throw new InvalidAccessTokenError();
     return result.rows[0];
   }
-  async function mint(session){
-    const row=await liveSession(session.sessionId,'s.refresh_token_hash',hashRefreshToken(session.refreshToken));
+  async function mint(client,session){
+    // The session is not visible to other connections until this transaction commits.
+    const row=await liveSession(session.sessionId,'s.refresh_token_hash',hashRefreshToken(session.refreshToken),client);
     const now=Math.floor(Date.now()/1000),exp=Math.min(now+TTL,Math.floor(new Date(row.expires_at).getTime()/1000));
     if(exp<=now)throw new InvalidAccessTokenError();
     try{
@@ -60,7 +61,7 @@ function createAccessTokenService({pool,limiter,issuer,audience,activeKid,privat
     }catch{throw new AccessTokenUnavailableError();}
   }
   async function login(input,options={}){
-    return mint(await loginEmailSession(pool,limiter,input,options));
+    return loginEmailSession(pool,limiter,input,options,mint);
   }
   async function refresh(input){
     let hash=null;
@@ -70,7 +71,7 @@ function createAccessTokenService({pool,limiter,issuer,audience,activeKid,privat
     catch{throw new AccessTokenUnavailableError();}
     if(!admission||typeof admission.allowed!=='boolean')throw new AccessTokenUnavailableError();
     if(!admission.allowed||hash===null)throw new InvalidRefreshSessionError();
-    return mint(await rotateRefreshSession(pool,input.refreshToken));
+    return rotateRefreshSession(pool,input.refreshToken,mint);
   }
   async function verify(accessToken){
     if(typeof accessToken!=='string'||accessToken.length>4096||!(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/).test(accessToken))throw new InvalidAccessTokenError();

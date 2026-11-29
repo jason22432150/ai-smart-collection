@@ -11,7 +11,9 @@ class EmailLoginUnavailableError extends Error{
  * Rate-limit before lookup or Argon2. Unknown, locked, unverified and wrong
  * credentials produce the same error. No caller-supplied userId is accepted.
  */
-async function loginEmailSession(pool,limiter,input,options={}){
+async function loginEmailSession(pool,limiter,input,options={},finalize=null){
+  // Trusted internal callback only; never derive from HTTP input or options.
+  if(finalize!==null&&typeof finalize!=='function')throw TypeError('invalid_session_finalizer');
   if(!limiter||typeof limiter.check!=='function')throw new EmailLoginUnavailableError();
   let email=null;
   try{email=normalizeEmail(input?.email);}catch(e){if(!(e instanceof InvalidEmailCredentialsError))throw e;}
@@ -44,8 +46,10 @@ async function loginEmailSession(pool,limiter,input,options={}){
     const session=await issueRefreshSession(client,proof.user_id,options);
     await client.query("UPDATE auth_identities SET last_used_at=clock_timestamp() WHERE id=$1",[proof.id]);
     await recordSecurityEvent(client,'EMAIL_LOGIN',proof.user_id,session.refreshFamilyId);
+    const issued=Object.freeze({userId:proof.user_id,...session});
+    const result=finalize===null?issued:await finalize(client,issued);
     await client.query('COMMIT');
-    return Object.freeze({userId:proof.user_id,...session});
+    return result;
   }catch(error){try{await client.query('ROLLBACK');}catch{}throw error;}
   finally{client.release();}
 }

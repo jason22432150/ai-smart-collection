@@ -59,7 +59,9 @@ async function lockSessionOwner(client,hash){
  * A consumed-token replay revokes the entire family, including successors.
  * Client refresh operations MUST be coalesced to avoid self-revocation.
  */
-async function rotateRefreshSession(pool,oldToken){
+async function rotateRefreshSession(pool,oldToken,finalize=null){
+  // Trusted internal finalizer runs before commit; no external side effects.
+  if(finalize!==null&&typeof finalize!=='function')throw TypeError('invalid_session_finalizer');
   const oldHash=hashRefreshToken(oldToken);
   const client=await pool.connect();
   let committed=false;
@@ -98,10 +100,13 @@ async function rotateRefreshSession(pool,oldToken){
       [row.user_id,hashRefreshToken(newToken),row.refresh_family_id,row.expires_at,row.device_label]
     );
     await recordSecurityEvent(client,'REFRESH_ROTATED',row.user_id,row.refresh_family_id);
+    // Absolute expiry is fixed across rotations. Sign before committing so
+    // a failed finalizer cannot strand a rotated refresh token.
+    const issued=publicSession(next.rows[0],newToken);
+    const result=finalize===null?issued:await finalize(client,issued);
     await client.query('COMMIT');
     committed=true;
-    // Absolute expiry is fixed across rotations.
-    return publicSession(next.rows[0],newToken);
+    return result;
   }catch(error){
     if(!committed){try{await client.query('ROLLBACK');}catch{}}
     throw error;
