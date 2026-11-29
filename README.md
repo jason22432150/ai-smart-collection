@@ -160,3 +160,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## 私人部署範圍（2026-11-29）
 
 僅供指定人員私人使用，不上架商店；正式登入只支援 Email 與 Google。Apple 登入程式及 CI 測試已移除，保留 iOS 分享與建置。正式登入前須完成邀請／准入 Gate；目前仍無公開註冊或登入 API。歷史 Apple schema 與稽核資料保留，Apple-only 身分不再具備登入或 Token 使用資格。
+
+## PRIVATE-01a 私人邀請核心
+
+[邀請碼生命週期](docs/architecture/private-01a-invitations.md)：指定 Email 與登入方式、短效一次性邀請、雜湊保存、交易式兌換。尚未接入正式註冊或管理入口。
