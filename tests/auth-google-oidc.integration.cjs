@@ -39,13 +39,26 @@ async function main(){
   const a=await begin();await issue(a);
   await assert.rejects(service.complete({...callback(a),clientBinding:randomBytes(32).toString('base64url')}),OidcAttemptRejectedError);
   assert.equal(calls.length,0);
-  assert.deepEqual(await service.complete(callback(a)),{provider:'GOOGLE',subject:'stable-subject'});
+  assert.deepEqual(await service.complete(callback(a)),{provider:'GOOGLE',subject:'stable-subject',verifiedEmail:null});
   const form=new URLSearchParams(calls[0].options.body);
   assert.equal(form.get('client_secret'),secret);assert.equal(form.get('redirect_uri'),profile.redirectUri);
   assert.equal(createHash('sha256').update(form.get('code_verifier'),'ascii').digest('base64url'),a.challenge);
   await assert.rejects(service.complete(callback(a)),OidcAttemptRejectedError);
   for(const overrides of [{iss:'https://evil.example'},{aud:'wrong'},{aud:[profile.clientId]},{azp:'wrong'},{nonce:'wrong'},{at_hash:'wrong'},{exp:1},{iat:1},{sub:''}]){
     const b=await begin();await issue(b,overrides);await assert.rejects(service.complete(callback(b)),GoogleOidcRejectedError);
+  }
+  for(const [claims,expected] of [
+    [{email:'Private.Test+tag@gmail.com',email_verified:true},'private.test+tag@gmail.com'],
+    [{email:'staff@example.test',email_verified:true,hd:'example.test'},'staff@example.test'],
+    [{email:'staff@example.test',email_verified:true},null],
+    [{email:'staff@example.test',email_verified:true,hd:'different.test'},null],
+    [{email:'private@gmail.com',email_verified:false},null],
+    [{email:'private@gmail.com',email_verified:'true'},null],
+    [{email:'invalid',email_verified:true},null],
+    [{email:undefined,email_verified:true},null]
+  ]){
+    const attempt=await begin();await issue(attempt,claims);
+    assert.deepEqual(await service.complete({...callback(attempt),email:'forged@gmail.com'}),{provider:'GOOGLE',subject:'stable-subject',verifiedEmail:expected});
   }
   const wrong=generateKeyPairSync('rsa',{modulusLength:2048});
   const b=await begin();await issue(b,{},undefined,wrong.privateKey);
