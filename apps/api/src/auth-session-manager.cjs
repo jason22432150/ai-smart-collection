@@ -45,7 +45,7 @@ function createSessionManager({pool,accessTokens,limiter}={}){
       const actor=await client.query(
         "SELECT s.refresh_family_id FROM auth_sessions s JOIN auth_users u ON u.id=s.user_id "+
         "WHERE s.id=$1 AND s.user_id=$2 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND (s.delivery_deadline IS NULL OR s.delivery_confirmed_at IS NOT NULL OR s.delivery_deadline>clock_timestamp()) "+
-        "AND EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id) "+
+        "AND EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider IN ('EMAIL','GOOGLE')) "+
         "AND (NOT EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider='EMAIL') "+
         "OR (u.email_verified_at IS NOT NULL AND EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider='EMAIL' AND i.provider_subject=u.primary_email::text))) "+
         "FOR UPDATE OF s",[proof.sessionId,proof.userId]);

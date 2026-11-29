@@ -12,7 +12,7 @@ class OidcLoginUnavailableError extends Error{
 }
 const validSubject=value=>typeof value==='string'&&value.length>=1&&value.length<=255&&/^[\x21-\x7e]+$/.test(value);
 async function loginOidcSession(pool,provider,service,input,options,finalize){
-  if(!['GOOGLE','APPLE'].includes(provider)||!service||typeof service.complete!=='function'||typeof finalize!=='function')throw new OidcLoginRejectedError();
+  if(provider!=='GOOGLE'||!service||typeof service.complete!=='function'||typeof finalize!=='function')throw new OidcLoginRejectedError();
   // Provider HTTP and signature validation outside transaction; do not accept
   // subject, email, userId, or a preconstructed proof from caller input.
   const proof=await service.complete({code:input?.code,state:input?.state,clientBinding:input?.clientBinding,clientIp:input?.clientIp});

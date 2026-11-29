@@ -1,6 +1,6 @@
 # M0 → MVP 身分驗證與資料權限遷移設計
 
-狀態：**設計文件，尚未實作**。此文件延續 PRD v1.9.1（Email、Google、Apple 登入；不同使用者資料隔離；指定好友共享；不自動依 Email 合併身份）。M0 的單一 Demo User + Demo Bearer Token **僅供本機 PoC**。
+狀態：**設計路線圖；AUTH-01～03 核心已完成，AUTH-04 開發中**。此文件延續 PRD v1.9.1（Email、Google 登入（私人受邀使用）；不同使用者資料隔離；指定好友共享；不自動依 Email 合併身份）。M0 的單一 Demo User + Demo Bearer Token **僅供本機 PoC**。
 
 ## 1. 現況與安全界線
 
@@ -18,12 +18,11 @@
 
 ### auth_identities
 
-`id UUID PK`、`user_id FK users`、`provider`（EMAIL / GOOGLE / APPLE）、`provider_subject`、`password_hash NULL`、`created_at`、`last_used_at`。加 `UNIQUE(provider, provider_subject)`；EMAIL 的 subject 為明確正規化後的驗證地址。Google / Apple 以其受驗證之 subject 為鍵，**不是 email**。
+`id UUID PK`、`user_id FK users`、`provider`（EMAIL / GOOGLE；APPLE 為歷史 schema 相容值，禁用登入）、`provider_subject`、`password_hash NULL`、`created_at`、`last_used_at`。加 `UNIQUE(provider, provider_subject)`；EMAIL 的 subject 為明確正規化後的驗證地址。Google 以其受驗證之 subject 為鍵，**不是 email**。
 
 - Email 密碼採 Argon2id 與經過管理的參數，禁止明文或可逆儲存。
-- Google/Apple 身分經完整 OIDC/OAuth 驗證後才建立或登入；發行者、audience、exp、nonce/state/PKCE（依流程）均必須驗證。
+- Google 身分經完整 OIDC/OAuth 驗證後才建立或登入；發行者、audience、exp、nonce/state/PKCE（依流程）均必須驗證。
 - **不得因 email 相同就自動連結不同 provider**，即使郵件是 verified；須有既有 Session + 明確連結操作，並處理衝突及 re-auth。
-- Apple 隱藏電子郵件（private relay）不得當成固定的公開地址；以 provider subject 為主鍵。
 
 ### sessions
 
@@ -66,7 +65,6 @@
 | POST | /api/v1/auth/password/forgot | 寄發重設連結，避免帳號列舉 |
 | POST | /api/v1/auth/password/reset | 單次使用 Token 重設密碼並撤銷舊 Sessions |
 | POST | /api/v1/auth/oauth/google | 交換並驗證 Google OAuth/OIDC 憑證 |
-| POST | /api/v1/auth/oauth/apple | 交換並驗證 Apple OAuth/OIDC 憑證 |
 | POST | /api/v1/auth/link/:provider | 已登入使用者以 re-auth 連結身分 |
 | POST | /api/v1/auth/refresh | Refresh Token 旋轉 |
 | POST | /api/v1/auth/logout | 撤銷目前 Session |
@@ -92,7 +90,7 @@ Phase E — **正式切換**：部署前移除／強制停用 Demo Guard，所�
 ## 7. 驗收測試（必須可以在 CI 重複執行）
 
 - 註冊、驗證信、密碼登入、重設密碼、速率限制；錯誤不可列舉使用者。
-- Google / Apple 成功、錯誤的 iss/aud/nonce/exp/state/PKCE、重複 subject，不能誤連結同 Email 的兩個 provider。
+- Google 成功、錯誤的 iss/aud/nonce/exp/state/PKCE、重複 subject，不得依相同 Email 自動連結 Email 與 Google 身分。
 - Refresh rotate 成功／重用 token family 撤銷／登出後拒絕使用、移除裝置的 Session。
 - User A/B 各有相同 URL，必須存為獨立 Bookmark；所有列表、ID 讀寫及 Worker 都不跨帳號。
 - 好友分享撤銷後，該好友對原本的 API / AI 檢索 / 快取存取立即失敗。
@@ -105,7 +103,7 @@ Phase E — **正式切換**：部署前移除／強制停用 Demo Guard，所�
 AUTH-01：SQL Migration + 資料模型與 idempotency 範圍。
 AUTH-02：Email / Password / Email Verification / Reset。
 AUTH-03：Session + Refresh Rotation + Logout + Audit。
-AUTH-04：Google / Apple OAuth + explicit Account Linking。
+AUTH-04：Google OAuth + explicit Account Linking；新增私人邀請／准入控制（正式登入前硬性 Gate）。
 AUTH-05：Bookmark/API/Worker ACL，跨帳號自動化 E2E。
 AUTH-06：Mobile SecureStore Session 與 SQLite 帳號歸屬／認領 UI。
 AUTH-07：Web Cookie Session、CSRF 與部署安全。

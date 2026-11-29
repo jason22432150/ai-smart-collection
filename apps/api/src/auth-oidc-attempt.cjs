@@ -19,7 +19,7 @@ function createOidcAttemptService({pool,limiter,secret,profiles}={}){
   const key=Buffer.from(secret),configured=new Map();
   for(const item of profiles){
     if(!item||typeof item.id!=='string'||!PROFILE.test(item.id)||configured.has(item.id)||
-       !['GOOGLE','APPLE'].includes(item.provider)||typeof item.clientId!=='string'||item.clientId.length<1||item.clientId.length>255||
+       item.provider!=='GOOGLE'||typeof item.clientId!=='string'||item.clientId.length<1||item.clientId.length>255||
        !/^[A-Za-z0-9._-]+$/.test(item.clientId)||typeof item.redirectUri!=='string'||item.redirectUri.length>1024)throw configError();
     let uri;try{uri=new URL(item.redirectUri);}catch{throw configError();}
     // Initial backend callback profile only. Native custom-scheme flows are separate.
@@ -61,7 +61,7 @@ function createOidcAttemptService({pool,limiter,secret,profiles}={}){
         [digest(state),bindingHash(p,binding),p.provider,p.id,p.configHash,TTL_SECONDS]);
       await client.query('COMMIT');
       const nonce=derive('nonce',p,state);
-      const pkce=p.provider==='GOOGLE'?Object.freeze({method:'S256',challenge:createHash('sha256').update(derive('pkce',p,state),'ascii').digest('base64url')}):null;
+      const pkce=Object.freeze({method:'S256',challenge:createHash('sha256').update(derive('pkce',p,state),'ascii').digest('base64url')});
       return Object.freeze({provider:p.provider,profileId:p.id,clientId:p.clientId,redirectUri:p.redirectUri,state,nonce,pkce,expiresAt:new Date(created.rows[0].expires_at).toISOString()});
     }catch(e){if(client){try{await client.query('ROLLBACK');}catch{}}throw new OidcAttemptUnavailableError();}
     finally{if(client)client.release();}
@@ -79,7 +79,7 @@ function createOidcAttemptService({pool,limiter,secret,profiles}={}){
     }catch{throw new OidcAttemptUnavailableError();}
     if(result.rowCount!==1)throw new OidcAttemptRejectedError();
     // Trusted server-side exchange only. Never return the verifier to a public client.
-    return Object.freeze({provider:p.provider,profileId:p.id,clientId:p.clientId,redirectUri:p.redirectUri,expectedNonce:derive('nonce',p,state),codeVerifier:p.provider==='GOOGLE'?derive('pkce',p,state):null});
+    return Object.freeze({provider:p.provider,profileId:p.id,clientId:p.clientId,redirectUri:p.redirectUri,expectedNonce:derive('nonce',p,state),codeVerifier:derive('pkce',p,state)});
   }
   return Object.freeze({begin,consume});
 }

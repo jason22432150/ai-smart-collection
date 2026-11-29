@@ -17,6 +17,6 @@
 - [x] Android Emulator ACTION_SEND → SQLite → 強制停止 App → 重啟後收藏仍顯示（PR #22，GitHub Actions Run 46152268090 成功；非實體手機驗收）。
 
 ## 尚未完成
-Email / Google / Apple 登入、影音／留言擷取、AI、好友、BYOK、正式授權及發布。
+Email / Google 登入（私人邀請制）、影音／留言擷取、AI、好友、BYOK、正式授權及私人部署。
 ## 風險
 Expo Sharing 接收功能仍需在 Android/iOS 真機驗證，iOS 行為可能與理想的 Share Extension 不同。

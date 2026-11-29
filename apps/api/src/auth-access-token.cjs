@@ -26,7 +26,7 @@ function createAccessTokenService({pool,limiter,issuer,audience,activeKid,privat
   if(oidcProviders!==null){
     if(typeof oidcProviders!=='object'||Array.isArray(oidcProviders))throw configError();
     for(const [name,service] of Object.entries(oidcProviders)){
-      if(!['GOOGLE','APPLE'].includes(name)||!service||typeof service.complete!=='function')throw configError();
+      if(name!=='GOOGLE'||!service||typeof service.complete!=='function')throw configError();
       // Capture trusted method at construction, never accept a request-supplied service.
       providers.set(name,Object.freeze({complete:service.complete.bind(service)}));
     }
@@ -47,7 +47,7 @@ function createAccessTokenService({pool,limiter,issuer,audience,activeKid,privat
   }catch{throw configError();}
   const jose=()=>import('jose');
   // Always query PostgreSQL, no positive validity cache. A JWT alone is never authority.
-  const eligibility=" AND u.status='ACTIVE' AND EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id) "+
+  const eligibility=" AND u.status='ACTIVE' AND EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider IN ('EMAIL','GOOGLE')) "+
     "AND (NOT EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider='EMAIL') "+
     "OR (u.email_verified_at IS NOT NULL AND EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider='EMAIL' AND i.provider_subject=u.primary_email::text)))";
   async function liveSession(sessionId,condition,value,queryable=pool){

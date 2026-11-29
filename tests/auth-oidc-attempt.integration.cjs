@@ -7,7 +7,7 @@ const pool=new Pool({connectionString:process.env.DATABASE_URL,max:8});
 const clientIp='192.0.2.1',secret=randomBytes(32),binding=randomBytes(32).toString('base64url'),other=randomBytes(32).toString('base64url');
 const profiles=[
   {id:'google-web',provider:'GOOGLE',clientId:'test-google.example',redirectUri:'https://example.test/auth/google/callback'},
-  {id:'apple-web',provider:'APPLE',clientId:'test.apple.web',redirectUri:'https://example.test/auth/apple/callback'},
+  {id:'google-other',provider:'GOOGLE',clientId:'other-google.example',redirectUri:'https://example.test/auth/other/callback'},
 ];
 const calls=[],states=[];
 const limiter={check:async(action,input)=>{calls.push({action,...input});return {allowed:true};}};
@@ -26,7 +26,7 @@ async function main(){
   assert.ok(stored);assert.ok(stored.expires_at.getTime()-stored.created_at.getTime()<=301000);
   for(const value of [a.state,a.nonce,binding,a.pkce.challenge])assert.ok(!JSON.stringify(stored).includes(value));
   await assert.rejects(service.consume(callback(a,{clientBinding:other})),OidcAttemptRejectedError);
-  await assert.rejects(service.consume(callback(a,{profileId:'apple-web'})),OidcAttemptRejectedError);
+  await assert.rejects(service.consume(callback(a,{profileId:'google-other'})),OidcAttemptRejectedError);
   const changed=createOidcAttemptService({...config,profiles:[{...profiles[0],redirectUri:'https://example.test/auth/changed'},profiles[1]]});
   await assert.rejects(changed.consume(callback(a)),OidcAttemptRejectedError);
   const differentKey=createOidcAttemptService({...config,secret:randomBytes(32)});
@@ -39,9 +39,8 @@ async function main(){
   const race=await Promise.allSettled([service.consume(callback(b)),replica.consume(callback(b))]);
   assert.equal(race.filter(x=>x.status==='fulfilled').length,1);
   assert.ok(race.find(x=>x.status==='rejected').reason instanceof OidcAttemptRejectedError);
-  const apple=await begin('apple-web');
-  assert.equal(apple.pkce,null);
-  const result=await service.consume(callback(apple));assert.equal(result.expectedNonce,apple.nonce);assert.equal(result.codeVerifier,null);
+  assert.throws(()=>createOidcAttemptService({...config,profiles:[{...profiles[0],provider:'APPLE'}]}),TypeError);
+  await assert.rejects(service.begin(req('apple-web')),OidcAttemptRejectedError);
   const expired=await begin();
   await pool.query("UPDATE auth_oidc_attempts SET created_at=clock_timestamp()-interval '10 minutes',expires_at=clock_timestamp()-interval '1 second' WHERE state_hash=$1",[hash(expired.state)]);
   await assert.rejects(service.consume(callback(expired)),OidcAttemptRejectedError);
