@@ -4,6 +4,7 @@
  * Not an API controller: userId must come from a verified identity.
  */
 const {createHash, randomBytes, randomUUID} = require('node:crypto');
+const {recordSecurityEvent}=require('./auth-security-events.cjs');
 const DEFAULT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -79,6 +80,7 @@ async function rotateRefreshSession(pool,oldToken){
         "UPDATE auth_sessions SET revoked_at=COALESCE(revoked_at,NOW()) WHERE refresh_family_id=$1 AND user_id=$2",
         [row.refresh_family_id,row.user_id]
       );
+      await recordSecurityEvent(client,'REFRESH_REJECTED',row.user_id,row.refresh_family_id);
       await client.query('COMMIT');
       committed=true; // Rejection must not roll back the family revocation.
       throw new InvalidRefreshSessionError();
@@ -95,6 +97,7 @@ async function rotateRefreshSession(pool,oldToken){
       "VALUES ($1,$2,$3,$4,$5) RETURNING id,refresh_family_id,expires_at",
       [row.user_id,hashRefreshToken(newToken),row.refresh_family_id,row.expires_at,row.device_label]
     );
+    await recordSecurityEvent(client,'REFRESH_ROTATED',row.user_id,row.refresh_family_id);
     await client.query('COMMIT');
     committed=true;
     // Absolute expiry is fixed across rotations.
@@ -121,6 +124,7 @@ async function revokeRefreshFamily(pool,token){
       "UPDATE auth_sessions SET revoked_at=COALESCE(revoked_at,NOW()) WHERE refresh_family_id=$1 AND user_id=$2",
       [result.rows[0].refresh_family_id,result.rows[0].user_id]
     );
+    await recordSecurityEvent(client,'REFRESH_REVOKED',result.rows[0].user_id,result.rows[0].refresh_family_id);
     await client.query('COMMIT');
     committed=true;
   }catch(error){
