@@ -124,3 +124,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## CI 與分支管理
 
 日常使用 `CI`，原生建置與驗收集中於 `Native QA`。正常流程保留 `main` 與單一開發分支，PR 驗收後 squash merge，清理已合併分支。原生工作可手動選擇 `development`、`all` 或個別 target。共用 lockfile 變更仍觸發原生檢查，以避免漏掉跨 workspace 依賴。
+
+## AUTH-03c2 目前與全部裝置登出
+
+[登出交易設計](docs/architecture/auth-03c2-logout.md)：已驗證 Session 綁定、原子撤銷與跨帳號隔離。尚無公開 Auth API。

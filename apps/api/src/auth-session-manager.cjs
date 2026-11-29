@@ -95,6 +95,26 @@ function createSessionManager({pool,accessTokens,limiter}={}){
       return Object.freeze({accepted:true});
     });
   }
-  return Object.freeze({list,revokeDevice});
+  async function logoutCurrent(input){
+    const proof=await authenticate('sessionLogout',input);
+    return withActor(proof,async(client,currentFamily)=>{
+      // Resolve current family from the verified sid, never the request.
+      await client.query(
+        "UPDATE auth_sessions SET revoked_at=clock_timestamp() WHERE user_id=$1 AND refresh_family_id=$2 AND revoked_at IS NULL",
+        [proof.userId,currentFamily]);
+      return Object.freeze({accepted:true});
+    });
+  }
+  async function logoutAll(input){
+    const proof=await authenticate('sessionLogoutAll',input);
+    return withActor(proof,async(client)=>{
+      // Account-first lock serializes with login, refresh and password reset.
+      await client.query(
+        "UPDATE auth_sessions SET revoked_at=clock_timestamp() WHERE user_id=$1 AND revoked_at IS NULL",
+        [proof.userId]);
+      return Object.freeze({accepted:true});
+    });
+  }
+  return Object.freeze({list,revokeDevice,logoutCurrent,logoutAll});
 }
 module.exports={createSessionManager,SessionManagementRejectedError,SessionManagementUnavailableError};

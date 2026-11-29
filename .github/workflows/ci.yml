@@ -97,6 +97,8 @@ jobs:
         run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-access-token.integration.cjs
       - name: AUTH-03c1 device session listing and remote logout PostgreSQL integration tests
         run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-session-manager.integration.cjs
+      - name: AUTH-03c2 current and all-device logout PostgreSQL integration tests
+        run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-session-logout.integration.cjs
       - name: Reuse volume, rerun migration, verify retained API data
         env:
           DEMO_BEARER_TOKEN: ci_local_test_only_bearer_token_0123456789
