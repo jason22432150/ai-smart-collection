@@ -97,6 +97,14 @@ async function main(){
   assert.ok((await userFor(concurrent)).email_verified_at);
   assert.ok((await rowFor(single.token)).consumed_at);
 
+  const multi=await createUser('multi','multi@example.test');
+  const [one,two]=await Promise.all([issueEmailVerificationToken(pool,multi),issueEmailVerificationToken(pool,multi)]);
+  const both=await Promise.allSettled([consumeEmailVerificationToken(pool,one.token),consumeEmailVerificationToken(pool,two.token)]);
+  assert.equal(both.filter(x=>x.status==='fulfilled').length,1);
+  assert.equal(both.filter(x=>x.status==='rejected'&&invalid(x.reason)).length,1);
+  assert.ok((await rowFor(one.token)).consumed_at);
+  assert.ok((await rowFor(two.token)).consumed_at);
+
   const separate=await createUser('separate','separate@example.test');
   const separateToken=await issueEmailVerificationToken(pool,separate);
   assert.equal((await userFor(separate)).email_verified_at,null);

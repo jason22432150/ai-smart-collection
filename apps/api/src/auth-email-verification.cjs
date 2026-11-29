@@ -41,7 +41,7 @@ async function issueEmailVerificationToken(pool,userId,options={}){
     "INSERT INTO auth_one_time_tokens (user_id,purpose,token_hash,email_snapshot,expires_at) "+
     "SELECT u.id,'EMAIL_VERIFY',$2,u.primary_email,$3 "+
     "FROM auth_users u WHERE u.id=$1 AND u.status='ACTIVE' "+
-    "AND u.primary_email IS NOT NULL AND u.email_verified_at IS NULL "+
+    "AND u.primary_email IS NOT NULL AND u.email_verified_at IS NULL FOR UPDATE OF u "+
     "RETURNING id,expires_at,email_snapshot",
     [userId,hashEmailToken(secret),new Date(Date.now()+ttlMs)]
   );
@@ -63,6 +63,14 @@ async function consumeEmailVerificationToken(pool,secret){
   let committed=false;
   try{
     await client.query('BEGIN');
+    // All verification operations acquire the account lock before token locks.
+    // Prevents two different links for one account deadlocking on bulk invalidation.
+    const owner=await client.query(
+      "SELECT user_id FROM auth_one_time_tokens WHERE token_hash=$1 AND purpose='EMAIL_VERIFY'",[hash]
+    );
+    if(owner.rowCount!==1)throw new InvalidEmailVerificationError();
+    const locked=await client.query("SELECT id FROM auth_users WHERE id=$1 FOR UPDATE",[owner.rows[0].user_id]);
+    if(locked.rowCount!==1)throw new InvalidEmailVerificationError();
     const found=await client.query(
       "SELECT t.id,t.user_id,t.email_snapshot,t.expires_at,t.consumed_at,"+
       "u.status,u.email_verified_at "+

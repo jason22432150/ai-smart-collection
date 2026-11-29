@@ -80,3 +80,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-02a Email 驗證基礎
 
 內部 Email Token 的雜湊保存、原始 Email 綁定、一次性兌換與 PostgreSQL 競態測試請見 [AUTH-02a 技術說明](docs/architecture/auth-02a-email-verification.md)。**尚未提供對外註冊、寄信或登入服務。**
+
+## AUTH-02b Email 密碼內部核心
+
+[AUTH-02b 技術說明](docs/architecture/auth-02b-email-password.md)：Argon2id、交易式未驗證帳號註冊、已驗證帳號密碼檢查及 PostgreSQL CI 測試。**沒有開放 HTTP 註冊／登入、寄信、密碼重設或正式 Session API。**
