@@ -46,6 +46,7 @@ async function main(){
   await assert.rejects(manager.list(req(current,{limit:101})),SessionManagementRejectedError);
   await assert.rejects(manager.list(req(current,{after:'bad'})),SessionManagementRejectedError);
   await assert.rejects(manager.revokeDevice(req(current,{familyId:current.refreshFamilyId})),SessionManagementRejectedError);
+  await assert.rejects(manager.revokeDevice(req(current,{familyId:current.refreshFamilyId.toUpperCase()})),SessionManagementRejectedError);
   assert.deepEqual(await manager.revokeDevice(req(current,{familyId:foreign.refreshFamilyId})),{accepted:true});
   assert.deepEqual(await manager.revokeDevice(req(current,{familyId:randomUUID()})),{accepted:true});
   assert.equal(await active(bob.userId,foreign.refreshFamilyId),1);

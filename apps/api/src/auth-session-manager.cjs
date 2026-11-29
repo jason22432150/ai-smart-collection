@@ -1,7 +1,7 @@
 'use strict';
 // Internal AUTH-03c1: verified Access Token only, never caller-supplied owner.
 const {createHash}=require('node:crypto');
-const {InvalidAccessTokenError,AccessTokenUnavailableError}=require('./auth-access-token.cjs');
+const {InvalidAccessTokenError}=require('./auth-access-token.cjs');
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const validId=value=>typeof value==='string'&&UUID.test(value);
 class SessionManagementRejectedError extends Error{
@@ -87,7 +87,7 @@ function createSessionManager({pool,accessTokens,limiter}={}){
     if(!validId(target))throw new SessionManagementRejectedError();
     return withActor(proof,async(client,currentFamily)=>{
       // Current device logout is a separate operation (AUTH-03c2).
-      if(target===currentFamily)throw new SessionManagementRejectedError();
+      if(target.toLowerCase()===currentFamily.toLowerCase())throw new SessionManagementRejectedError();
       // Scoped by verified owner, not target ID alone. Idempotent, no existence oracle.
       await client.query(
         "UPDATE auth_sessions SET revoked_at=clock_timestamp() WHERE user_id=$1 AND refresh_family_id=$2 AND revoked_at IS NULL",
