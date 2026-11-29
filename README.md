@@ -116,3 +116,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-03b Access Token 核心
 
 [JWT 與 Session 驗證設計](docs/architecture/auth-03b-access-token.md)：ES256 短效 JWT、固定 issuer/audience、金鑰輪替與每次資料庫 Session 活性檢查。仍未啟用公開 Auth API。
+
+## AUTH-03c1 裝置 Session 管理
+
+[裝置清單與遠端登出](docs/architecture/auth-03c1-device-sessions.md)：固定 family 識別、分頁、帳號隔離及交易內即時撤銷；仍無公開 Auth API。
