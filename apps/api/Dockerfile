@@ -18,7 +18,9 @@ RUN npm run build --workspace @smart-collection/api \
  && cp apps/api/src/auth-rate-limit.cjs apps/api/dist/auth-rate-limit.cjs \
  && cp apps/api/src/auth-redis-adapter.cjs apps/api/dist/auth-redis-adapter.cjs \
  && cp apps/api/src/auth-mailer.cjs apps/api/dist/auth-mailer.cjs \
- && cp apps/api/src/auth-mail-queue.cjs apps/api/dist/auth-mail-queue.cjs
+ && cp apps/api/src/auth-mail-queue.cjs apps/api/dist/auth-mail-queue.cjs \
+ && cp apps/api/src/auth-password-policy.cjs apps/api/dist/auth-password-policy.cjs \
+ && cp apps/api/src/auth-password-blocklist.cjs apps/api/dist/auth-password-blocklist.cjs
 
 FROM node:22-alpine AS runtime
 ENV NODE_ENV=production

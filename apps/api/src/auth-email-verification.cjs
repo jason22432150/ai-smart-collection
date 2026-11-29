@@ -57,7 +57,7 @@ async function issueEmailVerificationToken(pool,userId,options={}){
  * Private redemption transaction. Account lock precedes token/identity locks.
  * A token cannot verify a different/currently changed email address.
  */
-async function redeemEmailVerification(pool,secret,newPasswordHash){
+async function redeemEmailVerification(pool,secret,newPasswordHash,newPassword){
   const hash=hashEmailToken(secret);
   const client=await pool.connect();
   let committed=false;
@@ -73,7 +73,7 @@ async function redeemEmailVerification(pool,secret,newPasswordHash){
     if(locked.rowCount!==1)throw new InvalidEmailVerificationError();
     const found=await client.query(
       "SELECT t.id,t.user_id,t.email_snapshot,t.expires_at,t.consumed_at,"+
-      "u.status,u.email_verified_at "+
+      "u.status,u.email_verified_at,u.username,u.primary_email "+
       "FROM auth_one_time_tokens t JOIN auth_users u ON u.id=t.user_id "+
       "WHERE t.token_hash=$1 AND t.purpose='EMAIL_VERIFY' FOR UPDATE OF t",
       [hash]
@@ -99,6 +99,8 @@ async function redeemEmailVerification(pool,secret,newPasswordHash){
          emailIdentities[0].provider_subject!==row.email_snapshot.toLowerCase()){
         throw new InvalidEmailVerificationError();
       }
+      const {acceptableNewPassword}=require('./auth-password-policy.cjs');
+      if(!acceptableNewPassword(newPassword,{email:row.primary_email,username:row.username}))throw new InvalidEmailVerificationError();
       const sessions=await client.query("SELECT id FROM auth_sessions WHERE user_id=$1 LIMIT 1",[row.user_id]);
       if(sessions.rowCount!==0)throw new InvalidEmailVerificationError();
       const replaced=await client.query(
@@ -145,10 +147,11 @@ async function consumeEmailVerificationToken(pool,secret){
 async function activateEmailAccount(pool,secret,newPassword){
   hashEmailToken(secret);
   // Lazy import keeps token-format-only baseline tests dependency-free.
-  const {hashPassword,validPassword}=require('./auth-email-password.cjs');
-  if(!validPassword(newPassword))throw new InvalidEmailVerificationError();
+  const {hashPassword}=require('./auth-email-password.cjs');
+  const {acceptableNewPassword}=require('./auth-password-policy.cjs');
+  if(!acceptableNewPassword(newPassword))throw new InvalidEmailVerificationError();
   const hash=await hashPassword(newPassword);
-  return redeemEmailVerification(pool,secret,hash);
+  return redeemEmailVerification(pool,secret,hash,newPassword);
 }
 module.exports={
   InvalidEmailVerificationError,hashEmailToken,
