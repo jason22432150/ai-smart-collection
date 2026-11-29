@@ -58,7 +58,19 @@ async function main(){
     assert.equal(batch.outcome,'completed');assert.equal(batch.sessionsDeleted,1);assert.equal(batch.auditDeleted,1);
     assert.ok(await exists('auth_sessions',old1.id));
   }finally{await held.query('ROLLBACK');held.release();}
+  // A locked account is skipped, even if its session rows are not locked.
+  const ownerLock=await pool.connect();
+  const heldOld=await fixture(a,randomUUID(),11,true);
+  try{
+    await ownerLock.query('BEGIN');await ownerLock.query('SELECT id FROM auth_users WHERE id=$1 FOR UPDATE',[a]);
+    await pruneAuthRetention(pool,{batchSize:1000});assert.ok(await exists('auth_sessions',heldOld.id));
+  }finally{await ownerLock.query('ROLLBACK');ownerLock.release();}
+  const pending=await user('pending');
+  await pool.query("UPDATE auth_users SET admission_status='PENDING',primary_email=$2 WHERE id=$1",[pending,prefix+'@example.test']);
+  await pool.query("INSERT INTO auth_identities(user_id,provider,provider_subject,password_hash) VALUES($1,'EMAIL',$2,'$argon2id$fixture')",[pending,prefix+'@example.test']);
+  const historical=await fixture(pending,randomUUID(),30,true);
   const result=await pruneAuthRetention(pool,{batchSize:1000});
+  assert.ok(await exists('auth_sessions',historical.id));assert.equal(await exists('auth_sessions',heldOld.id),false);
   assert.equal(result.outcome,'completed');
   for(const s of [old1,old2,otherOld])assert.equal(await exists('auth_sessions',s.id),false);
   for(const s of [grace,mixedOld,mixedLive])assert.equal(await exists('auth_sessions',s.id),true);

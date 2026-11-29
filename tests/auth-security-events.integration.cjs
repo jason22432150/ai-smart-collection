@@ -6,7 +6,7 @@ const {registerEmailAccount,InvalidEmailCredentialsError}=require('./apps/api/di
 const {issueEmailVerificationToken,activateEmailAccount}=require('./apps/api/dist/auth-email-verification.cjs');
 const {issuePasswordResetToken,resetEmailPassword}=require('./apps/api/dist/auth-password-reset.cjs');
 const {revokeRefreshFamily,InvalidRefreshSessionError}=require('./apps/api/dist/auth-session.cjs');
-const {createAccessTokenService}=require('./apps/api/dist/auth-access-token.cjs');
+const {createAccessTokenService,InvalidAccessTokenError}=require('./apps/api/dist/auth-access-token.cjs');
 const {createSessionManager,SessionManagementUnavailableError}=require('./apps/api/dist/auth-session-manager.cjs');
 const {recordSecurityEvent}=require('./apps/api/dist/auth-security-events.cjs');
 const pool=new Pool({connectionString:process.env.DATABASE_URL,max:8});
@@ -40,6 +40,20 @@ async function main(){
   assert.equal(await count(a.userId,'REFRESH_REJECTED'),1);
   const rejected=(await events(a.userId)).find(e=>e.event_type==='REFRESH_REJECTED');
   assert.equal(rejected.actor_family_id,next.refreshFamilyId);
+  // Force a real SQL error so PostgreSQL enters failed-transaction state.
+  const replay=await login(a),successor=await refresh(replay);
+  const auditDown={query:(...args)=>pool.query(...args),connect:async()=>{const c=await pool.connect();return {query:(sql,args)=>sql.startsWith('INSERT INTO auth_security_events')?c.query('SELECT 1/0'):c.query(sql,args),release:()=>c.release()};}};
+  const brokenRefresh=createAccessTokenService({...config,pool:auditDown});
+  await assert.rejects(brokenRefresh.refresh({refreshToken:replay.refreshToken,clientIp}),InvalidRefreshSessionError);
+  assert.equal(await count(a.userId,'REFRESH_REJECTED'),1);
+  assert.ok((await pool.query('SELECT revoked_at FROM auth_sessions WHERE id=$1',[successor.sessionId])).rows[0].revoked_at);
+  await assert.rejects(service.verify(successor.accessToken),InvalidAccessTokenError);
+  assert.equal((await service.verify(z.accessToken)).userId,b.userId);
+  // Normal successful refresh remains atomic: audit failure must roll back rotation.
+  const retry=await login(a);
+  await assert.rejects(brokenRefresh.refresh({refreshToken:retry.refreshToken,clientIp}));
+  assert.equal((await pool.query('SELECT revoked_at FROM auth_sessions WHERE id=$1',[retry.sessionId])).rows[0].revoked_at,null);
+  const retryNext=await refresh(retry);await revokeRefreshFamily(pool,retryNext.refreshToken);
   const other=await login(a);
   await manager.revokeDevice(req(y,{familyId:z.refreshFamilyId}));
   await manager.revokeDevice(req(y,{familyId:randomUUID()}));
@@ -52,7 +66,7 @@ async function main(){
   assert.equal(await count(a.userId,'LOGOUT_CURRENT'),1);
   const w=await login(a);
   await revokeRefreshFamily(pool,w.refreshToken);
-  assert.equal(await count(a.userId,'REFRESH_REVOKED'),1);
+  assert.equal(await count(a.userId,'REFRESH_REVOKED'),2);
   const q=await login(a);await login(a);
   // Audit insert failure after mutation must roll back the entire logout.
   const broken={query:(...args)=>pool.query(...args),connect:async()=>{const c=await pool.connect();return {query:(sql,args)=>sql.startsWith('INSERT INTO auth_security_events')?Promise.reject(Error('injected audit failure')):c.query(sql,args),release:()=>c.release()};}};

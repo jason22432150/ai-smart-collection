@@ -21,15 +21,24 @@ async function pruneAuthRetention(pool,{batchSize=POLICY.defaultBatch}={}){
       await client.query('ROLLBACK');
       return Object.freeze({outcome:'busy',sessionsDeleted:0,auditDeleted:0});
     }
+    // Choose bounded eligible owners, skip busy accounts, then recheck in a
+    // fresh statement after taking account locks. Preserve historical sessions
+    // of unverified EMAIL accounts: activation checks that none ever exist.
+    const owners=await client.query(
+      "SELECT u.id FROM auth_users u WHERE (u.email_verified_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider='EMAIL'))"+
+      " AND EXISTS (SELECT 1 FROM auth_sessions s WHERE s.user_id=u.id AND s.expires_at<=transaction_timestamp()-interval '7 days'"+
+      " AND NOT EXISTS (SELECT 1 FROM auth_sessions newer WHERE newer.user_id=s.user_id AND newer.refresh_family_id=s.refresh_family_id AND newer.expires_at>transaction_timestamp()-interval '7 days'))"+
+      " ORDER BY u.id LIMIT $1 FOR UPDATE OF u SKIP LOCKED",[batchSize]);
     const sessions=await client.query(
       "WITH candidate AS ("+
       " SELECT s.id FROM auth_sessions s"+
-      " WHERE s.expires_at<=transaction_timestamp()-interval '7 days'"+
+      " WHERE s.user_id=ANY($2::uuid[]) AND s.expires_at<=transaction_timestamp()-interval '7 days'"+
+      " AND EXISTS (SELECT 1 FROM auth_users u WHERE u.id=s.user_id AND (u.email_verified_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider='EMAIL')))"+
       " AND NOT EXISTS (SELECT 1 FROM auth_sessions newer WHERE newer.user_id=s.user_id"+
       " AND newer.refresh_family_id=s.refresh_family_id AND newer.expires_at>transaction_timestamp()-interval '7 days')"+
       " ORDER BY s.expires_at,s.id LIMIT $1 FOR UPDATE OF s SKIP LOCKED"+
       ") DELETE FROM auth_sessions s USING candidate c WHERE s.id=c.id",
-      [batchSize]);
+      [batchSize,owners.rows.map(x=>x.id)]);
     // Audit records intentionally have no FK to session/family rows.
     const audit=await client.query(
       "WITH candidate AS (SELECT id FROM auth_security_events"+
