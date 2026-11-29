@@ -119,6 +119,8 @@ jobs:
         run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-invited-email.integration.cjs
       - name: PRIVATE-01d account admission and suspension PostgreSQL integration tests
         run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-admission.integration.cjs
+      - name: PRIVATE-02 local operator CLI PostgreSQL integration tests
+        run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-operator.integration.cjs
       - name: Reuse volume, rerun migration, verify retained API data
         env:
           DEMO_BEARER_TOKEN: ci_local_test_only_bearer_token_0123456789

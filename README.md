@@ -176,3 +176,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## PRIVATE-01d 帳號准入
 
 [帳號核准與停權](docs/architecture/private-01d-admission.md)：預設待核准、受邀原子核准、停權撤銷 Session、恢復後重新登入；尚無管理入口或公開 API。
+
+## PRIVATE-02 本機管理工具
+
+[管理員 CLI 操作說明](docs/architecture/private-02-operator.md)：使用既有伺服器 Docker 權限管理邀請、帳號核准及停權，不額外開放管理 API。
