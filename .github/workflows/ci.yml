@@ -79,6 +79,8 @@ jobs:
         run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-email-password.integration.cjs
       - name: AUTH-02c safe Email account activation integration tests
         run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-email-activation.integration.cjs
+      - name: AUTH-02d password reset and concurrent session revocation PostgreSQL tests
+        run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-password-reset.integration.cjs
       - name: Reuse volume, rerun migration, verify retained API data
         env:
           DEMO_BEARER_TOKEN: ci_local_test_only_bearer_token_0123456789

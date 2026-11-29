@@ -38,12 +38,20 @@ async function issueRefreshSession(pool,userId,options={}){
   const token=issueSecret();
   const result=await pool.query(
     "INSERT INTO auth_sessions (user_id,refresh_token_hash,refresh_family_id,expires_at,device_label) "+
-    "SELECT id,$2,$3,$4,$5 FROM auth_users WHERE id=$1 AND status='ACTIVE' "+
+    "SELECT u.id,$2,$3,$4,$5 FROM auth_users u WHERE u.id=$1 AND u.status='ACTIVE' AND (u.email_verified_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider='EMAIL')) FOR UPDATE OF u "+
     "RETURNING id,refresh_family_id,expires_at",
     [userId,hashRefreshToken(token),randomUUID(),new Date(Date.now()+ttlMs),deviceLabel]
   );
   if(result.rowCount!==1)throw new InvalidRefreshSessionError();
   return publicSession(result.rows[0],token);
+}
+// All session mutation paths lock the user before any session row. This
+// serializes distinct refresh tokens, logout and password-reset revocation.
+async function lockSessionOwner(client,hash){
+  const owner=await client.query("SELECT user_id FROM auth_sessions WHERE refresh_token_hash=$1",[hash]);
+  if(owner.rowCount!==1)throw new InvalidRefreshSessionError();
+  const locked=await client.query("SELECT id FROM auth_users WHERE id=$1 FOR UPDATE",[owner.rows[0].user_id]);
+  if(locked.rowCount!==1)throw new InvalidRefreshSessionError();
 }
 /**
  * One-time 256-bit token rotation.
@@ -56,19 +64,20 @@ async function rotateRefreshSession(pool,oldToken){
   let committed=false;
   try{
     await client.query('BEGIN');
+    await lockSessionOwner(client,oldHash);
     const found=await client.query(
-      "SELECT s.id,s.user_id,s.refresh_family_id,s.expires_at,s.revoked_at,s.device_label,u.status AS user_status "+
+      "SELECT s.id,s.user_id,s.refresh_family_id,s.expires_at,s.revoked_at,s.device_label,u.status AS user_status,(s.expires_at<=clock_timestamp()) AS expired "+
       "FROM auth_sessions s JOIN auth_users u ON u.id=s.user_id "+
       "WHERE s.refresh_token_hash=$1 FOR UPDATE OF s",
       [oldHash]
     );
     if(found.rowCount!==1)throw new InvalidRefreshSessionError();
     const row=found.rows[0];
-    const expired=new Date(row.expires_at).getTime()<=Date.now();
+    const expired=row.expired;
     if(row.revoked_at||expired||row.user_status!=='ACTIVE'){
       await client.query(
-        "UPDATE auth_sessions SET revoked_at=COALESCE(revoked_at,NOW()) WHERE refresh_family_id=$1",
-        [row.refresh_family_id]
+        "UPDATE auth_sessions SET revoked_at=COALESCE(revoked_at,NOW()) WHERE refresh_family_id=$1 AND user_id=$2",
+        [row.refresh_family_id,row.user_id]
       );
       await client.query('COMMIT');
       committed=true; // Rejection must not roll back the family revocation.
@@ -102,14 +111,15 @@ async function revokeRefreshFamily(pool,token){
   let committed=false;
   try{
     await client.query('BEGIN');
+    await lockSessionOwner(client,hash);
     const result=await client.query(
-      "SELECT refresh_family_id FROM auth_sessions WHERE refresh_token_hash=$1 FOR UPDATE",
+      "SELECT refresh_family_id,user_id FROM auth_sessions WHERE refresh_token_hash=$1 FOR UPDATE",
       [hash]
     );
     if(result.rowCount!==1)throw new InvalidRefreshSessionError();
     await client.query(
-      "UPDATE auth_sessions SET revoked_at=COALESCE(revoked_at,NOW()) WHERE refresh_family_id=$1",
-      [result.rows[0].refresh_family_id]
+      "UPDATE auth_sessions SET revoked_at=COALESCE(revoked_at,NOW()) WHERE refresh_family_id=$1 AND user_id=$2",
+      [result.rows[0].refresh_family_id,result.rows[0].user_id]
     );
     await client.query('COMMIT');
     committed=true;
