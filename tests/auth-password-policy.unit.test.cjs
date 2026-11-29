@@ -19,3 +19,8 @@ test('account-specific whole password checks do not reject unrelated passphrases
   for(const password of ['orchardtraveler chose seven violet moons','星光穿過樹林落在安靜的湖面之上','  Violet comet orchard 47  ','a-strong_password is not a single word 39'])assert.equal(acceptableNewPassword(password,context),true);
   assert.equal(validPassword('correct horse battery staple'),true,'legacy login format policy unchanged');
 });
+
+test('account identifiers ending in digits remain protected',()=>{
+  const context={username:'orchardtraveler42',email:'mailboxholder42@example.test'};
+  for(const value of ['orchardtraveler422026','2026orchardtraveler42','mailboxholder422026'])assert.equal(acceptableNewPassword(value,context),false);
+});

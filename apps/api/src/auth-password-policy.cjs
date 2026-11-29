@@ -9,7 +9,7 @@ function validPassword(value){
 const examples=new Set([
   'correct horse battery staple','this is my password','thisismypassword',
   'password password','password123456789','iloveyouiloveyou',
-  'ai smart collection','aism art collection','智慧收藏智慧收藏','密碼密碼密碼密碼密碼密碼密碼密碼'
+  'ai smart collection','智慧收藏智慧收藏','密碼密碼密碼密碼密碼密碼密碼密碼'
 ].map(canonical));
 const simpleRoots=new Set(['password','passwd','qwerty','admin','administrator','welcome','letmein','iloveyou','changeme','default','secret','login','123456','abc123','trustnoone','aismartcollection','ai智慧收藏','智慧收藏','密碼','密码','管理員','管理员']);
 function compact(value){return canonical(value).replace(/[\s._@!#$%&*+\-]/gu,'');}
@@ -39,7 +39,11 @@ function weakNewPassword(value,context={}){
   for(const candidate of candidates){
     if(typeof candidate!=='string'||candidate.length>320)continue;
     const identifier=compact(candidate);
-    if(identifier.length>=4&&(plain===identifier||root===identifier))return true;
+    if(identifier.length<4)continue;
+    // Preserve digits that are part of the identifier itself.
+    if(plain===identifier||
+       (plain.startsWith(identifier)&&/^[0-9]+$/.test(plain.slice(identifier.length)))||
+       (plain.endsWith(identifier)&&/^[0-9]+$/.test(plain.slice(0,-identifier.length))))return true;
   }
   return false;
 }
