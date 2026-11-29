@@ -146,3 +146,21 @@ jobs:
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout "$d/key.pem" -out "$d/cert.pem" 2>/dev/null
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout "$d/untrusted-key.pem" -out "$d/untrusted-cert.pem" 2>/dev/null
           NODE_EXTRA_CA_CERTS="$d/cert.pem" AUTH_TEST_TLS_KEY="$d/key.pem" AUTH_TEST_TLS_CERT="$d/cert.pem" AUTH_TEST_UNTRUSTED_KEY="$d/untrusted-key.pem" AUTH_TEST_UNTRUSTED_CERT="$d/untrusted-cert.pem" node tests/auth-mailer.integration.cjs
+
+  prune-merged-branches:
+    name: One-time verified merged branch cleanup
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'jason22432150/ai-smart-collection'
+    needs: [baseline, typecheck, api-container, api-integration, auth-transport]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Delete only reviewed merged refs with exact SHA leases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/prune-merged-branches.py

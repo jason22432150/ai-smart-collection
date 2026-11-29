@@ -2,7 +2,7 @@
 
 本工作流程使用 React Native + Expo CNG 產生內含 JavaScript 的 Android 測試 APK，讓實機 Sharesheet 和 SQLite 驗收不需要持續連接 Metro 開發伺服器。
 
-- 工作流程：.github/workflows/android-standalone-qa.yml
+- 工作流程：.github/workflows/native-qa.yml
 - 觸發：本工作流程與本文修改的 PR，或使用 GitHub Actions 的 Run workflow 手動執行。避免每個 Mobile PR 重複編譯以節省額度。
 - 步驟 npm ci：以根目錄 Lockfile 安裝依賴，確保版本固定。
 - 步驟 npx expo prebuild --platform android --non-interactive --clean：以 Expo Config Plugins 產生原生工程，不預設自寫 Kotlin。
@@ -24,4 +24,4 @@
 
 每當 main 的 apps/mobile、Workspace package.json/package-lock.json 或 QA workflow 變動時，GitHub Actions 會重新建置獨立 QA APK。這是為了避免 QA 下載到舊 PR 的 App，漏掉已合併的新功能。純後端/文件變更則不觸發此資源較重的編譯。
 
-請在 GitHub Actions 查看 Android Standalone QA APK 的最新成功工作流程，下載對應 main Commit 的 Artifact。公開儲存庫的 APK 不含正式憑證，只適用於開發驗收。簽章可能隨建置變動，覆蓋安裝前先備份本機資料。
+請在 GitHub Actions 查看 Native QA 中 Android Standalone QA APK（standalone-qa job）的最新成功工作流程，下載對應 main Commit 的 Artifact。公開儲存庫的 APK 不含正式憑證，只適用於開發驗收。簽章可能隨建置變動，覆蓋安裝前先備份本機資料。

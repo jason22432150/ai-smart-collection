@@ -1,0 +1,331 @@
+name: Native QA
+
+on:
+  pull_request:
+    paths:
+      - 'apps/mobile/**'
+      - 'packages/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/native-qa.yml'
+      - 'scripts/verify_ios_share_extension.py'
+      - 'scripts/ci/ios-simulator-launch-smoke.sh'
+      - 'scripts/ci/android-share-smoke.sh'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/mobile/**'
+      - 'packages/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/native-qa.yml'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Native QA target'
+        type: choice
+        required: true
+        default: development
+        options:
+          - development
+          - all
+          - android-debug
+          - ios-simulator
+          - android-standalone
+          - android-share-smoke
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-qa-${{ github.ref }}-${{ github.event_name }}-${{ inputs.target || 'auto' }}
+  cancel-in-progress: true
+
+jobs:
+  scope:
+    name: Select required native jobs
+    runs-on: ubuntu-latest
+    outputs:
+      android: ${{ steps.select.outputs.android }}
+      ios: ${{ steps.select.outputs.ios }}
+      standalone: ${{ steps.select.outputs.standalone }}
+      smoke: ${{ steps.select.outputs.smoke }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Select native checks without dropping shared-lockfile coverage
+        id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          TARGET: ${{ inputs.target || '' }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python3 - <<'PY'
+          import os, subprocess
+          event = os.environ['EVENT']
+          target = os.environ['TARGET']
+          selected = dict.fromkeys(('android', 'ios', 'standalone', 'smoke'), False)
+          if event == 'workflow_dispatch':
+              targets = {
+                  'development': ('android', 'ios'),
+                  'all': tuple(selected),
+                  'android-debug': ('android',),
+                  'ios-simulator': ('ios',),
+                  'android-standalone': ('standalone',),
+                  'android-share-smoke': ('smoke',),
+              }
+              for key in targets[target]:
+                  selected[key] = True
+          else:
+              try:
+                  raw = subprocess.check_output(['git', 'diff', '--name-only', '-z', os.environ['BASE'], os.environ['HEAD']])
+                  paths = set(os.fsdecode(x) for x in raw.split(b'\0') if x)
+              except (OSError, subprocess.CalledProcessError):
+                  # Unknown diff: run every native check instead of silently skipping.
+                  paths = {'.github/workflows/native-qa.yml'}
+              config = '.github/workflows/native-qa.yml' in paths
+              shared = bool(paths & {'package.json', 'package-lock.json'}) or any(p.startswith(('apps/mobile/', 'packages/')) for p in paths)
+              if event == 'pull_request':
+                  selected['android'] = shared or config
+                  selected['ios'] = shared or config or bool(paths & {'scripts/verify_ios_share_extension.py', 'scripts/ci/ios-simulator-launch-smoke.sh'})
+                  selected['smoke'] = config or 'scripts/ci/android-share-smoke.sh' in paths
+                  selected['standalone'] = config
+              elif event == 'push':
+                  selected['standalone'] = shared or config
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+              for key, value in selected.items():
+                  print(f'{key}={str(value).lower()}', file=f)
+          PY
+  android-debug:
+    needs: scope
+    if: needs.scope.outputs.android == 'true'
+    name: Expo CNG / Android Debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      EXPO_NO_TELEMETRY: '1'
+      CI: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify GitHub runner's preinstalled Android SDK
+        run: |
+          test -n "${ANDROID_HOME:-}"
+          test -d "$ANDROID_HOME/platforms"
+          echo "Using Android SDK: $ANDROID_HOME"
+      - name: Install pinned dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Generate native Android project with Expo config plugins
+        working-directory: apps/mobile
+        run: npx expo prebuild --platform android --non-interactive --clean
+      - name: Compile Development Build (no store credentials required)
+        working-directory: apps/mobile/android
+        run: ./gradlew :app:assembleDebug --no-daemon --console=plain
+      - name: Verify Android manifest contains sharing declarations
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          unzip -p "$APK" AndroidManifest.xml | strings -el > "$RUNNER_TEMP/android-manifest-strings.txt"
+          for VALUE in android.intent.action.SEND android.intent.action.SEND_MULTIPLE text/plain 'image/*'; do
+            if ! grep -Fq "$VALUE" "$RUNNER_TEMP/android-manifest-strings.txt"; then
+              echo "::error::Android Manifest is missing expected share marker: $VALUE"
+              exit 1
+            fi
+          done
+          echo "Share intent action / MIME markers found (device-level dispatch still requires manual testing)."
+      - name: Upload installable APK for authorized device testing
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-smart-collection-android-debug
+          path: apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  ios-simulator:
+    needs: scope
+    if: needs.scope.outputs.ios == 'true'
+    name: Expo CNG / iOS Simulator Debug
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      CI: '1'
+      EXPO_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Report Xcode version
+        run: xcodebuild -version
+      - name: Install pinned workspace dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Generate iOS project using Expo config plugins
+        working-directory: apps/mobile
+        run: npx expo prebuild --platform ios --non-interactive --clean
+      - name: Build for iOS Simulator without Apple credentials
+        shell: bash
+        working-directory: apps/mobile/ios
+        run: |
+          set -euo pipefail
+          PROJECT="$(find . -maxdepth 1 -type d -name '*.xcodeproj' -print -quit)"
+          test -n "$PROJECT"
+          SCHEME="$(basename "$PROJECT" .xcodeproj)"
+          test -d "$SCHEME.xcworkspace"
+          echo "Building $SCHEME.xcworkspace / $SCHEME for iOS Simulator"
+          xcodebuild \
+            -workspace "$SCHEME.xcworkspace" \
+            -scheme "$SCHEME" \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/ios-derived-data" \
+            -jobs 2 \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+      - name: Verify compiled iOS Share Extension contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="$(find "$RUNNER_TEMP/ios-derived-data/Build/Products/Debug-iphonesimulator" -maxdepth 1 -type d -name '*.app' -print -quit)"
+          test -n "$APP"
+          python3 scripts/verify_ios_share_extension.py "$APP"
+      - name: Install and launch app on iPhone Simulator
+        shell: bash
+        run: bash scripts/ci/ios-simulator-launch-smoke.sh
+      - name: Upload iPhone Simulator launch screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-smart-collection-ios-simulator-launch
+          path: ${{ runner.temp }}/ios-simulator-launch.png
+          retention-days: 3
+          if-no-files-found: warn
+      - name: Package simulator app for inspection
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="$(find "$RUNNER_TEMP/ios-derived-data/Build/Products/Debug-iphonesimulator" -maxdepth 1 -type d -name '*.app' -print -quit)"
+          test -n "$APP"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "$RUNNER_TEMP/ai-smart-collection-ios-simulator.zip"
+      - name: Upload simulator app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-smart-collection-ios-simulator
+          path: ${{ runner.temp }}/ai-smart-collection-ios-simulator.zip
+          retention-days: 3
+          if-no-files-found: error
+
+  standalone-qa:
+    needs: scope
+    if: needs.scope.outputs.standalone == 'true'
+    name: Expo CNG / Standalone Test APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CI: '1'
+      EXPO_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check runner Android SDK
+        run: |
+          test -n "${ANDROID_HOME:-}"
+          test -d "$ANDROID_HOME/platforms"
+      - name: Install locked monorepo dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Generate Android app with Expo CNG
+        working-directory: apps/mobile
+        run: npx expo prebuild --platform android --non-interactive --clean
+      - name: Compile standalone APK with embedded JS bundle
+        working-directory: apps/mobile/android
+        run: ./gradlew :app:assembleRelease --no-daemon --console=plain
+      - name: Verify APK contains bundled JavaScript and a valid signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="apps/mobile/android/app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK"
+          if ! unzip -Z1 "$APK" | grep -Eq '^assets/index\.android\.bundle$'; then
+            echo "::error::No embedded JS bundle; this APK may require Metro"
+            exit 1
+          fi
+          SIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          test -n "$SIGNER"
+          "$SIGNER" verify --verbose "$APK"
+          echo "Standalone test APK has embedded JS and an Android signature."
+      - name: Upload QA-only APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-smart-collection-android-standalone-qa
+          path: apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  share-smoke:
+    needs: scope
+    if: needs.scope.outputs.smoke == 'true'
+    name: Android 35 / native SEND / SQLite UI persistence
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    env:
+      CI: '1'
+      EXPO_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Enable KVM on Ubuntu runner
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install pinned dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Expo prebuild Android
+        working-directory: apps/mobile
+        run: npx expo prebuild --platform android --non-interactive --clean
+      - name: Compile bundled-JS APK
+        working-directory: apps/mobile/android
+        run: ./gradlew :app:assembleRelease --no-daemon --console=plain
+      - name: System share Intent then app restart
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash scripts/ci/android-share-smoke.sh
+      - name: Upload test evidence on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-share-smoke-evidence
+          path: /tmp/m0-share-smoke/
+          if-no-files-found: warn
+          retention-days: 3
