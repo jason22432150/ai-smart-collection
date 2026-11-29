@@ -2,6 +2,7 @@
 // Internal AUTH-03c1: verified Access Token only, never caller-supplied owner.
 const {createHash}=require('node:crypto');
 const {InvalidAccessTokenError}=require('./auth-access-token.cjs');
+const {recordSecurityEvent}=require('./auth-security-events.cjs');
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const validId=value=>typeof value==='string'&&UUID.test(value);
 class SessionManagementRejectedError extends Error{
@@ -89,9 +90,10 @@ function createSessionManager({pool,accessTokens,limiter}={}){
       // Current device logout is a separate operation (AUTH-03c2).
       if(target.toLowerCase()===currentFamily.toLowerCase())throw new SessionManagementRejectedError();
       // Scoped by verified owner, not target ID alone. Idempotent, no existence oracle.
-      await client.query(
+      const updated=await client.query(
         "UPDATE auth_sessions SET revoked_at=clock_timestamp() WHERE user_id=$1 AND refresh_family_id=$2 AND revoked_at IS NULL",
         [proof.userId,target]);
+      if(updated.rowCount>0)await recordSecurityEvent(client,'DEVICE_REVOKED',proof.userId,currentFamily,target);
       return Object.freeze({accepted:true});
     });
   }
@@ -102,16 +104,18 @@ function createSessionManager({pool,accessTokens,limiter}={}){
       await client.query(
         "UPDATE auth_sessions SET revoked_at=clock_timestamp() WHERE user_id=$1 AND refresh_family_id=$2 AND revoked_at IS NULL",
         [proof.userId,currentFamily]);
+      await recordSecurityEvent(client,'LOGOUT_CURRENT',proof.userId,currentFamily);
       return Object.freeze({accepted:true});
     });
   }
   async function logoutAll(input){
     const proof=await authenticate('sessionLogoutAll',input);
-    return withActor(proof,async(client)=>{
+    return withActor(proof,async(client,currentFamily)=>{
       // Account-first lock serializes with login, refresh and password reset.
       await client.query(
         "UPDATE auth_sessions SET revoked_at=clock_timestamp() WHERE user_id=$1 AND revoked_at IS NULL",
         [proof.userId]);
+      await recordSecurityEvent(client,'LOGOUT_ALL',proof.userId,currentFamily);
       return Object.freeze({accepted:true});
     });
   }

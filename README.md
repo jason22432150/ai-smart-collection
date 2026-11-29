@@ -128,3 +128,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-03c2 目前與全部裝置登出
 
 [登出交易設計](docs/architecture/auth-03c2-logout.md)：已驗證 Session 綁定、原子撤銷與跨帳號隔離。尚無公開 Auth API。
+
+## AUTH-03c3 安全事件紀錄
+
+[安全稽核設計](docs/architecture/auth-03c3-security-events.md)：固定事件類型、交易一致性及敏感資訊最小化。尚無公開稽核端點。

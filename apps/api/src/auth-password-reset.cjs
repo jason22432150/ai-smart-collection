@@ -3,6 +3,7 @@
 const {createHash,randomBytes}=require('node:crypto');
 const {normalizeEmail,hashPassword,InvalidEmailCredentialsError}=require('./auth-email-password.cjs');
 const {acceptableNewPassword}=require('./auth-password-policy.cjs');
+const {recordSecurityEvent}=require('./auth-security-events.cjs');
 const DEFAULT_TTL_MS=15*60*1000;
 const MAX_TTL_MS=60*60*1000;
 class InvalidPasswordResetError extends Error {
@@ -85,6 +86,7 @@ async function resetEmailPassword(pool,token,newPassword){
     await client.query("UPDATE auth_sessions SET revoked_at=COALESCE(revoked_at,clock_timestamp()) WHERE user_id=$1 AND revoked_at IS NULL",[id]);
     await client.query("UPDATE auth_one_time_tokens SET consumed_at=clock_timestamp() WHERE user_id=$1 AND consumed_at IS NULL",[id]);
     await client.query("UPDATE auth_users SET updated_at=clock_timestamp() WHERE id=$1",[id]);
+    await recordSecurityEvent(client,'PASSWORD_RESET',id);
     await client.query('COMMIT');
     return Object.freeze({userId:id});
   }catch(e){try{await client.query('ROLLBACK');}catch{}throw e;}finally{client.release();}

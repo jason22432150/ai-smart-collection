@@ -99,6 +99,8 @@ jobs:
         run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-session-manager.integration.cjs
       - name: AUTH-03c2 current and all-device logout PostgreSQL integration tests
         run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-session-logout.integration.cjs
+      - name: AUTH-03c3 atomic minimal security audit PostgreSQL integration tests
+        run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-security-events.integration.cjs
       - name: Reuse volume, rerun migration, verify retained API data
         env:
           DEMO_BEARER_TOKEN: ci_local_test_only_bearer_token_0123456789
@@ -110,6 +112,8 @@ jobs:
         run: docker compose --env-file .env -f infra/compose.yaml exec -T postgres psql -U smart_collection -d smart_collection -v ON_ERROR_STOP=1 < tests/sql/auth_identity.after-restart.sql
       - name: Verify AUTH-02a token target survived repeated migration
         run: docker compose --env-file .env -f infra/compose.yaml exec -T postgres psql -U smart_collection -d smart_collection -v ON_ERROR_STOP=1 < tests/sql/auth_email.after-restart.sql
+      - name: Verify AUTH-03c3 audit fixture survived repeated migration
+        run: docker compose --env-file .env -f infra/compose.yaml exec -T postgres psql -U smart_collection -d smart_collection -v ON_ERROR_STOP=1 < tests/sql/auth_security_events.after-restart.sql
       - name: Show API logs only if integration fails
         if: failure()
         run: docker compose --env-file .env -f infra/compose.yaml logs --tail=120 api postgres
@@ -148,21 +152,3 @@ jobs:
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout "$d/key.pem" -out "$d/cert.pem" 2>/dev/null
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout "$d/untrusted-key.pem" -out "$d/untrusted-cert.pem" 2>/dev/null
           NODE_EXTRA_CA_CERTS="$d/cert.pem" AUTH_TEST_TLS_KEY="$d/key.pem" AUTH_TEST_TLS_CERT="$d/cert.pem" AUTH_TEST_UNTRUSTED_KEY="$d/untrusted-key.pem" AUTH_TEST_UNTRUSTED_CERT="$d/untrusted-cert.pem" node tests/auth-mailer.integration.cjs
-
-  prune-merged-branches:
-    name: One-time verified merged branch cleanup
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'jason22432150/ai-smart-collection'
-    needs: [baseline, typecheck, api-container, api-integration, auth-transport]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-      - name: Delete only reviewed merged refs with exact SHA leases
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci/prune-merged-branches.py
