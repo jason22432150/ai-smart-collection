@@ -5,6 +5,8 @@ const {isIP}=require('node:net');
 const MINUTE=60000;
 const HOUR=60*MINUTE;
 const policies=Object.freeze({
+  inviteEmailRequest:Object.freeze({ip:[10,HOUR],subject:[5,HOUR],global:[120,MINUTE],cooldown:[1,MINUTE]}),
+  inviteEmailActivate:Object.freeze({ip:[20,15*MINUTE],subject:[5,15*MINUTE],global:[120,MINUTE]}),
   register:Object.freeze({ip:[8,HOUR],subject:[3,HOUR],global:[120,MINUTE]}),
   verifyResend:Object.freeze({ip:[10,HOUR],subject:[3,HOUR],global:[120,MINUTE],cooldown:[1,MINUTE]}),
   passwordForgot:Object.freeze({ip:[10,HOUR],subject:[3,HOUR],global:[120,MINUTE],cooldown:[1,MINUTE]}),

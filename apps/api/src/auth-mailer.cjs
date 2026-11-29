@@ -7,6 +7,7 @@ class AuthMailDeliveryError extends Error{
   constructor(){super('auth_mail_delivery_unconfirmed');this.name='AuthMailDeliveryError';}
 }
 const templates=Object.freeze({
+  INVITE_VERIFY:Object.freeze({subject:'AI 智慧收藏：私人邀請驗證',intro:'請在私人邀請註冊流程輸入以下信箱驗證碼，並由你本人設定帳號與密碼。'}),
   EMAIL_VERIFY:Object.freeze({subject:'AI 智慧收藏：驗證電子郵件',intro:'請在 AI 智慧收藏 App 輸入以下驗證碼，並由你本人設定最終密碼。'}),
   PASSWORD_RESET:Object.freeze({subject:'AI 智慧收藏：重設密碼',intro:'請在 AI 智慧收藏 App 輸入以下重設碼，並設定新密碼。'})
 });
