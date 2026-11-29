@@ -81,7 +81,7 @@ async function main(){
   const expired=await createUser('expired','expired@example.test');
   const short=await issueEmailVerificationToken(pool,expired,{ttlMs:1000});
   await pool.query(
-    "UPDATE auth_one_time_tokens SET expires_at=NOW()-interval '1 second' WHERE token_hash=$1",
+    "UPDATE auth_one_time_tokens SET created_at=NOW()-interval '2 days', expires_at=NOW()-interval '1 second' WHERE token_hash=$1",
     [hashEmailToken(short.token)]
   );
   await assert.rejects(consumeEmailVerificationToken(pool,short.token),invalid);
