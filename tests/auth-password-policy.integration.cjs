@@ -24,6 +24,7 @@ async function main(){
   await assert.rejects(activateEmailAccount(pool,verify.token,username+'2026'),InvalidEmailVerificationError);
   assert.equal(await unused(hashEmailToken(verify.token)),true);
   await activateEmailAccount(pool,verify.token,strong);
+  await pool.query("UPDATE auth_users SET admission_status='APPROVED' WHERE id=$1",[account.userId]);
   // Existing valid PHC for an old password must remain usable; no silent lockout.
   const old=await argon2.hash(weak,{type:argon2.argon2id,version:0x13,memoryCost:65536,timeCost:3,parallelism:1,hashLength:32,salt:randomBytes(16)});
   await pool.query("UPDATE auth_identities SET password_hash=$2 WHERE user_id=$1 AND provider='EMAIL'",[account.userId,old]);

@@ -47,7 +47,7 @@ function createAccessTokenService({pool,limiter,issuer,audience,activeKid,privat
   }catch{throw configError();}
   const jose=()=>import('jose');
   // Always query PostgreSQL, no positive validity cache. A JWT alone is never authority.
-  const eligibility=" AND u.status='ACTIVE' AND EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider IN ('EMAIL','GOOGLE')) "+
+  const eligibility=" AND u.status='ACTIVE' AND u.admission_status='APPROVED' AND EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider IN ('EMAIL','GOOGLE')) "+
     "AND (NOT EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider='EMAIL') "+
     "OR (u.email_verified_at IS NOT NULL AND EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider='EMAIL' AND i.provider_subject=u.primary_email::text)))";
   async function liveSession(sessionId,condition,value,queryable=pool){
@@ -122,7 +122,7 @@ function createAccessTokenService({pool,limiter,issuer,audience,activeKid,privat
         await client.query('BEGIN');
         await client.query("SET LOCAL lock_timeout='1s'");
         await client.query("SET LOCAL statement_timeout='5s'");
-        const owner=await client.query("SELECT id FROM auth_users WHERE id=$1 AND status='ACTIVE' FOR UPDATE",[payload.sub]);
+        const owner=await client.query("SELECT id FROM auth_users WHERE id=$1 AND status='ACTIVE' AND admission_status='APPROVED' FOR UPDATE",[payload.sub]);
         if(owner.rowCount!==1)throw new InvalidAccessTokenError();
         const current=await liveSession(payload.sid,'s.user_id',payload.sub,client);
         if(payload.exp<=Math.floor(Date.now()/1000)||payload.exp*1000>new Date(current.expires_at).getTime())throw new InvalidAccessTokenError();

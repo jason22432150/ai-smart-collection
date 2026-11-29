@@ -61,6 +61,8 @@ async function redeemInvitation(client,token,{provider,verifiedEmail,userId}={})
       [hash,email,provider,userId]);
   }catch{throw new InvitationUnavailableError();}
   if(result.rowCount!==1)throw new InvitationRejectedError();
+  const admitted=await client.query("UPDATE auth_users SET admission_status='APPROVED',updated_at=clock_timestamp() WHERE id=$1 AND status='ACTIVE' AND admission_status='PENDING' RETURNING id",[userId]);
+  if(admitted.rowCount!==1)throw new InvitationRejectedError();
   return Object.freeze({invitationId:result.rows[0].id});
 }
 module.exports={issueInvitation,revokeInvitation,checkInvitation,redeemInvitation,InvitationRejectedError,InvitationUnavailableError};

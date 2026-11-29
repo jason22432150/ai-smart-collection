@@ -17,7 +17,7 @@ const input=(a,password=old)=>({email:a.email,password,clientIp:'192.0.2.1'});
 async function create(label,verified=true){
   const a=await registerEmailAccount(pool,{email:prefix+'_'+label+'@example.test',username:prefix+'_'+label,password:old});
   ids.push(a.userId);
-  if(verified){const t=await issueEmailVerificationToken(pool,a.userId);await activateEmailAccount(pool,t.token,old);}
+  if(verified){const t=await issueEmailVerificationToken(pool,a.userId);await activateEmailAccount(pool,t.token,old);await pool.query("UPDATE auth_users SET admission_status='APPROVED' WHERE id=$1",[a.userId]);}
   return a;
 }
 async function active(id){return (await pool.query("SELECT count(*)::int AS n FROM auth_sessions WHERE user_id=$1 AND revoked_at IS NULL",[id])).rows[0].n;}

@@ -172,3 +172,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## PRIVATE-01c Google 邀請註冊
 
 [Google 受邀准入](docs/architecture/private-01c-invited-google.md)：首次帳號必須持有邀請碼並符合 Google 簽章驗證的信箱，交易內消耗；既有未獲准帳號不自動放行。仍無公開 API。
+
+## PRIVATE-01d 帳號准入
+
+[帳號核准與停權](docs/architecture/private-01d-admission.md)：預設待核准、受邀原子核准、停權撤銷 Session、恢復後重新登入；尚無管理入口或公開 API。

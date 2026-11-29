@@ -90,7 +90,7 @@ async function authenticateEmailPassword(pool,input){
   const current=await pool.query(
     "SELECT u.id FROM auth_users u JOIN auth_identities i ON i.user_id=u.id "+
     "WHERE i.id=$1 AND i.provider='EMAIL' AND i.provider_subject=$2 AND i.password_hash=$3 "+
-    "AND u.status='ACTIVE' AND u.email_verified_at IS NOT NULL AND u.primary_email=$2",
+    "AND u.status='ACTIVE' AND u.admission_status='APPROVED' AND u.email_verified_at IS NOT NULL AND u.primary_email=$2",
     [row.id,email,row.password_hash]
   );
   if(current.rowCount!==1)throw new InvalidEmailCredentialsError();

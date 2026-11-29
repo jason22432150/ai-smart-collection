@@ -35,7 +35,7 @@ async function loginEmailSession(pool,limiter,input,options={},finalize=null){
     // Account lock precedes all identity and session locks. Password reset
     // holds this same lock before changing the credential or revoking sessions.
     const user=await client.query(
-      "SELECT id FROM auth_users WHERE id=$1 AND status='ACTIVE' AND email_verified_at IS NOT NULL AND primary_email=$2 FOR UPDATE",
+      "SELECT id FROM auth_users WHERE id=$1 AND status='ACTIVE' AND admission_status='APPROVED' AND email_verified_at IS NOT NULL AND primary_email=$2 FOR UPDATE",
       [proof.user_id,email]);
     if(user.rowCount!==1)throw new InvalidEmailCredentialsError();
     const identity=await client.query(

@@ -14,7 +14,7 @@ const invalid=err=>err instanceof InvalidRefreshSessionError;
 
 async function newUser(name){
   const username='auth03-'+name+'-'+randomBytes(5).toString('hex');
-  const result=await pool.query('INSERT INTO auth_users(username) VALUES($1) RETURNING id',[username]);
+  const result=await pool.query('INSERT INTO auth_users(username,admission_status) VALUES($1,\'APPROVED\') RETURNING id',[username]);
   const id=result.rows[0].id;
   userIds.push(id);
   return id;

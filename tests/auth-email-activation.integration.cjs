@@ -30,6 +30,7 @@ async function main(){
   assert.deepEqual(await state(a.userId),old);
   await assert.rejects(authenticateEmailPassword(pool,{email:a.email,password:provisional}),InvalidEmailCredentialsError);
   const result=await activateEmailAccount(pool,first.token,final);
+  await pool.query("UPDATE auth_users SET admission_status='APPROVED' WHERE id=$1",[a.userId]);
   assert.equal(result.userId,a.userId);
   assert.equal(result.verifiedEmail,a.email);
   assert.ok((await state(a.userId)).email_verified_at);
@@ -45,6 +46,7 @@ async function main(){
   assert.equal(race.filter(x=>x.status==='fulfilled').length,1);
   assert.equal(race.filter(x=>x.status==='rejected'&&invalid(x.reason)).length,1);
   const winner=race[0].status==='fulfilled'?final:other;
+  await pool.query("UPDATE auth_users SET admission_status='APPROVED' WHERE id=$1",[b.userId]);
   const loser=winner===final?other:final;
   assert.deepEqual(await authenticateEmailPassword(pool,{email:b.email,password:winner}),{userId:b.userId});
   await assert.rejects(authenticateEmailPassword(pool,{email:b.email,password:loser}),InvalidEmailCredentialsError);

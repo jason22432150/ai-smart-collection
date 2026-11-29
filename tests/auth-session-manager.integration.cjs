@@ -18,7 +18,7 @@ const req=(s,extra={})=>({accessToken:s.accessToken,clientIp:ip,...extra});
 async function create(label){
   const username=prefix+'_'+label,email=username+'@example.test';
   const a=await registerEmailAccount(pool,{username,email,password});ids.push(a.userId);
-  const t=await issueEmailVerificationToken(pool,a.userId);await activateEmailAccount(pool,t.token,password);return a;
+  const t=await issueEmailVerificationToken(pool,a.userId);await activateEmailAccount(pool,t.token,password);await pool.query("UPDATE auth_users SET admission_status='APPROVED' WHERE id=$1",[a.userId]);return a;
 }
 const login=(a,deviceLabel)=>service.login({email:a.email,password,clientIp:ip},{deviceLabel});
 async function active(userId,familyId){return (await pool.query("SELECT count(*)::int AS n FROM auth_sessions WHERE user_id=$1 AND refresh_family_id=$2 AND revoked_at IS NULL",[userId,familyId])).rows[0].n;}

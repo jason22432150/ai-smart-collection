@@ -43,14 +43,10 @@ async function loginOidcSession(pool,provider,service,input,options,finalize){
       await redeemInvitation(client,input.invitationToken,{provider,verifiedEmail,userId});
     }else if(found.rowCount===1){
       userId=found.rows[0].user_id;identityId=found.rows[0].id;
-      const owner=await client.query("SELECT id FROM auth_users WHERE id=$1 AND status='ACTIVE' FOR UPDATE",[userId]);
+      const owner=await client.query("SELECT id FROM auth_users WHERE id=$1 AND status='ACTIVE' AND admission_status='APPROVED' FOR UPDATE",[userId]);
       if(owner.rowCount!==1)throw new OidcLoginRejectedError();
       const identity=await client.query("SELECT id FROM auth_identities WHERE id=$1 AND user_id=$2 AND provider=$3 AND provider_subject=$4 FOR UPDATE",[identityId,userId,provider,subject]);
       if(identity.rowCount!==1)throw new OidcLoginRejectedError();
-      // Legacy rows are not automatically admitted. Explicit operator approval
-      // is a future separate gate; invitation evidence is the current rule.
-      const admitted=await client.query('SELECT id FROM auth_invitations WHERE redeemed_user_id=$1 AND consumed_at IS NOT NULL LIMIT 1',[userId]);
-      if(admitted.rowCount!==1)throw new OidcLoginRejectedError();
     }else throw new OidcLoginUnavailableError();
     const session=await issueRefreshSession(client,userId,options);
     await client.query("UPDATE auth_identities SET last_used_at=clock_timestamp() WHERE id=$1",[identityId]);
