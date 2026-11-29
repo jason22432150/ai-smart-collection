@@ -1,6 +1,7 @@
 'use strict';
 // Trusted backend-only Google authorization-code exchange. No account mutation.
 const {createHash,timingSafeEqual}=require('node:crypto');
+const {normalizeEmail}=require('./auth-email-password.cjs');
 const AUTH='https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN='https://oauth2.googleapis.com/token';
 const KEYS='https://www.googleapis.com/oauth2/v3/certs';
@@ -115,8 +116,17 @@ function createGoogleOidcService({attempts,profileId,clientId,clientSecret,redir
         !Number.isSafeInteger(payload.iat)||!Number.isSafeInteger(payload.exp)||payload.iat>now+30||payload.exp<=now||payload.exp<=payload.iat)
         throw new GoogleOidcRejectedError();
     }catch{throw new GoogleOidcRejectedError();}
-    // Only stable provider subject is authority. Do not return provider tokens.
-    return Object.freeze({provider:'GOOGLE',subject:payload.sub});
+    // Subject remains the account key. Only an authoritative, signed email
+    // is suitable for initial admission. No alias/dot/plus canonicalization.
+    let verifiedEmail=null;
+    if(payload.email_verified===true){
+      try{
+        const email=normalizeEmail(payload.email);
+        const domain=email.split('@')[1];
+        if(domain==='gmail.com'||(typeof payload.hd==='string'&&payload.hd.toLowerCase()===domain))verifiedEmail=email;
+      }catch{}
+    }
+    return Object.freeze({provider:'GOOGLE',subject:payload.sub,verifiedEmail});
   }
   return Object.freeze({begin,complete});
 }

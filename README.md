@@ -168,3 +168,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## PRIVATE-01b 受邀 Email 註冊
 
 [信箱驗證後原子建立帳號](docs/architecture/private-01b-invited-email.md)：無預先佔用帳號、15 分鐘驗證碼、邀請與信箱雙重證明，尚無公開 API。
+
+## PRIVATE-01c Google 邀請註冊
+
+[Google 受邀准入](docs/architecture/private-01c-invited-google.md)：首次帳號必須持有邀請碼並符合 Google 簽章驗證的信箱，交易內消耗；既有未獲准帳號不自動放行。仍無公開 API。

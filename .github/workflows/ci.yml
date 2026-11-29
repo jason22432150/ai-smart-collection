@@ -111,7 +111,7 @@ jobs:
         run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-oidc-attempt.integration.cjs
       - name: AUTH-04b Google OIDC exchange and signature integration tests
         run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-google-oidc.integration.cjs
-      - name: AUTH-04d provider account and atomic session PostgreSQL integration tests
+      - name: PRIVATE-01c Google invitation and atomic session PostgreSQL integration tests
         run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-oidc-login.integration.cjs
       - name: PRIVATE-01a invitation lifecycle PostgreSQL integration tests
         run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-invitations.integration.cjs

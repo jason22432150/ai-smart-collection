@@ -7,3 +7,5 @@ Provider + subject is the unique identity key. Use one consistent Google client 
 CI tests trusted provider boundary, actual PostgreSQL, generated JWT signing key, spoofed input, email collision, concurrent registration, locked account, audit, rollback and refresh. Prior AUTH-04b tests cover the actual Google validator with mocked network. Native flows, genuine provider credentials, namespace migration, account-link re-auth, public API/ACL/CSRF remain deployment gates. No production writes.
 
 Private deployment scope: only invited or administrator-approved users may eventually register. This internal core is not yet an admission gate; no public registration until invitation enforcement is complete. Apple service, config and tests removed; old Apple-only identities cannot issue/refresh/verify JWT sessions. No historical rows deleted.
+
+PRIVATE-01c supersedes unrestricted first-account creation: new Google accounts must redeem an exact invitation using authoritative signed email; existing Google subjects must have consumed admission evidence. See private-01c-invited-google.md.
