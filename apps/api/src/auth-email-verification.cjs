@@ -54,10 +54,10 @@ async function issueEmailVerificationToken(pool,userId,options={}){
   });
 }
 /**
- * Atomically verify the email originally associated with the token.
+ * Private redemption transaction. Account lock precedes token/identity locks.
  * A token cannot verify a different/currently changed email address.
  */
-async function consumeEmailVerificationToken(pool,secret){
+async function redeemEmailVerification(pool,secret,newPasswordHash){
   const hash=hashEmailToken(secret);
   const client=await pool.connect();
   let committed=false;
@@ -84,18 +84,41 @@ async function consumeEmailVerificationToken(pool,secret){
        !row.email_snapshot||new Date(row.expires_at).getTime()<=Date.now()){
       throw new InvalidEmailVerificationError();
     }
+    // The account lock serializes credential changes and FK inserts. Never
+    // activate an EMAIL identity with its untrusted pre-verification password.
+    const identities=await client.query(
+      "SELECT id,provider,provider_subject FROM auth_identities WHERE user_id=$1 FOR UPDATE",
+      [row.user_id]
+    );
+    const emailIdentities=identities.rows.filter(i=>i.provider==='EMAIL');
+    if(newPasswordHash===null){
+      if(emailIdentities.length!==0)throw new InvalidEmailVerificationError();
+    }else{
+      // This is first-time EMAIL-only activation, not linking or password reset.
+      if(identities.rowCount!==1||emailIdentities.length!==1||
+         emailIdentities[0].provider_subject!==row.email_snapshot.toLowerCase()){
+        throw new InvalidEmailVerificationError();
+      }
+      const sessions=await client.query("SELECT id FROM auth_sessions WHERE user_id=$1 LIMIT 1",[row.user_id]);
+      if(sessions.rowCount!==0)throw new InvalidEmailVerificationError();
+      const replaced=await client.query(
+        "UPDATE auth_identities SET password_hash=$2 WHERE id=$1 AND provider='EMAIL'",
+        [emailIdentities[0].id,newPasswordHash]
+      );
+      if(replaced.rowCount!==1)throw new InvalidEmailVerificationError();
+    }
     const verified=await client.query(
       "UPDATE auth_users SET email_verified_at=NOW(),updated_at=NOW() "+
       "WHERE id=$1 AND primary_email=$2 AND status='ACTIVE' "+
-      "AND email_verified_at IS NULL RETURNING id,primary_email,email_verified_at",
-      [row.user_id,row.email_snapshot]
+      "AND email_verified_at IS NULL AND EXISTS (SELECT 1 FROM auth_one_time_tokens WHERE id=$3 AND expires_at>clock_timestamp() AND consumed_at IS NULL) RETURNING id,primary_email,email_verified_at",
+      [row.user_id,row.email_snapshot,row.id]
     );
     if(verified.rowCount!==1)throw new InvalidEmailVerificationError();
     // Invalidate ALL outstanding verification links for this account.
     await client.query(
       "UPDATE auth_one_time_tokens SET consumed_at=NOW() "+
-      "WHERE user_id=$1 AND purpose='EMAIL_VERIFY' AND consumed_at IS NULL",
-      [row.user_id]
+      "WHERE user_id=$1 AND ($2::boolean OR purpose='EMAIL_VERIFY') AND consumed_at IS NULL",
+      [row.user_id,newPasswordHash!==null]
     );
     await client.query('COMMIT');
     committed=true;
@@ -109,7 +132,25 @@ async function consumeEmailVerificationToken(pool,secret){
     throw error;
   }finally{client.release();}
 }
+/** Non-password identity verification only. Never activate a pending EMAIL credential. */
+async function consumeEmailVerificationToken(pool,secret){
+  return redeemEmailVerification(pool,secret,null);
+}
+/**
+ * Mailbox holder explicitly chooses the final password. The provisional
+ * credential is overwritten in the same transaction as token consumption.
+ * No session is issued; rate limiting and trusted mail delivery are required
+ * before this internal operation may be exposed.
+ */
+async function activateEmailAccount(pool,secret,newPassword){
+  hashEmailToken(secret);
+  // Lazy import keeps token-format-only baseline tests dependency-free.
+  const {hashPassword,validPassword}=require('./auth-email-password.cjs');
+  if(!validPassword(newPassword))throw new InvalidEmailVerificationError();
+  const hash=await hashPassword(newPassword);
+  return redeemEmailVerification(pool,secret,hash);
+}
 module.exports={
   InvalidEmailVerificationError,hashEmailToken,
-  issueEmailVerificationToken,consumeEmailVerificationToken,
+  issueEmailVerificationToken,consumeEmailVerificationToken,activateEmailAccount,
 };

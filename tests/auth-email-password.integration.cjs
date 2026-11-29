@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const {randomBytes}=require('node:crypto');
 const {Pool}=require('pg');
 const {normalizeEmail,validPassword,hashPassword,verifyPassword,registerEmailAccount,authenticateEmailPassword,InvalidEmailCredentialsError,EmailRegistrationRejectedError}=require('./apps/api/dist/auth-email-password.cjs');
-const {issueEmailVerificationToken,consumeEmailVerificationToken}=require('./apps/api/dist/auth-email-verification.cjs');
+const {issueEmailVerificationToken,consumeEmailVerificationToken,activateEmailAccount,InvalidEmailVerificationError}=require('./apps/api/dist/auth-email-verification.cjs');
 const pool=new Pool({connectionString:process.env.DATABASE_URL,max:6});
 const prefix='auth02b-'+randomBytes(6).toString('hex');
 const password='correct horse battery staple';
@@ -37,8 +37,8 @@ async function main(){
   await assert.rejects(registerEmailAccount(pool,input('duplicate',a.email)),rejected);
   assert.equal((await pool.query('SELECT id FROM auth_users WHERE username=$1',[input('duplicate').username])).rowCount,0);
   const token=await issueEmailVerificationToken(pool,account.userId);
-  // Internal fixture activates the mailbox; no public verification route is exposed.
-  await consumeEmailVerificationToken(pool,token.token);
+  await assert.rejects(consumeEmailVerificationToken(pool,token.token),InvalidEmailVerificationError);
+  await activateEmailAccount(pool,token.token,password);
   assert.deepEqual(await authenticateEmailPassword(pool,a),{userId:account.userId});
   await assert.rejects(authenticateEmailPassword(pool,{...a,password:wrong}),invalid);
   await assert.rejects(authenticateEmailPassword(pool,input('unknown')),invalid);

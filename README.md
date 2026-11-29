@@ -84,3 +84,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-02b Email 密碼內部核心
 
 [AUTH-02b 技術說明](docs/architecture/auth-02b-email-password.md)：Argon2id、交易式未驗證帳號註冊、已驗證帳號密碼檢查及 PostgreSQL CI 測試。**沒有開放 HTTP 註冊／登入、寄信、密碼重設或正式 Session API。**
+
+## AUTH-02c 安全 Email 帳號啟用
+
+[AUTH-02c 技術說明](docs/architecture/auth-02c-email-activation.md)：Email 持有者設定最終密碼、交易式替換預註冊密碼及消耗驗證 Token，防止 token-only 啟用 EMAIL 帳號。仍未提供 HTTP 登入服務。
