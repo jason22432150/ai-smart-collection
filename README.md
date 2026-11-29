@@ -108,3 +108,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-02e4 離線密碼政策
 
 [弱密碼封鎖清單](docs/architecture/auth-02e4-password-policy.md)：新密碼統一檢查、離線清單與帳號相關弱密碼防護；既有登入不改變密碼驗證規則。
+
+## AUTH-03a 原子 Email 登入核心
+
+[登入交易設計](docs/architecture/auth-03a-atomic-email-session.md)：先限流與 Argon2id，再以帳號鎖重新核對密碼雜湊並原子發放 Refresh Session；仍無公開 Auth API。
