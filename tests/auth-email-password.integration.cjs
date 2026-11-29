@@ -6,8 +6,8 @@ const {normalizeEmail,validPassword,hashPassword,verifyPassword,registerEmailAcc
 const {issueEmailVerificationToken,consumeEmailVerificationToken,activateEmailAccount,InvalidEmailVerificationError}=require('./apps/api/dist/auth-email-verification.cjs');
 const pool=new Pool({connectionString:process.env.DATABASE_URL,max:6});
 const prefix='auth02b-'+randomBytes(6).toString('hex');
-const password='correct horse battery staple';
-const wrong='incorrect horse battery staple';
+const password='violet comet orchard 47';
+const wrong='wrong violet comet orchard 47';
 const invalid=e=>e instanceof InvalidEmailCredentialsError;
 const rejected=e=>e instanceof EmailRegistrationRejectedError;
 const input=(suffix,email=prefix+'-'+suffix+'@example.test')=>({username:(prefix+'_'+suffix).replaceAll('-','_'),email,password});

@@ -2,6 +2,7 @@
 // AUTH-02b internal credentials only. No HTTP routes or session issuance.
 const {randomBytes}=require('node:crypto');
 const argon2=require('argon2');
+const {validPassword,acceptableNewPassword}=require('./auth-password-policy.cjs');
 const POLICY=Object.freeze({type:argon2.argon2id,version:0x13,memoryCost:65536,timeCost:3,parallelism:1,hashLength:32});
 const PHC=/^\$argon2id\$v=19\$m=65536,t=3,p=1\$[A-Za-z0-9+/]{22}\$[A-Za-z0-9+/]{43}$/;
 // Valid PHC for a public dummy string, not a real account or credential.
@@ -33,16 +34,12 @@ function normalizeEmail(input){
   if(labels.length<2||labels.some(x=>!(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/).test(x)))throw new InvalidEmailCredentialsError();
   return email;
 }
-function validPassword(value){
-  return typeof value==='string'&&value.length<=256&&value.isWellFormed()&&
-    !value.includes('\0')&&[...value].length>=15&&[...value].length<=128&&Buffer.byteLength(value,'utf8')<=512;
-}
 function normalizeUsername(input){
   if(typeof input!=='string'||!(/^[a-zA-Z0-9_]{3,40}$/).test(input))throw new EmailRegistrationRejectedError();
   return input;
 }
 async function hashPassword(password){
-  if(!validPassword(password))throw new InvalidEmailCredentialsError();
+  if(!acceptableNewPassword(password))throw new InvalidEmailCredentialsError();
   return boundedWork(()=>argon2.hash(password,{...POLICY,salt:randomBytes(16)}));
 }
 async function verifyPassword(password,stored){
@@ -62,7 +59,7 @@ async function registerEmailAccount(pool,input){
   let email,username;
   try{email=normalizeEmail(input?.email);username=normalizeUsername(input?.username);}
   catch{throw new EmailRegistrationRejectedError();}
-  if(!validPassword(input?.password))throw new EmailRegistrationRejectedError();
+  if(!acceptableNewPassword(input?.password,{email,username}))throw new EmailRegistrationRejectedError();
   const hash=await hashPassword(input.password);
   const client=await pool.connect();
   try{

@@ -1,7 +1,8 @@
 'use strict';
 // AUTH-02d internal only. Public routes must rate-limit and never return tokens.
 const {createHash,randomBytes}=require('node:crypto');
-const {normalizeEmail,validPassword,hashPassword,InvalidEmailCredentialsError}=require('./auth-email-password.cjs');
+const {normalizeEmail,hashPassword,InvalidEmailCredentialsError}=require('./auth-email-password.cjs');
+const {acceptableNewPassword}=require('./auth-password-policy.cjs');
 const DEFAULT_TTL_MS=15*60*1000;
 const MAX_TTL_MS=60*60*1000;
 class InvalidPasswordResetError extends Error {
@@ -48,7 +49,7 @@ async function issuePasswordResetToken(pool,input,options={}){
  */
 async function resetEmailPassword(pool,token,newPassword){
   const tokenHash=hashResetToken(token);
-  if(!validPassword(newPassword))throw new InvalidPasswordResetError();
+  if(!acceptableNewPassword(newPassword))throw new InvalidPasswordResetError();
   // Cheap preflight: never spend Argon2 memory on nonexistent or expired tokens.
   const preflight=await pool.query(
     "SELECT id FROM auth_one_time_tokens WHERE token_hash=$1 AND purpose='PASSWORD_RESET' "+
@@ -62,8 +63,9 @@ async function resetEmailPassword(pool,token,newPassword){
     if(owner.rowCount!==1)throw new InvalidPasswordResetError();
     const id=owner.rows[0].user_id;
     const user=await client.query(
-      "SELECT id,primary_email FROM auth_users WHERE id=$1 AND status='ACTIVE' AND email_verified_at IS NOT NULL FOR UPDATE",[id]);
+      "SELECT id,primary_email,username FROM auth_users WHERE id=$1 AND status='ACTIVE' AND email_verified_at IS NOT NULL FOR UPDATE",[id]);
     if(user.rowCount!==1)throw new InvalidPasswordResetError();
+    if(!acceptableNewPassword(newPassword,{email:user.rows[0].primary_email,username:user.rows[0].username}))throw new InvalidPasswordResetError();
     const target=await client.query(
       "SELECT id,email_snapshot FROM auth_one_time_tokens WHERE user_id=$1 AND token_hash=$2 AND purpose='PASSWORD_RESET' "+
       "AND email_snapshot IS NOT NULL AND email_snapshot=$3 AND consumed_at IS NULL AND expires_at>clock_timestamp() FOR UPDATE",

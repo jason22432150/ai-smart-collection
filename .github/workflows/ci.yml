@@ -27,6 +27,8 @@ jobs:
         run: node --test tests/auth-email-verification.unit.test.cjs
       - name: AUTH-02e1 rate limit unit tests
         run: node --test tests/auth-rate-limit.unit.test.cjs
+      - name: AUTH-02e4 offline password policy unit tests
+        run: node --test tests/auth-password-policy.unit.test.cjs
   typecheck:
     name: TypeScript / Expo config
     runs-on: ubuntu-latest
@@ -87,6 +89,8 @@ jobs:
         run: node tests/auth-rate-limit.redis.integration.cjs
       - name: AUTH-02e3 encrypted async mail queue PostgreSQL integration tests
         run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-mail-queue.integration.cjs
+      - name: AUTH-02e4 password policy PostgreSQL integration tests
+        run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-password-policy.integration.cjs
       - name: Reuse volume, rerun migration, verify retained API data
         env:
           DEMO_BEARER_TOKEN: ci_local_test_only_bearer_token_0123456789

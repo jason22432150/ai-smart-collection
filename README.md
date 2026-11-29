@@ -104,3 +104,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-02e3 非同步郵件請求核心
 
 [郵件佇列設計](docs/architecture/auth-02e3-mail-queue.md)：加密短期佇列、已知/未知 Email 統一請求、原子單次領取與不確定投遞不自動重試。尚未啟動正式 Worker 或公開路由。
+
+## AUTH-02e4 離線密碼政策
+
+[弱密碼封鎖清單](docs/architecture/auth-02e4-password-policy.md)：新密碼統一檢查、離線清單與帳號相關弱密碼防護；既有登入不改變密碼驗證規則。
