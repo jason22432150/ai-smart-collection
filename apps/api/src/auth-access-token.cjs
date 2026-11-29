@@ -26,7 +26,7 @@ function createAccessTokenService({pool,limiter,issuer,audience,activeKid,privat
   if(oidcProviders!==null){
     if(typeof oidcProviders!=='object'||Array.isArray(oidcProviders))throw configError();
     for(const [name,service] of Object.entries(oidcProviders)){
-      if(name!=='GOOGLE'||!service||typeof service.complete!=='function')throw configError();
+      if(name!=='GOOGLE'||!service||(service.purpose!==undefined&&service.purpose!=='LOGIN')||typeof service.complete!=='function')throw configError();
       // Capture trusted method at construction, never accept a request-supplied service.
       providers.set(name,Object.freeze({complete:service.complete.bind(service)}));
     }
