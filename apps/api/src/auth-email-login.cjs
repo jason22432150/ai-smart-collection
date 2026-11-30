@@ -1,7 +1,7 @@
 'use strict';
 // AUTH-03a internal Email sign-in. Do not expose before ACL and HTTP security gates.
 const {normalizeEmail,validPassword,verifyPassword,InvalidEmailCredentialsError}=require('./auth-email-password.cjs');
-const {issueRefreshSession}=require('./auth-session.cjs');
+const {issueRefreshSessionInTransaction,InvalidRefreshSessionError}=require('./auth-session.cjs');
 const {recordSecurityEvent}=require('./auth-security-events.cjs');
 class EmailLoginUnavailableError extends Error{
   constructor(){super('email_login_unavailable');this.name='EmailLoginUnavailableError';}
@@ -43,7 +43,8 @@ async function loginEmailSession(pool,limiter,input,options={},finalize=null){
       [proof.id,proof.user_id,email,proof.password_hash]);
     if(identity.rowCount!==1)throw new InvalidEmailCredentialsError();
     // Same client/transaction, never issue a session using a detached user ID.
-    const session=await issueRefreshSession(client,proof.user_id,options);
+    let session;
+    try{session=await issueRefreshSessionInTransaction(client,proof.user_id,options);}catch(e){if(e instanceof InvalidRefreshSessionError)throw new InvalidEmailCredentialsError();throw e;}
     await client.query("UPDATE auth_identities SET last_used_at=clock_timestamp() WHERE id=$1",[proof.id]);
     await recordSecurityEvent(client,'EMAIL_LOGIN',proof.user_id,session.refreshFamilyId);
     const issued=Object.freeze({userId:proof.user_id,...session});

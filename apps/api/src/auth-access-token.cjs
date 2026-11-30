@@ -2,6 +2,7 @@
 // Internal JWT service; no public HTTP routes or token logging.
 const {createPrivateKey,createPublicKey,randomUUID}=require('node:crypto');
 const {hashRefreshToken,rotateRefreshSession,InvalidRefreshSessionError}=require('./auth-session.cjs');
+const {ACTIVE_APPROVED_SQL}=require('./auth-eligibility.cjs');
 const {loginEmailSession}=require('./auth-email-login.cjs');
 const {loginOidcSession,OidcLoginRejectedError}=require('./auth-oidc-login.cjs');
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -47,9 +48,7 @@ function createAccessTokenService({pool,limiter,issuer,audience,activeKid,privat
   }catch{throw configError();}
   const jose=()=>import('jose');
   // Always query PostgreSQL, no positive validity cache. A JWT alone is never authority.
-  const eligibility=" AND u.status='ACTIVE' AND u.admission_status='APPROVED' AND EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider IN ('EMAIL','GOOGLE')) "+
-    "AND (NOT EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider='EMAIL') "+
-    "OR (u.email_verified_at IS NOT NULL AND EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider='EMAIL' AND i.provider_subject=u.primary_email::text)))";
+  const eligibility=" AND "+ACTIVE_APPROVED_SQL;
   async function liveSession(sessionId,condition,value,queryable=pool){
     let result;
     try{result=await queryable.query(

@@ -8,7 +8,7 @@ const pool=new Pool({connectionString:process.env.DATABASE_URL,max:8});
 const ids=[];
 const prefix='retention_'+randomBytes(5).toString('hex');
 async function user(label){
-  const result=await pool.query('INSERT INTO auth_users(username,admission_status) VALUES($1,\'APPROVED\') RETURNING id',[prefix+'_'+label]);ids.push(result.rows[0].id);return result.rows[0].id;
+  const result=await pool.query('INSERT INTO auth_users(username,admission_status) VALUES($1,\'APPROVED\') RETURNING id',[prefix+'_'+label]);ids.push(result.rows[0].id);await pool.query("INSERT INTO auth_identities(user_id,provider,provider_subject) VALUES($1,'GOOGLE',$2)",[result.rows[0].id,prefix+'_'+label]);return result.rows[0].id;
 }
 async function fixture(owner,family,ageDays,revoked=false){
   const token=randomBytes(32).toString('base64url');
