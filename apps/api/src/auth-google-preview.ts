@@ -22,14 +22,16 @@ export function readGooglePreview(env:NodeJS.ProcessEnv,httpEnabled:boolean):Con
  if(relay&&new URL(redirectUri).pathname!=='/api/v1/auth/google/callback')throw Error('invalid_google_callback_path');
  return {clientId,clientSecret,redirectUri,secret,relay};
 }
-export function createGooglePreview(pool:Pool,limiter:Limiter,config:Config){
- const {clientId,clientSecret,redirectUri,secret,relay}=config;
- const profileId=relay?'native-preview-relay':'native-preview-login';
- const attempts=createOidcAttemptService({pool,limiter,secret,profiles:[{id:profileId,provider:'GOOGLE',purpose:'LOGIN',clientId,redirectUri,relay}]});
- const service=createGoogleOidcService({attempts,profileId,clientId,clientSecret,redirectUri,purpose:'LOGIN',relay}) as {
-  purpose:'LOGIN';
+export function createGooglePreview(pool:Pool,limiter:Limiter,config:Config,purpose:'LOGIN'|'LINK_GOOGLE'='LOGIN'){
+ const {clientId,clientSecret,secret,relay}=config;
+ if(purpose!=='LOGIN'&&!relay)throw Error('link_requires_relay');
+ const redirectUri=purpose==='LOGIN'?config.redirectUri:new URL('/api/v1/auth/link/google/callback',config.redirectUri).href;
+ const profileId=purpose==='LINK_GOOGLE'?'native-preview-link-google':relay?'native-preview-relay':'native-preview-login';
+ const attempts=createOidcAttemptService({pool,limiter,secret,profiles:[{id:profileId,provider:'GOOGLE',purpose,clientId,redirectUri,relay}]});
+ const service=createGoogleOidcService({attempts,profileId,clientId,clientSecret,redirectUri,purpose,relay}) as {
+  purpose:'LOGIN'|'LINK_GOOGLE';
   begin:(input:{clientBinding:string;clientIp:string})=>Promise<{authorizationUrl:string;expiresAt:string}>;
   complete:(input:unknown)=>Promise<unknown>;
  };
- return Object.freeze({...service,relay,capture:(input:{state:string;code?:string;cancelled:boolean;clientIp:string})=>attempts.capture({...input,profileId,purpose:'LOGIN'}) as Promise<{accepted:boolean}>});
+ return Object.freeze({...service,relay,capture:(input:{state:string;code?:string;cancelled:boolean;clientIp:string})=>attempts.capture({...input,profileId,purpose}) as Promise<{accepted:boolean}>});
 }

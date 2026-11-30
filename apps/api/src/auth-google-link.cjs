@@ -3,7 +3,7 @@
 const {createHash}=require('node:crypto');
 const {consumeLinkGoogleGrant,ReauthRejectedError}=require('./auth-reauth.cjs');
 const {InvalidAccessTokenError}=require('./auth-access-token.cjs');
-const {OidcAttemptRejectedError}=require('./auth-oidc-attempt.cjs');
+const {OidcAttemptRejectedError,OidcAttemptPendingError}=require('./auth-oidc-attempt.cjs');
 const {GoogleOidcRejectedError}=require('./auth-google-oidc.cjs');
 const {recordSecurityEvent}=require('./auth-security-events.cjs');
 class GoogleLinkRejectedError extends Error{constructor(){super('google_link_rejected');this.name='GoogleLinkRejectedError';}}
@@ -35,6 +35,7 @@ function createGoogleLinkService({pool,accessTokens,google,limiter}={}){
    return {p,grant,clientBinding};
  }
  function providerError(e){
+   if(e instanceof OidcAttemptPendingError)throw e;
    if(e instanceof OidcAttemptRejectedError||e instanceof GoogleOidcRejectedError)throw new GoogleLinkRejectedError();
    throw new GoogleLinkUnavailableError();
  }
