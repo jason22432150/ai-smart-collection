@@ -137,7 +137,7 @@ jobs:
         run: docker compose --env-file .env -f infra/compose.yaml exec -T postgres psql -U smart_collection -d smart_collection -v ON_ERROR_STOP=1 < tests/sql/bookmark_ownership.smoke.sql
       - name: AUTH-05b/05c JWT preview bookmark HTTP isolation and concurrency
         run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/bookmark-jwt-preview.integration.cjs
-      - name: AUTH-06a1 native Email HTTP preview integration
+      - name: AUTH-06a1/06a4a native Email and device HTTP integration
         run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-native-http.integration.cjs
       - name: AUTH-06a2a/b private Email invitation and recovery HTTP TLS integration
         run: |

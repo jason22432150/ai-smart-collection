@@ -18,7 +18,10 @@ type Tokens={
  loginOidc:(provider:'GOOGLE',input:{code?:string;state:string;clientBinding:string;clientIp:string;invitationToken?:string},options:{deviceLabel?:string})=>Promise<TokenPair>;
  refresh:(input:{refreshToken:string;clientIp:string})=>Promise<TokenPair>;
 };
+type Device={familyId:string;deviceLabel:string|null;createdAt:string;lastRefreshAt:string;expiresAt:string;current:boolean};
 type Sessions={
+ list:(input:{accessToken:string;clientIp:string;limit?:number;after?:string})=>Promise<{items:readonly Device[];nextCursor:string|null}>;
+ revokeDevice:(input:{accessToken:string;clientIp:string;familyId:string})=>Promise<{accepted:boolean}>;
  logoutCurrent:(input:{accessToken:string;clientIp:string})=>Promise<{accepted:boolean}>;
  logoutAll:(input:{accessToken:string;clientIp:string})=>Promise<{accepted:boolean}>;
 };

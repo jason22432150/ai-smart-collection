@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict');
 const {spawn,spawnSync}=require('node:child_process');
 const {once}=require('node:events');
-const {randomBytes,generateKeyPairSync}=require('node:crypto');
+const {randomBytes,randomUUID,generateKeyPairSync}=require('node:crypto');
 const {Pool}=require('pg');
 const {registerEmailAccount}=require('./apps/api/dist/auth-email-password.cjs');
 const {issueEmailVerificationToken,activateEmailAccount}=require('./apps/api/dist/auth-email-verification.cjs');
@@ -59,6 +59,35 @@ async function main(){
  await rejected(await req('me'),401);
  await rejected(await req('me',undefined,demo??'invalid-demo'),401);
  const x=await login(a),y=await login(a),z=await login(b);
+ const devices=async(token,query='')=>{const response=await req('auth/sessions'+query,undefined,token);assert.equal(response.status,200);assert.equal(response.headers.get('cache-control'),'no-store');return response.json();};
+ await rejected(await req('auth/sessions'),401);
+ await rejected(await req('auth/sessions?limit=0',undefined,x.accessToken),400);
+ await rejected(await req('auth/sessions?limit=101',undefined,x.accessToken),400);
+ await rejected(await req('auth/sessions?limit=1&limit=2',undefined,x.accessToken),400);
+ await rejected(await req('auth/sessions?after=invalid',undefined,x.accessToken),400);
+ await rejected(await req('auth/sessions?userId='+b.userId,undefined,x.accessToken),400);
+ await rejected(await req('auth/sessions',undefined,x.accessToken,{Origin:'https://example.test'}),403);
+ const initial=await devices(x.accessToken);
+ assert.equal(initial.items.length,2);assert.equal(initial.nextCursor,null);
+ assert.deepEqual(new Set(initial.items.map(i=>i.familyId)),new Set([x.refreshFamilyId,y.refreshFamilyId]));
+ assert.equal(initial.items.filter(i=>i.current).length,1);
+ assert.equal(initial.items.find(i=>i.current).familyId,x.refreshFamilyId);
+ for(const i of initial.items){
+  assert.deepEqual(Object.keys(i).sort(),['createdAt','current','deviceLabel','expiresAt','familyId','lastRefreshAt']);
+  assert.equal(i.deviceLabel,'CI device');
+ }
+ const page=await devices(x.accessToken,'?limit=1');
+ assert.equal(page.items.length,1);assert.equal(page.nextCursor,page.items[0].familyId);
+ const rest=await devices(x.accessToken,'?limit=1&after='+page.nextCursor);
+ assert.equal(rest.items.length,1);assert.equal(rest.nextCursor,null);assert.notEqual(rest.items[0].familyId,page.items[0].familyId);
+ assert.deepEqual((await devices(z.accessToken)).items.map(i=>i.familyId),[z.refreshFamilyId]);
+ const revoke=(familyId,token=x.accessToken)=>req('auth/sessions/revoke',{familyId},token);
+ await rejected(await revoke(x.refreshFamilyId),401);
+ await rejected(await revoke('invalid'),400);
+ await rejected(await req('auth/sessions/revoke',{familyId:y.refreshFamilyId,userId:b.userId},x.accessToken),400);
+ const foreign=await revoke(z.refreshFamilyId),unknownDevice=await revoke(randomUUID());
+ assert.equal(foreign.status,200);assert.equal(unknownDevice.status,200);assert.deepEqual(await foreign.json(),await unknownDevice.json());
+ assert.equal((await devices(z.accessToken)).items.length,1);
  const me=await req('me',undefined,x.accessToken);assert.equal(me.status,200);assert.equal(me.headers.get('cache-control'),'no-store');
  assert.deepEqual((await me.json()).data,{userId:a.userId,username:prefix+'_alice',email:a.email,providers:['EMAIL']});
  const saved=await req('bookmarks',{url:'https://example.test/'+prefix},x.accessToken);assert.equal(saved.status,201);
@@ -67,12 +96,22 @@ async function main(){
  const next=await refresh.json();assert.equal(next.userId,a.userId);assert.equal(next.refreshFamilyId,x.refreshFamilyId);assert.notEqual(next.refreshToken,x.refreshToken);
  await rejected(await req('me',undefined,x.accessToken),401);
  assert.equal((await req('me',undefined,next.accessToken)).status,200);
+ const rotatedDevices=await devices(next.accessToken);assert.equal(rotatedDevices.items.length,2);assert.equal(rotatedDevices.items.find(i=>i.current).familyId,x.refreshFamilyId);
  await rejected(await req('auth/refresh',{refreshToken:x.refreshToken}),401);
  await rejected(await req('me',undefined,next.accessToken),401);
  const extra=await login(a);
  assert.equal((await req('auth/logout',{},y.accessToken)).status,200);
  await rejected(await req('me',undefined,y.accessToken),401);
  assert.equal((await req('me',undefined,extra.accessToken)).status,200);
+ const remote=await login(a);
+ const remoteNext=await req('auth/refresh',{refreshToken:remote.refreshToken});assert.equal(remoteNext.status,200);
+ const remotePair=await remoteNext.json();assert.equal(remotePair.refreshFamilyId,remote.refreshFamilyId);
+ const revokeResult=await revoke(remote.refreshFamilyId,extra.accessToken);assert.equal(revokeResult.status,200);assert.deepEqual(await revokeResult.json(),{accepted:true});
+ assert.equal((await revoke(remote.refreshFamilyId,extra.accessToken)).status,200);
+ await rejected(await req('me',undefined,remotePair.accessToken),401);
+ await rejected(await req('auth/refresh',{refreshToken:remotePair.refreshToken}),401);
+ assert.deepEqual((await devices(extra.accessToken)).items.map(i=>i.familyId),[extra.refreshFamilyId]);
+ assert.equal((await pool.query("SELECT id FROM auth_security_events WHERE user_id=$1 AND event_type='DEVICE_REVOKED' AND target_family_id=$2",[a.userId,remote.refreshFamilyId])).rowCount,1);
  const other=await login(a);
  assert.equal((await req('auth/logout-all',{},extra.accessToken)).status,200);
  await rejected(await req('me',undefined,other.accessToken),401);
@@ -85,9 +124,9 @@ async function main(){
  // The same routes are hidden in the original demo instance.
  const hidden=await fetch('http://127.0.0.1:3000/api/v1/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
  assert.equal(hidden.status,404);
- console.log('AUTH-06a1 PASS: native Email login, real Redis limits, refresh replay, logout, profile ACL, no-store, transport restrictions, demo isolation.');
+ console.log('AUTH-06a1/06a4a PASS: native login and device list/revoke, owner isolation, pagination, rotation, replay, logout and transport restrictions.');
 }
-(async()=>{try{await main();}catch(e){console.error('AUTH-06a1 FAIL:',e.name,e.message);process.exitCode=1;}finally{
+(async()=>{try{await main();}catch(e){console.error('AUTH-06a1/06a4a FAIL:',e.name,e.message);process.exitCode=1;}finally{
  if(child&&child.exitCode===null){const ended=once(child,'exit');child.kill('SIGTERM');const timer=setTimeout(()=>child.kill('SIGKILL'),3000);await ended;clearTimeout(timer);}
  try{await pool.query('DELETE FROM bookmarks WHERE owner_id=ANY($1::uuid[])',[ids]);await pool.query('DELETE FROM auth_users WHERE id=ANY($1::uuid[])',[ids]);}catch(e){console.error('fixture cleanup failed:',e.name);process.exitCode=1;}await pool.end();
 }})();

@@ -38,6 +38,8 @@ function createSessionManager({pool,accessTokens,limiter}={}){
     try{
       client=await pool.connect();
       await client.query('BEGIN');
+      await client.query("SET LOCAL lock_timeout='2s'");
+      await client.query("SET LOCAL statement_timeout='5s'");
       // Match the account-first lock order used by refresh, reset and login.
       const owner=await client.query(
         "SELECT id FROM auth_users WHERE id=$1 AND status='ACTIVE' AND admission_status='APPROVED' FOR UPDATE",[proof.userId]);

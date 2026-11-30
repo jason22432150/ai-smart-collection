@@ -119,6 +119,25 @@ export class AuthController {
   const refreshToken=field(b.refreshToken,256);
   return safe(()=>this.runtime.http().tokens.refresh({refreshToken,clientIp:ip(req)}));
  }
+ @Get('sessions')
+ @AuthHttpRoute('authenticated')
+ async listSessions(@Req() req:AuthRequest,@Query() query:Record<string,unknown>){
+  if(Object.keys(query).some(k=>!['limit','after'].includes(k)))throw new BadRequestException('invalid query');
+  const rawLimit=query.limit===undefined?'50':field(query.limit,3);
+  if(!/^[1-9][0-9]{0,2}$/.test(rawLimit)||Number(rawLimit)>100)throw new BadRequestException('invalid limit');
+  const after=query.after===undefined?undefined:field(query.after,36);
+  if(after!==undefined&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(after))throw new BadRequestException('invalid cursor');
+  return safe(()=>this.runtime.http().sessions.list({accessToken:req.headers.authorization!.slice(7),clientIp:ip(req),limit:Number(rawLimit),after}));
+ }
+ @Post('sessions/revoke')
+ @HttpCode(200)
+ @AuthHttpRoute('authenticated')
+ async revokeDevice(@Req() req:AuthRequest,@Body() raw:unknown){
+  const b=bodyFields(raw,['familyId']);
+  const familyId=field(b.familyId,36);
+  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(familyId))throw new BadRequestException('invalid device');
+  return safe(()=>this.runtime.http().sessions.revokeDevice({accessToken:req.headers.authorization!.slice(7),clientIp:ip(req),familyId}));
+ }
  @Post('logout')
  @HttpCode(200)
  @AuthHttpRoute('authenticated')
