@@ -5,6 +5,8 @@ const {once}=require('node:events');
 const {randomBytes,generateKeyPairSync}=require('node:crypto');
 const {Pool}=require('pg');
 const {issueInvitation}=require('./apps/api/dist/auth-invitations.cjs');
+const {readResetPreview}=require('./apps/api/dist/auth-reset-preview.js');
+const {hashResetToken}=require('./apps/api/dist/auth-password-reset.cjs');
 const {readMailPreview}=require('./apps/api/dist/auth-mail-preview.js');
 function decodeBody(message){
   const normalized=message.replace(/\r\n/g,'\n');
@@ -120,6 +122,66 @@ async function main(){
  await status(await req('auth/invite/email/activate',activation),401);
  const pair=await status(await req('auth/login',{email,password}),200);assert.equal(pair.userId,result.userId);
  const profile=await status(await req('me',undefined,pair.accessToken),200);assert.equal(profile.data.email,email);
+ await status(await req('auth/password/forgot',{email}),404);
+ // Restart with separately enabled recovery and independent queue key.
+ await stop();
+ const mailKey=randomBytes(32).toString('base64');
+ const recoveryEnv={...mailEnv,AUTH_PREVIEW_RESET:'true',AUTH_PREVIEW_MAIL_KEY_B64:mailKey};
+ assert.throws(()=>readResetPreview({...env,...recoveryEnv},false));
+ assert.throws(()=>readResetPreview({...env,...recoveryEnv,AUTH_PREVIEW_MAIL_KEY_B64:env.AUTH_PREVIEW_RATE_SECRET_B64},true));
+ assert.equal(readResetPreview({...env,...recoveryEnv},true).length,32);
+ // Keep a non-reset job to verify the worker does not consume other purposes.
+ const unrelated=(await pool.query("INSERT INTO auth_mail_requests(purpose,encrypted_email) VALUES('EMAIL_VERIFY',$1) RETURNING id",[randomBytes(40)])).rows[0].id;
+ try{
+  await start(recoveryEnv);
+  const unknown=prefix+'_unknown@example.test';
+  const oldPair=await status(await req('auth/login',{email,password}),200);
+  const otherPair=await status(await req('auth/login',{email,password}),200);
+  await status(await req('auth/password/forgot',{email,userId:result.userId}),400);
+  await status(await req('auth/password/forgot',{email},undefined,{Origin:'https://example.test'}),403);
+  const known=await status(await req('auth/password/forgot',{email}),202);
+  assert.deepEqual(known,{accepted:true});
+  assert.deepEqual(await status(await req('auth/password/forgot',{email:unknown}),202),known);
+  assert.deepEqual(await status(await req('auth/password/forgot',{email:'invalid-address'}),202),known);
+  assert.deepEqual(await status(await req('auth/password/forgot',{email}),202),known);
+  const deadline=Date.now()+12000;
+  while(Date.now()<deadline){
+   const remaining=await pool.query("SELECT count(*)::int AS n FROM auth_mail_requests WHERE purpose='PASSWORD_RESET'");
+   if(messages.length>=2&&remaining.rows[0].n===0)break;
+   await new Promise(r=>setTimeout(r,100));
+  }
+  assert.equal(messages.length,2);
+  assert.match(messages[1],new RegExp('^To: '+email.replaceAll('.','\\.')+'('http://127.0.0.1:3000/api/v1/auth/invite/email/request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});assert.equal(hidden.status,404);
+ console.log('AUTH-06a2a/b PASS: private TLS invitation, encrypted asynchronous recovery, uniform acknowledgement, reset replay rejection and all-session revocation.');
+}
+(async()=>{try{await main();}catch(e){console.error('AUTH-06a2a/b FAIL:',e.name,e.message);process.exitCode=1;}finally{
+ await stop();if(server)await close(server);
+ try{await pool.query('DELETE FROM auth_invitations WHERE id=ANY($1::uuid[])',[invites]);await pool.query('DELETE FROM auth_users WHERE id=ANY($1::uuid[])',[users]);}catch(e){console.error('fixture cleanup failed:',e.name);process.exitCode=1;}
+ await pool.end();fs.rmSync(dir,{recursive:true,force:true});
+}})();
+,'im'));
+  const resetCode=decodeBody(messages[1]).split('\n').map(s=>s.trim()).find(s=>/^[A-Za-z0-9_-]{43}$/.test(s));assert.ok(resetCode);
+  assert.notEqual(resetCode,code);assert.ok(!JSON.stringify(known).includes(resetCode));
+  const row=await pool.query("SELECT token_hash FROM auth_one_time_tokens WHERE user_id=$1 AND purpose='PASSWORD_RESET' AND consumed_at IS NULL",[result.userId]);
+  assert.equal(row.rowCount,1);assert.equal(row.rows[0].token_hash,hashResetToken(resetCode));
+  const newPassword='amber river meadow 59';
+  await status(await req('auth/password/reset',{resetToken:code,password:newPassword}),401);
+  await status(await req('auth/password/reset',{resetToken:resetCode,password:'short'}),401);
+  assert.deepEqual(await status(await req('auth/password/reset',{resetToken:resetCode,password:newPassword}),200),{accepted:true});
+  await status(await req('auth/password/reset',{resetToken:resetCode,password:newPassword}),401);
+  for(const p of [oldPair,otherPair]){
+   await status(await req('me',undefined,p.accessToken),401);
+   await status(await req('auth/refresh',{refreshToken:p.refreshToken}),401);
+  }
+  await status(await req('auth/login',{email,password}),401);
+  const fresh=await status(await req('auth/login',{email,password:newPassword}),200);assert.equal(fresh.userId,result.userId);
+  assert.equal((await pool.query('SELECT id FROM auth_mail_requests WHERE id=$1',[unrelated])).rowCount,1);
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM auth_mail_requests WHERE purpose='PASSWORD_RESET'")).rows[0].n,0);
+  assert.equal(messages.length,2);
+ }finally{
+  await stop();
+  await pool.query('DELETE FROM auth_mail_requests WHERE id=$1',[unrelated]);
+ }
  const hidden=await fetch('http://127.0.0.1:3000/api/v1/auth/invite/email/request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});assert.equal(hidden.status,404);
  console.log('AUTH-06a2a PASS: real TLS SMTP invitation, no public registration, mailbox proof, one-time consumption and native login.');
 }

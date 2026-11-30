@@ -72,15 +72,16 @@ function createAuthMailQueue({pool,limiter,mailer,encryptionKey}={}){
   let running=false;
   // Claim by atomic DELETE before issuing token or sending. At-most-once
   // processing: a crash/ambiguous SMTP result is not retried automatically.
-  async function runOnce(){
+  async function runOnce(purpose=null){
+    if(purpose!==null&&!Object.hasOwn(ACTIONS,purpose))throw TypeError('invalid_auth_mail_purpose');
     if(running)return Object.freeze({outcome:'busy'});
     running=true;
     try{
       await pool.query('DELETE FROM auth_mail_requests WHERE expires_at<=clock_timestamp()');
       const claim=await pool.query(
-        "WITH candidate AS (SELECT id FROM auth_mail_requests WHERE expires_at>clock_timestamp() "+
+        "WITH candidate AS (SELECT id FROM auth_mail_requests WHERE expires_at>clock_timestamp() AND ($1::text IS NULL OR purpose=$1) "+
         "ORDER BY created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED) "+
-        "DELETE FROM auth_mail_requests q USING candidate c WHERE q.id=c.id RETURNING q.id,q.purpose,q.encrypted_email,q.expires_at");
+        "DELETE FROM auth_mail_requests q USING candidate c WHERE q.id=c.id RETURNING q.id,q.purpose,q.encrypted_email,q.expires_at",[purpose]);
       if(claim.rowCount===0)return Object.freeze({outcome:'empty'});
       const row=claim.rows[0];
       if(new Date(row.expires_at).getTime()<=Date.now())return Object.freeze({outcome:'discarded'});
