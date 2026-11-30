@@ -151,15 +151,7 @@ async function main(){
    await new Promise(r=>setTimeout(r,100));
   }
   assert.equal(messages.length,2);
-  assert.match(messages[1],new RegExp('^To: '+email.replaceAll('.','\\.')+'('http://127.0.0.1:3000/api/v1/auth/invite/email/request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});assert.equal(hidden.status,404);
- console.log('AUTH-06a2a/b PASS: private TLS invitation, encrypted asynchronous recovery, uniform acknowledgement, reset replay rejection and all-session revocation.');
-}
-(async()=>{try{await main();}catch(e){console.error('AUTH-06a2a/b FAIL:',e.name,e.message);process.exitCode=1;}finally{
- await stop();if(server)await close(server);
- try{await pool.query('DELETE FROM auth_invitations WHERE id=ANY($1::uuid[])',[invites]);await pool.query('DELETE FROM auth_users WHERE id=ANY($1::uuid[])',[users]);}catch(e){console.error('fixture cleanup failed:',e.name);process.exitCode=1;}
- await pool.end();fs.rmSync(dir,{recursive:true,force:true});
-}})();
-,'im'));
+  assert.ok(messages[1].split('\n').some(line=>line.trim()==='To: '+email));
   const resetCode=decodeBody(messages[1]).split('\n').map(s=>s.trim()).find(s=>/^[A-Za-z0-9_-]{43}$/.test(s));assert.ok(resetCode);
   assert.notEqual(resetCode,code);assert.ok(!JSON.stringify(known).includes(resetCode));
   const row=await pool.query("SELECT token_hash FROM auth_one_time_tokens WHERE user_id=$1 AND purpose='PASSWORD_RESET' AND consumed_at IS NULL",[result.userId]);
@@ -183,9 +175,9 @@ async function main(){
   await pool.query('DELETE FROM auth_mail_requests WHERE id=$1',[unrelated]);
  }
  const hidden=await fetch('http://127.0.0.1:3000/api/v1/auth/invite/email/request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});assert.equal(hidden.status,404);
- console.log('AUTH-06a2a PASS: real TLS SMTP invitation, no public registration, mailbox proof, one-time consumption and native login.');
+ console.log('AUTH-06a2a/b PASS: private TLS invitation, encrypted asynchronous recovery, uniform acknowledgement, reset replay rejection and all-session revocation.');
 }
-(async()=>{try{await main();}catch(e){console.error('AUTH-06a2a FAIL:',e.name,e.message);process.exitCode=1;}finally{
+(async()=>{try{await main();}catch(e){console.error('AUTH-06a2a/b FAIL:',e.name,e.message);process.exitCode=1;}finally{
  await stop();if(server)await close(server);
  try{await pool.query('DELETE FROM auth_invitations WHERE id=ANY($1::uuid[])',[invites]);await pool.query('DELETE FROM auth_users WHERE id=ANY($1::uuid[])',[users]);}catch(e){console.error('fixture cleanup failed:',e.name);process.exitCode=1;}
  await pool.end();fs.rmSync(dir,{recursive:true,force:true});
