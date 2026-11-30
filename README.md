@@ -208,3 +208,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-04g2 登入資格一致性
 
 [共用登入與 Session 資格](docs/architecture/auth-04g2-eligibility.md)：拒絕無有效登入身分的帳號、統一 JWT 與 Refresh Token 資格，尚未開放正式 API。
+
+## AUTH-05a 收藏資料所有權
+
+[資料庫所有權約束](docs/architecture/auth-05a-bookmark-ownership.md)：正式帳號外鍵、同擁有者請求紀錄、保留 Demo 資料；尚未啟用正式收藏 API 授權。
