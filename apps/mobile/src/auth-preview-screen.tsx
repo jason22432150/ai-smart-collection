@@ -1,0 +1,105 @@
+import {useEffect,useRef,useState} from 'react';
+import {Platform,Pressable,ScrollView,StyleSheet,Text,TextInput,View} from 'react-native';
+import {AuthClientError,createAuthClient,createSessionManager} from './auth-client';
+import type {SessionView} from './auth-client';
+import {nativeCredentialStore} from './auth-secure-store';
+import {authPreviewOrigin} from './auth-preview';
+type Mode='login'|'invite'|'forgot'|'reset';
+type Stage='checking'|'anonymous'|'signedIn'|'recovery';
+type Runtime={client:ReturnType<typeof createAuthClient>;manager:ReturnType<typeof createSessionManager>};
+let runtime:Runtime|undefined;
+function getRuntime():Runtime{
+ if(Platform.OS!=='ios'&&Platform.OS!=='android')throw new AuthClientError('configuration');
+ if(!runtime){
+  const client=createAuthClient(authPreviewOrigin);
+  runtime={client,manager:createSessionManager(client,nativeCredentialStore)};
+ }
+ return runtime;
+}
+function safeError(e:unknown){
+ if(e instanceof AuthClientError){
+  if(e.kind==='invalid')return '資料無效、已過期或暫時受限，請確認後再試。';
+  if(e.kind==='configuration')return '伺服器設定不符、非 HTTPS 或不支援此平台。請確認原設定，勿直接清除憑證。';
+  if(e.kind==='storage')return '無法安全讀寫裝置憑證，請確認裝置已解鎖後重試。';
+  if(e.kind==='session_exists')return '已有登入紀錄，請先恢復登入或登出。';
+ }
+ return '目前無法完成操作，請確認伺服器或網路後重試。';
+}
+export default function AuthPreviewScreen(){
+ const [stage,setStage]=useState<Stage>('checking'),[mode,setMode]=useState<Mode>('login');
+ const [profile,setProfile]=useState<SessionView|null>(null);
+ const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[invite,setInvite]=useState(''),[proof,setProof]=useState(''),[username,setUsername]=useState('');
+ const [message,setMessage]=useState(''),[busy,setBusy]=useState(false);
+ const running=useRef(false);
+ const mounted=useRef(false);
+ async function run(task:()=>Promise<void>,onError?:(e:unknown)=>void){
+  if(running.current)return;
+  running.current=true;setBusy(true);setMessage('');
+  try{await task();}catch(e){if(mounted.current){setMessage(safeError(e));onError?.(e);}}
+  finally{running.current=false;if(mounted.current)setBusy(false);}
+ }
+ function showSession(v:SessionView|null){
+  if(!mounted.current)return;
+  setProfile(v);setStage(v?'signedIn':'anonymous');
+ }
+ const restore=()=>run(async()=>{showSession(await getRuntime().manager.restore());},()=>{setProfile(null);setStage('recovery');});
+ useEffect(()=>{mounted.current=true;void restore();return()=>{mounted.current=false;};},[]);
+ function changeMode(next:Mode){
+  if(running.current)return;
+  setPassword('');setInvite('');setProof('');setUsername('');setMessage('');setMode(next);
+ }
+ const logout=()=>run(async()=>{
+  const result=await getRuntime().manager.logout();showSession(null);changeModeAfterLogout();
+  if(mounted.current)setMessage(result.remoteRevoked?'已登出。':'本機憑證已清除，無法確認遠端 Session 已撤銷。');
+ },()=>{setProfile(null);setStage('recovery');});
+ function changeModeAfterLogout(){setMode('login');setEmail('');setPassword('');setInvite('');setProof('');setUsername('');}
+ const signIn=()=>run(async()=>{
+  const p=password;setPassword('');
+  showSession(await getRuntime().manager.signIn(email.trim(),p));
+ },e=>{if(!(e instanceof AuthClientError&&e.kind==='invalid')){setProfile(null);setStage('recovery');}});
+ const requestInvite=()=>run(async()=>{
+  await getRuntime().client.requestInvitation(email.trim(),invite.trim());
+  if(mounted.current)setMessage('已接受寄送請求，請查看信箱。');
+ });
+ const activate=()=>run(async()=>{
+  const p=password;setPassword('');
+  await getRuntime().client.activateInvitation(email.trim(),invite.trim(),proof.trim(),username.trim(),p);
+  if(mounted.current){setInvite('');setProof('');setUsername('');setMode('login');setMessage('帳號已啟用，請使用 Email 與密碼登入。');}
+ });
+ const forgot=()=>run(async()=>{
+  await getRuntime().client.forgotPassword(email.trim());
+  if(mounted.current){setMode('reset');setMessage('若帳號符合重設資格，將寄送驗證碼。');}
+ });
+ const reset=()=>run(async()=>{
+  const p=password;setPassword('');
+  await getRuntime().client.resetPassword(proof.trim(),p);
+  if(mounted.current){setProof('');setMode('login');setMessage('密碼已重設，請重新登入。');}
+ });
+ function action(label:string,fn:()=>void,disabled=false,secondary=false){
+  return <Pressable accessibilityRole="button" accessibilityState={{disabled:busy||disabled}} disabled={busy||disabled} onPress={fn} style={[styles.button,secondary&&styles.secondary,(busy||disabled)&&styles.disabled]}><Text style={secondary?styles.secondaryText:styles.buttonText}>{label}</Text></Pressable>;
+ }
+ function field(label:string,value:string,set:(v:string)=>void,{secret=false,mail=false,max=512}:{secret?:boolean;mail?:boolean;max?:number}={}){
+  return <View style={styles.field}><Text style={styles.label}>{label}</Text><TextInput accessibilityLabel={label} value={value} onChangeText={set} editable={!busy} secureTextEntry={secret} autoCapitalize="none" autoCorrect={false} keyboardType={mail?'email-address':'default'} maxLength={max} style={styles.input}/></View>;
+ }
+ return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+  <Text style={styles.title}>智慧收藏 · 登入測試</Text>
+  <Text style={styles.caption}>私人邀請制。此模式不讀取或同步 Demo 收藏，尚未啟用正式收藏功能。</Text>
+  <Text style={styles.caption}>伺服器：{authPreviewOrigin}</Text>
+  {stage==='checking'&&<Text>正在確認登入狀態…</Text>}
+  {stage==='recovery'&&<>{action('重新確認登入狀態',restore)}{action('清除本機登入並嘗試遠端登出',logout,false,true)}</>}
+  {stage==='signedIn'&&profile&&<><Text style={styles.label}>已登入：{profile.profile.username}</Text><Text>{profile.profile.email??'未設定 Email'}</Text><Text>登入方式：{profile.profile.providers.join(' / ')}</Text>{action('重新確認登入狀態',restore,false,true)}{action('登出',logout)}</>}
+  {stage==='anonymous'&&<>
+   {mode!=='reset'&&field('Email',email,setEmail,{mail:true,max:254})}
+   {mode==='login'&&<>{field('密碼',password,setPassword,{secret:true})}{action('登入',signIn,!email.trim()||!password)}{action('持有邀請碼，啟用帳號',()=>changeMode('invite'),false,true)}{action('忘記密碼',()=>changeMode('forgot'),false,true)}{action('已有密碼重設碼',()=>changeMode('reset'),false,true)}</>}
+   {mode==='invite'&&<>{field('私人邀請碼',invite,setInvite,{secret:true,max:43})}{action('寄送信箱驗證碼',requestInvite,!email.trim()||!invite.trim())}{field('信箱驗證碼',proof,setProof,{secret:true,max:43})}{field('使用者名稱',username,setUsername,{max:40})}{field('設定密碼',password,setPassword,{secret:true})}{action('啟用受邀帳號',activate,!email.trim()||!invite.trim()||!proof.trim()||!username.trim()||!password)}</>}
+   {mode==='forgot'&&action('要求寄送重設碼',forgot,!email.trim())}
+   {mode==='reset'&&<>{field('密碼重設碼',proof,setProof,{secret:true,max:43})}{field('新密碼',password,setPassword,{secret:true})}{action('重設密碼',reset,!proof.trim()||!password)}</>}
+   {mode!=='login'&&action('返回登入',()=>changeMode('login'),false,true)}
+  </>}
+  {busy&&<Text style={styles.caption}>處理中…</Text>}
+  {!!message&&<Text accessibilityLiveRegion="polite" style={styles.message}>{message}</Text>}
+ </ScrollView>;
+}
+const styles=StyleSheet.create({
+ content:{padding:24,gap:12,backgroundColor:'#f8fafc',flexGrow:1},title:{fontSize:24,fontWeight:'700',color:'#0f172a'},caption:{fontSize:13,color:'#475569'},label:{fontWeight:'600',color:'#334155'},field:{gap:6},input:{backgroundColor:'white',borderWidth:1,borderColor:'#cbd5e1',borderRadius:10,padding:12},button:{padding:14,borderRadius:10,alignItems:'center',backgroundColor:'#1d4ed8'},secondary:{backgroundColor:'#e2e8f0'},disabled:{opacity:0.45},buttonText:{color:'white',fontWeight:'600'},secondaryText:{color:'#0f172a',fontWeight:'600'},message:{color:'#1e40af'}
+});

@@ -68,3 +68,27 @@ test('offline logout reports remote revocation unconfirmed but never restores lo
 test('corrupt record clears without contacting API',async()=>{
  const f=fixture();f.raw='broken record';assert.equal(await f.manager().restore(),null);assert.deepEqual(f.events,['clear']);
 });
+
+test('private invitation and recovery use exact routes without bearer, cookies or credential persistence',async()=>{
+ const calls=[],uid=randomUUID();
+ const client=createAuthClient(origin,{http:async(url,opts)=>{
+  const path=url.split('/api/v1/')[1];calls.push([path,JSON.parse(opts.body)]);
+  assert.equal(opts.headers.Authorization,undefined);assert.equal(opts.credentials,'omit');assert.equal(opts.redirect,'error');
+  return new Response(JSON.stringify(path.endsWith('/activate')?{userId:uid,email:'user@example.test',requiresVerification:false}:{accepted:true}),{status:200});
+ }});
+ await client.requestInvitation('user@example.test','invite');
+ await client.activateInvitation('user@example.test','invite','proof','user','private password');
+ await client.forgotPassword('user@example.test');await client.resetPassword('reset','new password');
+ assert.deepEqual(calls,[
+ ['auth/invite/email/request',{email:'user@example.test',invitationToken:'invite'}],
+ ['auth/invite/email/activate',{email:'user@example.test',invitationToken:'invite',verificationToken:'proof',username:'user',password:'private password'}],
+ ['auth/password/forgot',{email:'user@example.test'}],
+ ['auth/password/reset',{resetToken:'reset',password:'new password'}]]);
+});
+test('private flow rejects invalid or malformed responses without exposing server detail',async()=>{
+ const invalid=createAuthClient(origin,{http:async()=>new Response('secret server error',{status:401})});
+ await assert.rejects(invalid.requestInvitation('user@example.test','secret invite'),e=>e.kind==='invalid'&&e.message==='invalid');
+ const malformed=createAuthClient(origin,{http:async()=>new Response(JSON.stringify({accepted:false,secret:'private'}))});
+ await assert.rejects(malformed.forgotPassword('user@example.test'),e=>e.kind==='unavailable'&&e.message==='unavailable');
+ await assert.rejects(malformed.activateInvitation('user@example.test','i','p','user','secret'),/unavailable/);
+});

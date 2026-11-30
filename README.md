@@ -260,3 +260,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-06b1 Native Session 基礎
 
 [React Native API Client 與 Session 管理](docs/architecture/auth-06b1-native-session.md)：SecureStore、序列化更新與伺服器綁定；尚未接入 Demo 畫面或收藏同步。
+
+## AUTH-06b2 Mobile Email 登入測試介面
+
+[獨立登入測試模式](docs/architecture/auth-06b2-email-ui.md)：指定 HTTPS 測試 API、登入恢復、受邀啟用、密碼重設及登出。預設 Demo 不變，測試模式停用 Demo 收藏與分享保存；尚未啟用正式部署。
