@@ -256,3 +256,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-06a4b3 解除登入連結 HTTP 預覽
 
 [解除 Email 或 Google 登入方式](docs/architecture/auth-06a4b3-unlink-http.md)：驗證保留身分、禁止移除最後登入方式、保留收藏及重新登入。
+
+## AUTH-06b1 Native Session 基礎
+
+[React Native API Client 與 Session 管理](docs/architecture/auth-06b1-native-session.md)：SecureStore、序列化更新與伺服器綁定；尚未接入 Demo 畫面或收藏同步。

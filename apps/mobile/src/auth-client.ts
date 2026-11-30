@@ -1,0 +1,118 @@
+/** Native session foundation, independent of Demo storage and sync. */
+export type TokenPair=Readonly<{userId:string;sessionId:string;refreshFamilyId:string;accessToken:string;refreshToken:string;expiresAt:string;accessExpiresAt:string;confirmBy:string}>;
+export type Profile=Readonly<{userId:string;username:string;email:string|null;providers:readonly ('EMAIL'|'GOOGLE')[]}>;
+export type SessionView=Readonly<{userId:string;sessionId:string;profile:Profile;accessExpiresAt:string}>;
+export interface CredentialStore {read():Promise<string|null>;write(value:string):Promise<void>;clear():Promise<void>}
+type ErrorKind='invalid'|'unavailable'|'storage'|'configuration'|'signed_out'|'session_exists';
+export class AuthClientError extends Error {
+ readonly kind:ErrorKind;
+ constructor(kind:ErrorKind){super(kind);this.name='AuthClientError';this.kind=kind;}
+}
+const fail=(kind:ErrorKind):never=>{throw new AuthClientError(kind);};
+const uuid=(v:unknown):v is string=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
+const object=(v:unknown):Record<string,unknown>=>{if(!v||typeof v!=='object'||Array.isArray(v))return fail('unavailable');return v as Record<string,unknown>;};
+const date=(v:unknown):v is string=>typeof v==='string'&&v.length<=32&&Number.isFinite(Date.parse(v));
+function pair(value:unknown):TokenPair {
+ const v=object(value);
+ if(!uuid(v.userId)||!uuid(v.sessionId)||!uuid(v.refreshFamilyId)||typeof v.accessToken!=='string'||v.accessToken.length>4096||!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(v.accessToken)||typeof v.refreshToken!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(v.refreshToken)||!date(v.expiresAt)||!date(v.accessExpiresAt)||!date(v.confirmBy)||Date.parse(v.confirmBy)>Date.parse(v.expiresAt))return fail('unavailable');
+ return Object.freeze({userId:v.userId,sessionId:v.sessionId,refreshFamilyId:v.refreshFamilyId,accessToken:v.accessToken,refreshToken:v.refreshToken,expiresAt:v.expiresAt,accessExpiresAt:v.accessExpiresAt,confirmBy:v.confirmBy});
+}
+function profile(value:unknown,owner:string):Profile {
+ const v=object(object(value).data);
+ if(v.userId!==owner||typeof v.username!=='string'||!v.username||v.username.length>40||(v.email!==null&&typeof v.email!=='string')||!Array.isArray(v.providers)||v.providers.length<1||v.providers.length>2||v.providers.some(p=>p!=='EMAIL'&&p!=='GOOGLE')||new Set(v.providers).size!==v.providers.length)return fail('unavailable');
+ return Object.freeze({userId:owner,username:v.username,email:v.email as string|null,providers:Object.freeze([...v.providers]) as Profile['providers']});
+}
+export function authOrigin(value:string,allowLoopback=false):string {
+ let u:URL;
+ try{u=new URL(value.trim());}catch{return fail('configuration');}
+ if(u.username||u.password||u.search||u.hash||u.pathname!=='/'||!u.hostname)return fail('configuration');
+ if(u.protocol!=='https:'&&!(allowLoopback&&u.protocol==='http:'&&['127.0.0.1','localhost','10.0.2.2','[::1]'].includes(u.hostname)))return fail('configuration');
+ return u.origin;
+}
+export function createAuthClient(baseUrl:string,{http=fetch,allowLoopback=false,timeoutMs=15000}:{http?:typeof fetch;allowLoopback?:boolean;timeoutMs?:number}={}){
+ const origin=authOrigin(baseUrl,allowLoopback);
+ if(!Number.isFinite(timeoutMs)||timeoutMs<=0||timeoutMs>60000)return fail('configuration');
+ async function call(path:string,body?:object,token?:string):Promise<unknown>{
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeoutMs);
+  try{
+   const res=await http(origin+'/api/v1/'+path,{method:body===undefined?'GET':'POST',headers:{Accept:'application/json',...(body===undefined?{}:{'Content-Type':'application/json'}),...(token?{Authorization:'Bearer '+token}:{})},...(body===undefined?{}:{body:JSON.stringify(body)}),credentials:'omit',redirect:'error',signal:controller.signal});
+   if(res.redirected||(res.url&&new URL(res.url).origin!==origin))return fail('unavailable');
+   if(res.status===401)return fail('invalid');
+   if(!res.ok)return fail('unavailable');
+   const raw=await res.text();if(raw.length>16384)return fail('unavailable');
+   return JSON.parse(raw) as unknown;
+  }catch(e){if(e instanceof AuthClientError)throw e;return fail('unavailable');}
+  finally{clearTimeout(timer);}
+ }
+ return Object.freeze({origin,
+  login:async(email:string,password:string,deviceLabel?:string)=>pair(await call('auth/login',{email,password,...(deviceLabel===undefined?{}:{deviceLabel})})),
+  refresh:async(refreshToken:string)=>pair(await call('auth/refresh',{refreshToken})),
+  me:async(p:TokenPair)=>profile(await call('me',undefined,p.accessToken),p.userId),
+  logout:async(p:TokenPair)=>{const v=object(await call('auth/logout',{},p.accessToken));if(v.accepted!==true)return fail('unavailable');}
+ });
+}
+export type AuthClient=ReturnType<typeof createAuthClient>;
+/** One manager per process; serialize all operations on its credential record. */
+export function createSessionManager(client:AuthClient,store:CredentialStore,now:()=>number=Date.now){
+ let current:TokenPair|null=null,view:SessionView|null=null;
+ let tail:Promise<unknown>=Promise.resolve();
+ function serial<T>(fn:()=>Promise<T>):Promise<T>{const next=tail.then(fn,fn);tail=next.then(()=>{},()=>{});return next;}
+ async function storage<T>(fn:()=>Promise<T>):Promise<T>{try{return await fn();}catch{return fail('storage');}}
+ async function clear(){current=null;view=null;await storage(()=>store.clear());}
+ async function load():Promise<TokenPair|null>{
+  const raw=await storage(()=>store.read());if(raw===null)return null;
+  try{
+   const record=object(JSON.parse(raw));
+   if(record.version!==1||record.origin!==client.origin)return fail('configuration');
+   return pair(record.pair);
+  }catch(e){
+   if(e instanceof AuthClientError&&e.kind==='configuration')throw e;
+   await clear();return null;
+  }
+ }
+ async function persist(p:TokenPair){await storage(()=>store.write(JSON.stringify({version:1,origin:client.origin,pair:p})));}
+ async function confirm(p:TokenPair):Promise<SessionView>{
+  try{
+   const info=await client.me(p);
+   current=p;view=Object.freeze({userId:p.userId,sessionId:p.sessionId,profile:info,accessExpiresAt:p.accessExpiresAt});return view;
+  }catch(e){current=null;view=null;if(e instanceof AuthClientError&&e.kind==='invalid')await clear();throw e;}
+ }
+ async function rotate(p:TokenPair):Promise<SessionView>{
+  // Remove old pair durably BEFORE dispatching the one-use refresh token.
+  await clear();
+  const n=await client.refresh(p.refreshToken);
+  if(n.userId!==p.userId||n.refreshFamilyId!==p.refreshFamilyId||n.sessionId===p.sessionId||n.refreshToken===p.refreshToken)return fail('unavailable');
+  await persist(n);return confirm(n);
+ }
+ async function restoreInternal():Promise<SessionView|null>{
+  const p=current??await load();
+  if(!p)return null;
+  if(Date.parse(p.expiresAt)<=now()){await clear();return null;}
+  if(Date.parse(p.accessExpiresAt)<=now()+30000)return rotate(p);
+  return confirm(p);
+ }
+ return Object.freeze({
+  restore:()=>serial(restoreInternal),
+  signIn:(email:string,password:string,deviceLabel?:string)=>serial(async()=>{
+   if(current||await load())return fail('session_exists');
+   const p=await client.login(email,password,deviceLabel);
+   await persist(p);return confirm(p);
+  }),
+  credential:()=>serial(async()=>{
+   if(!current||!view)return fail('signed_out');
+   if(Date.parse(current.expiresAt)<=now()){await clear();return fail('signed_out');}
+   if(Date.parse(current.accessExpiresAt)<=now()+30000)await rotate(current);
+   const p=current as TokenPair|null;if(!p)return fail('signed_out');
+   return Object.freeze({userId:p.userId,sessionId:p.sessionId,accessToken:p.accessToken});
+  }),
+  logout:()=>serial(async()=>{
+   const p=current??await load();await clear();
+   if(!p)return {remoteRevoked:false};
+   try{await client.logout(p);return {remoteRevoked:true};}catch{return {remoteRevoked:false};}
+  }),
+  invalidate:(sessionId:string)=>serial(async()=>{
+   const p=current??await load();if(p?.sessionId===sessionId)await clear();
+  }),
+  snapshot:()=>view
+ });
+}
