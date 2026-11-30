@@ -240,3 +240,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-06a3b Google 回呼預覽
 
 [Google HTTPS 回呼與 App 交接](docs/architecture/auth-06a3b-google-callback.md)：加密暫存、私密 client binding、固定不含秘密的 App 返回連結，正式 HTTPS 與實機整合待完成。
+
+## AUTH-06a4a 登入裝置管理 HTTP 預覽
+
+[裝置清單與指定裝置登出](docs/architecture/auth-06a4a-devices-http.md)：依 JWT 隔離、分頁及遠端撤銷，不回傳裝置憑證。
