@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict');
 const {spawn,spawnSync}=require('node:child_process');
 const {once}=require('node:events');
-const {randomBytes,randomUUID,generateKeyPairSync}=require('node:crypto');
+const {randomBytes,randomUUID,generateKeyPairSync,createPrivateKey}=require('node:crypto');
 const {Pool}=require('pg');
 const {createAccessTokenService}=require('./apps/api/dist/auth-access-token.cjs');
 const {registerEmailAccount}=require('./apps/api/dist/auth-email-password.cjs');
@@ -58,7 +58,7 @@ async function revokeDuringRequest(session,url){
 async function forged(session,overrides={}){
  const {SignJWT}=await import('jose'),now=Math.floor(Date.now()/1000);
  const {sid=session.sessionId,sub=session.userId,iss=PREVIEW_ISSUER,aud=PREVIEW_AUDIENCE,iat=now,exp=now+60}=overrides;
- return new SignJWT({sid}).setProtectedHeader({alg:'ES256',typ:'at+jwt',kid:PREVIEW_KID}).setSubject(sub).setIssuer(iss).setAudience(aud).setJti(randomUUID()).setIssuedAt(iat).setExpirationTime(exp).sign(keys.privateKey);
+ return new SignJWT({sid}).setProtectedHeader({alg:'ES256',typ:'at+jwt',kid:PREVIEW_KID}).setSubject(sub).setIssuer(iss).setAudience(aud).setJti(randomUUID()).setIssuedAt(iat).setExpirationTime(exp).sign(createPrivateKey(keys.privateKey));
 }
 async function main(){
  assert.equal(readAuthMode(env).kind,'jwt-preview');
@@ -93,6 +93,8 @@ async function main(){
   assert.equal(indices.filter(i=>payloads[i].alreadySaved===false).length,1);
  }
  assert.notEqual(payloads[0].data.id,payloads[1].data.id);
+ // Positive control: the fixture signer must produce an otherwise valid token.
+ assert.equal((await request(await forged(a))).status,200);
  const now=Math.floor(Date.now()/1000);
  for(const wrong of [{sub:b.userId},{sid:b.sessionId},{sid:randomUUID()},{iss:'wrong-issuer'},{aud:'wrong-audience'},{iat:now-120,exp:now-1}]){
   assert.equal((await request(await forged(a,wrong))).status,401);
@@ -125,7 +127,7 @@ async function main(){
  assert.equal(rows.rowCount,4);assert.ok(rows.rows.some(v=>v.owner_id===a.userId&&v.id===x.data.id));assert.ok(rows.rows.some(v=>v.owner_id===b.userId&&v.id===y.data.id));
  console.log('AUTH-05c PASS: JWT preview, owner isolation, parallel retries, signed invalid claims, rotation, logout, locked revocation race, timeout and suspension.');
 }
-(async()=>{try{await main();}catch(e){console.error('AUTH-05b FAIL:',e.name,e.message);process.exitCode=1;}finally{
+(async()=>{try{await main();}catch(e){console.error('AUTH-05c FAIL:',e.name,e.message);process.exitCode=1;}finally{
  if(child&&child.exitCode===null){const ended=once(child,'exit');child.kill('SIGTERM');const timer=setTimeout(()=>child.kill('SIGKILL'),3000);await ended;clearTimeout(timer);}
  try{await pool.query('DELETE FROM bookmarks WHERE owner_id=ANY($1::uuid[])',[ids]);await pool.query('DELETE FROM auth_users WHERE id=ANY($1::uuid[])',[ids]);}catch(e){console.error('fixture cleanup failed:',e.name);process.exitCode=1;}await pool.end();
 }})();
