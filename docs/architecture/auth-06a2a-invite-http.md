@@ -1,0 +1,7 @@
+# AUTH-06a2a — Private Email invitation HTTP preview
+
+Only test-only loopback native HTTP mode with explicit AUTH_PREVIEW_MAIL=true and complete AUTH_PREVIEW_SMTP_HOST/PORT/MODE/USER/PASSWORD/FROM configuration enables these routes. Existing TLS mail adapter enforces hostname validation, TLS 1.2+, authentication and fixed purpose templates. No SMTP fallback, no mailbox tokens returned via HTTP. Missing feature flag hides routes (404); invalid configuration fails startup. No production mode. 
+
+POST /api/v1/auth/invite/email/request: JSON email and invitationToken; 202 accepted after TLS SMTP acceptance (not receipt). Invalid, expired, revoked or mismatched invitations and throttled requests rejected uniformly 401. POST /api/v1/auth/invite/email/activate: JSON email, invitationToken, verificationToken, username and password; 200 userId/email/requiresVerification=false. No session until separate login. Verification, account creation and invitation consumption use existing transaction; no generic registration route and no auto-link. No-store, no Origin/cookies, server socket IP. CI uses a disposable local TLS SMTP fixture plus real Redis/PostgreSQL. No real emails or provider credentials.
+
+Next AUTH-06a2b: password recovery through encrypted asynchronous queue, worker lifecycle and rate-limited reset; do not call SMTP synchronously for forgot-password. Existing login/ACL behavior unchanged. Not production deployment.

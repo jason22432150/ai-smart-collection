@@ -139,6 +139,14 @@ jobs:
         run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/bookmark-jwt-preview.integration.cjs
       - name: AUTH-06a1 native Email HTTP preview integration
         run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-native-http.integration.cjs
+      - name: AUTH-06a2a private Email invitation HTTP and TLS SMTP integration
+        run: |
+          d="$(mktemp -d)"
+          trap 'rm -rf "$d"' EXIT
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout "$d/key.pem" -out "$d/cert.pem" 2>/dev/null
+          export AUTH_TEST_TLS_KEY_B64="$(base64 -w0 "$d/key.pem")"
+          export AUTH_TEST_TLS_CERT_B64="$(base64 -w0 "$d/cert.pem")"
+          docker compose --env-file .env -f infra/compose.yaml exec -T -e AUTH_TEST_TLS_KEY_B64 -e AUTH_TEST_TLS_CERT_B64 api node - < tests/auth-invite-http.integration.cjs
       - name: Reuse volume, rerun migration, verify retained API data
         env:
           DEMO_BEARER_TOKEN: ci_local_test_only_bearer_token_0123456789

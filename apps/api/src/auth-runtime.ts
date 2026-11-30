@@ -1,6 +1,9 @@
 import {Injectable,OnModuleInit,OnModuleDestroy,NotFoundException} from '@nestjs/common';
 import {DbService} from './db.service';
 import {readAuthMode,PREVIEW_ISSUER,PREVIEW_AUDIENCE,PREVIEW_KID} from './auth-mode';
+import {readMailPreview} from './auth-mail-preview';
+const {createAuthMailer}=require('./auth-mailer.cjs');
+const {createInvitedEmailService}=require('./auth-invited-email.cjs');
 const {connectAuthRedis}=require('./auth-redis-adapter.cjs');
 const {createAccessTokenService}=require('./auth-access-token.cjs');
 const {createSessionManager}=require('./auth-session-manager.cjs');
@@ -16,6 +19,10 @@ type Sessions={
  logoutCurrent:(input:{accessToken:string;clientIp:string})=>Promise<{accepted:boolean}>;
  logoutAll:(input:{accessToken:string;clientIp:string})=>Promise<{accepted:boolean}>;
 };
+type InviteService={
+ requestVerification:(input:{email:string;invitationToken:string;clientIp:string})=>Promise<{accepted:boolean}>;
+ activate:(input:{email:string;invitationToken:string;verificationToken:string;username:string;password:string;clientIp:string})=>Promise<{userId:string;email:string;requiresVerification:boolean}>;
+};
 @Injectable()
 export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
  readonly mode=readAuthMode(process.env);
@@ -23,8 +30,10 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
  private tokens:Tokens|null=null;
  private sessions:Sessions|null=null;
  private ready=false;
+ private invites:InviteService|null=null;
  constructor(private readonly db:DbService){}
  async onModuleInit(){
+  const mail=readMailPreview(process.env,this.mode.kind==='jwt-preview'&&this.mode.http);
   if(this.mode.kind==='demo')return;
   const m=this.mode;
   if(m.http){
@@ -34,10 +43,13 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
   try{
    this.tokens=createAccessTokenService({pool:this.db.pool,limiter:this.limiter,issuer:PREVIEW_ISSUER,audience:PREVIEW_AUDIENCE,activeKid:PREVIEW_KID,privateKey:m.privateKey,publicKeys:{[PREVIEW_KID]:m.publicKey}});
    if(m.http)this.sessions=createSessionManager({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens});
+   if(mail){const mailer=createAuthMailer(mail);this.invites=createInvitedEmailService({pool:this.db.pool,limiter:this.limiter,mailer});}
    this.ready=true;
   }catch{this.limiter.close?.();throw Error('auth_preview_initialization_failed');}
  }
  get httpEnabled(){return this.mode.kind==='jwt-preview'&&this.mode.http&&this.ready;}
+ get invitationEnabled(){return this.httpEnabled&&this.invites!==null;}
+ invitation(){if(!this.invitationEnabled||!this.invites)throw new NotFoundException();return this.invites;}
  verifier(){return this.tokens?.verifyDetailed??null;}
  http(){
   if(!this.httpEnabled||!this.tokens||!this.sessions)throw new NotFoundException();
