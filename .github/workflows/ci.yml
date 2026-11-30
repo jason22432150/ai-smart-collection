@@ -49,6 +49,22 @@ jobs:
         run: npm run typecheck
       - name: Validate Expo configuration
         run: cd apps/mobile && npx expo config --type public --json > /tmp/expo-config.json
+      # Temporary AUTH-06b3b dependency resolution; remove before merge.
+      - name: Resolve Expo Crypto lockfile for follow-up
+        if: github.event_name == 'pull_request'
+        run: |
+          cp package-lock.json /tmp/auth-lock-before.json
+          npm install --workspace @smart-collection/mobile --package-lock-only --ignore-scripts --no-audit --no-fund --save-exact expo-crypto@58.0.9
+          node -e 'const a=require("/tmp/auth-lock-before.json").packages,b=require("./package-lock.json").packages; console.log(JSON.stringify(Object.fromEntries(Object.entries(b).filter(([k,v])=>JSON.stringify(a[k])!==JSON.stringify(v))),null,2)); console.log("removed",Object.keys(a).filter(k=>!(k in b)))'
+      - name: Upload verified Expo Crypto lockfile candidate
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: auth-06b3b-lock-candidate
+          path: |
+            package-lock.json
+            apps/mobile/package.json
+          retention-days: 2
   api-container:
     name: API Docker build
     runs-on: ubuntu-latest
