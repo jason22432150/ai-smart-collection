@@ -192,3 +192,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-04e2 Google 帳號連結
 
 [顯式 Google 身分連結](docs/architecture/auth-04e2-google-link.md)：獨立 OAuth 用途、一次性重新驗證、同帳號綁定、交易式稽核及舊 Session 撤銷；尚無公開 API。
+
+## AUTH-04e3 Google 帳號新增 Email
+
+[反向帳號連結](docs/architecture/auth-04e3-email-link.md)：專用 Google 身分驗證、信箱驗證碼、Argon2id 密碼、原子連結與舊 Session 撤銷；尚無公開 API。

@@ -19,7 +19,7 @@ function createOidcAttemptService({pool,limiter,secret,profiles}={}){
   const key=Buffer.from(secret),configured=new Map();
   for(const item of profiles){
     if(!item||typeof item.id!=='string'||!PROFILE.test(item.id)||configured.has(item.id)||
-       item.provider!=='GOOGLE'||!['LOGIN','LINK_GOOGLE'].includes(item.purpose??'LOGIN')||typeof item.clientId!=='string'||item.clientId.length<1||item.clientId.length>255||
+       item.provider!=='GOOGLE'||!['LOGIN','LINK_GOOGLE','LINK_EMAIL'].includes(item.purpose??'LOGIN')||typeof item.clientId!=='string'||item.clientId.length<1||item.clientId.length>255||
        !/^[A-Za-z0-9._-]+$/.test(item.clientId)||typeof item.redirectUri!=='string'||item.redirectUri.length>1024)throw configError();
     let uri;try{uri=new URL(item.redirectUri);}catch{throw configError();}
     // Initial backend callback profile only. Native custom-scheme flows are separate.
