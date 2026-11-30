@@ -3,8 +3,10 @@
 const {Pool}=require('pg');
 const {issueInvitation,revokeInvitation}=require('./auth-invitations.cjs');
 const {approveAccount,suspendAccount}=require('./auth-admission.cjs');
+const {pruneAuthRetention}=require('./auth-retention.cjs');
+const {pruneExpiredAuth}=require('./auth-ephemeral-retention.cjs');
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const HELP='Commands: invite EMAIL|GOOGLE address [ttlSeconds]; invitations [limit] [afterUUID]; users [limit] [afterUUID]; revoke-invite UUID; approve UUID; suspend UUID';
+const HELP='Commands: invite EMAIL|GOOGLE address [ttlSeconds]; invitations [limit] [afterUUID]; users [limit] [afterUUID]; revoke-invite UUID; approve UUID; suspend UUID; prune-expired [batchSize]; prune-sessions [batchSize]';
 class UsageError extends Error{constructor(){super('invalid_command');}}
 function parse(args){
  const [command,...rest]=args;
@@ -13,6 +15,11 @@ function parse(args){
    const ttl=rest[2]===undefined?86400:Number(rest[2]);
    if(!Number.isSafeInteger(ttl)||ttl<60||ttl>604800||(rest[2]!==undefined&&!/^\d+$/.test(rest[2])))throw new UsageError();
    return {command,provider:rest[0],email:rest[1],ttl};
+ }
+ if(['prune-expired','prune-sessions'].includes(command)&&rest.length<=1){
+   const batchSize=rest[0]===undefined?250:Number(rest[0]);
+   if(!Number.isSafeInteger(batchSize)||batchSize<1||batchSize>1000||(rest[0]!==undefined&&!/^\d+$/.test(rest[0])))throw new UsageError();
+   return {command,batchSize};
  }
  if(['users','invitations'].includes(command)&&rest.length<=2){
    const limit=rest[0]===undefined?50:Number(rest[0]),after=rest[1]??null;
@@ -24,6 +31,8 @@ function parse(args){
 }
 async function execute(pool,cmd){
  switch(cmd.command){
+ case 'prune-expired':return pruneExpiredAuth(pool,{batchSize:cmd.batchSize});
+ case 'prune-sessions':return pruneAuthRetention(pool,{batchSize:cmd.batchSize});
  case 'invite':return issueInvitation(pool,{provider:cmd.provider,email:cmd.email},{ttlSeconds:cmd.ttl});
  case 'approve':return approveAccount(pool,cmd.id);
  case 'suspend':return suspendAccount(pool,cmd.id);

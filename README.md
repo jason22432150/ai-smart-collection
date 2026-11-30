@@ -200,3 +200,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-04f 解除帳號連結
 
 [解除登入身分](docs/architecture/auth-04f-unlink.md)：驗證保留的登入方式、禁止移除最後一種、原子撤銷 Session；尚無公開 API。
+
+## AUTH-04g1 身分驗證維護
+
+[限量過期資料清理](docs/architecture/auth-04g1-maintenance.md)：管理員 CLI 提供短效授權及既有 Session／稽核維護，尚未自動排程。
