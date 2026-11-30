@@ -3,6 +3,7 @@ import {AuthContext} from './auth-context';
 import type {AuthRequest} from './auth-context';
 import {AuthRuntime} from './auth-runtime';
 import {AuthHttpRoute} from './auth-http-policy';
+const {UnlinkRejectedError}=require('./auth-unlink.cjs');
 const {EmailLinkRejectedError}=require('./auth-email-link.cjs');
 const {ReauthRejectedError}=require('./auth-reauth.cjs');
 const {GoogleLinkRejectedError}=require('./auth-google-link.cjs');
@@ -31,7 +32,7 @@ async function safe<T>(fn:()=>Promise<T>):Promise<T>{
  try{return await fn();}catch(e){
   if(e instanceof HttpException)throw e;
   if(e instanceof OidcAttemptPendingError)throw new ConflictException('authorization_pending');
-  if(e instanceof InvalidEmailCredentialsError||e instanceof InvalidRefreshSessionError||e instanceof SessionManagementRejectedError||e instanceof InvitedEmailRejectedError||e instanceof InvalidPasswordResetError||e instanceof OidcAttemptRejectedError||e instanceof GoogleOidcRejectedError||e instanceof OidcLoginRejectedError||e instanceof ReauthRejectedError||e instanceof GoogleLinkRejectedError||e instanceof EmailLinkRejectedError)throw new UnauthorizedException();
+  if(e instanceof InvalidEmailCredentialsError||e instanceof InvalidRefreshSessionError||e instanceof SessionManagementRejectedError||e instanceof InvitedEmailRejectedError||e instanceof InvalidPasswordResetError||e instanceof OidcAttemptRejectedError||e instanceof GoogleOidcRejectedError||e instanceof OidcLoginRejectedError||e instanceof ReauthRejectedError||e instanceof GoogleLinkRejectedError||e instanceof EmailLinkRejectedError||e instanceof UnlinkRejectedError)throw new UnauthorizedException();
   throw new ServiceUnavailableException();
  }
 }
@@ -175,6 +176,38 @@ export class AuthController {
   const b=bodyFields(raw,['email','verificationToken','password']);
   const email=field(b.email,254),verificationToken=field(b.verificationToken,43),password=field(b.password,512);
   return safe(()=>this.runtime.emailLink().link.activate({email,verificationToken,password,accessToken:req.headers.authorization!.slice(7),clientIp:ip(req)}));
+ }
+ @Post('unlink/google')
+ @HttpCode(200)
+ @AuthHttpRoute('unlink')
+ async unlinkGoogle(@Req() req:AuthRequest,@Body() raw:unknown){
+  const b=bodyFields(raw,['password']);
+  const password=field(b.password,512);
+  return safe(()=>this.runtime.unlink().service.unlinkGoogle({password,accessToken:req.headers.authorization!.slice(7),clientIp:ip(req)}));
+ }
+ @Post('unlink/email/begin')
+ @HttpCode(200)
+ @AuthHttpRoute('unlink')
+ async beginUnlinkEmail(@Req() req:AuthRequest,@Body() raw:unknown){
+  const b=bodyFields(raw,['clientBinding']);
+  return safe(()=>this.runtime.unlink().service.beginUnlinkEmail({clientBinding:field(b.clientBinding,43),accessToken:req.headers.authorization!.slice(7),clientIp:ip(req)}));
+ }
+ @Get('unlink/email/callback')
+ @AuthHttpRoute('unlink-callback')
+ @Header('Content-Type','text/html; charset=utf-8')
+ @Header('Referrer-Policy','no-referrer')
+ @Header('Content-Security-Policy',"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+ @Header('X-Content-Type-Options','nosniff')
+ @Header('X-Frame-Options','DENY')
+ async unlinkEmailCallback(@Req() req:AuthRequest,@Query() q:Record<string,unknown>){
+  return this.captureCallback(req,q,this.runtime.unlink().provider);
+ }
+ @Post('unlink/email/complete')
+ @HttpCode(200)
+ @AuthHttpRoute('unlink')
+ async completeUnlinkEmail(@Req() req:AuthRequest,@Body() raw:unknown){
+  const b=bodyFields(raw,['state','clientBinding']);
+  return safe(()=>this.runtime.unlink().service.completeUnlinkEmail({state:field(b.state,43),clientBinding:field(b.clientBinding,43),accessToken:req.headers.authorization!.slice(7),clientIp:ip(req)}));
  }
  @Post('login')
  @HttpCode(200)
