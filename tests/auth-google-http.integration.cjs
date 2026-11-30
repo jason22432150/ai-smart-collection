@@ -52,9 +52,10 @@ async function main(){
   if(url==='https://www.googleapis.com/oauth2/v3/certs')return new Response(JSON.stringify({keys:[{...rsa.publicKey.export({format:'jwk'}),kid:'ci-http',alg:'RS256',use:'sig'}]}),{headers:{'content-type':'application/json'}});
   if(url!=='https://oauth2.googleapis.com/token')throw Error('unexpected outbound request');
   calls++;assert.equal(options.redirect,'error');const form=new URLSearchParams(options.body);
-  assert.equal(form.get('client_secret'),clientSecret);assert.equal(form.get('client_id'),clientId);assert.equal(form.get('redirect_uri'),redirectUri);
+  assert.equal(form.get('client_secret'),clientSecret);assert.equal(form.get('client_id'),clientId);assert.ok([redirectUri,new URL('/api/v1/auth/link/google/callback',redirectUri).href].includes(form.get('redirect_uri')));
   const proof=codes.get(form.get('code'));codes.delete(form.get('code'));
   if(!proof)return new Response('{}',{status:400});
+  assert.equal(form.get('redirect_uri'),proof.attempt.redirectUri??redirectUri);
   assert.equal(createHash('sha256').update(form.get('code_verifier'),'ascii').digest('base64url'),proof.attempt.challenge);
   const access='ci-http-access',now=Math.floor(Date.now()/1000),at_hash=createHash('sha256').update(access,'ascii').digest().subarray(0,16).toString('base64url');
   const id_token=await new SignJWT({iss:'https://accounts.google.com',aud:clientId,sub:proof.subject,iat:now,exp:now+3600,nonce:proof.attempt.nonce,at_hash,email,email_verified:true,...proof.claims}).setProtectedHeader({alg:'RS256',kid:'ci-http',typ:'JWT'}).sign(rsa.privateKey);
@@ -66,6 +67,7 @@ async function main(){
  await start(false);
  await status(await req('auth/google/begin',{clientBinding:randomBytes(32).toString('base64url')}),404);
  await stop();await start(true);
+ await status(await req('auth/link/google/reauth',{password:'invalid'}),404);
  const a=await registerEmailAccount(pool,{username:prefix,email,password:'violet comet orchard 47'});ids.push(a.userId);
  const verification=await issueEmailVerificationToken(pool,a.userId);await activateEmailAccount(pool,verification.token,'violet comet orchard 47');await approveAccount(pool,a.userId);
  const subject=prefix+'-subject',invite=await issueInvitation(pool,{provider:'GOOGLE',email});invites.push(invite.id);
@@ -129,9 +131,45 @@ async function main(){
  assert.equal((await requestCallback({state:randomBytes(32).toString('base64url'),code:'unknown-code'})).status,401);
  assert.equal((await requestCallback({state:expired.state,code:'x',error:'access_denied'})).status,400);
  assert.equal(calls,beforeRelay+1);
- console.log('AUTH-06a3a/b PASS: signed Google JSON and encrypted callback relay, pending, cancellation, replay and expiry.');
+ // Explicit linking uses the retained Email credential, not another account's invitation.
+ const password='violet comet orchard 47';
+ const emailPair=await status(await req('auth/login',{email,password}),200);
+ const extraPair=await status(await req('auth/login',{email,password}),200);
+ await status(await req('auth/link/google/reauth',{password}),401);
+ await status(await req('auth/link/google/reauth',{password:'wrong password long enough'},emailPair.accessToken),401);
+ await status(await req('auth/link/google/reauth',{password,userId:relayed.userId},emailPair.accessToken),400);
+ const grantResult=await status(await req('auth/link/google/reauth',{password},emailPair.accessToken),200);
+ const clientBinding=randomBytes(32).toString('base64url'),linkBody={grant:grantResult.grant,clientBinding};
+ await status(await req('auth/link/google/begin',linkBody,extraPair.accessToken),401);
+ const link=await status(await req('auth/link/google/begin',linkBody,emailPair.accessToken),200);
+ const linkUrl=new URL(link.authorizationUrl);
+ assert.equal(linkUrl.searchParams.get('redirect_uri'),'https://example.test/api/v1/auth/link/google/callback');
+ assert.equal(linkUrl.searchParams.get('prompt'),'select_account');
+ assert.ok(!link.authorizationUrl.includes(grantResult.grant));
+ const linkAttempt={state:linkUrl.searchParams.get('state'),nonce:linkUrl.searchParams.get('nonce'),challenge:linkUrl.searchParams.get('code_challenge'),clientBinding,redirectUri:linkUrl.searchParams.get('redirect_uri')};
+ states.push(hash(linkAttempt.state));
+ const linkSubject=prefix+'-linked',linkCode=callback(linkAttempt,linkSubject),completeBody={...linkBody,state:linkAttempt.state};
+ await status(await req('auth/link/google/complete',completeBody,emailPair.accessToken),409);
+ await status(await req('auth/link/google/complete',{...completeBody,code:linkCode.code},emailPair.accessToken),400);
+ assert.equal((await requestCallback({state:linkAttempt.state,code:linkCode.code})).status,401);
+ const linkPage=await originalFetch(origin+'/api/v1/auth/link/google/callback?'+new URLSearchParams({state:linkAttempt.state,code:linkCode.code}),{redirect:'manual',signal:AbortSignal.timeout(10000)});
+ assert.equal(linkPage.status,200);assert.equal(linkPage.headers.get('referrer-policy'),'no-referrer');
+ const linkHtml=await linkPage.text();assert.ok(!linkHtml.includes(linkCode.code));assert.ok(!linkHtml.includes(linkAttempt.state));
+ await status(await req('auth/link/google/complete',{...completeBody,clientBinding:randomBytes(32).toString('base64url')},emailPair.accessToken),401);
+ const linked=await status(await req('auth/link/google/complete',completeBody,emailPair.accessToken),200);
+ assert.deepEqual(linked,{userId:a.userId,provider:'GOOGLE',requiresLogin:true});
+ await status(await req('me',undefined,emailPair.accessToken),401);
+ await status(await req('me',undefined,extraPair.accessToken),401);
+ const freshEmail=await status(await req('auth/login',{email,password}),200);
+ const linkedLoginAttempt=await begin(),linkedLoginCode=callback(linkedLoginAttempt,linkSubject);
+ assert.equal((await requestCallback({state:linkedLoginAttempt.state,code:linkedLoginCode.code})).status,200);
+ const freshGoogle=await status(await req('auth/google/complete',{state:linkedLoginAttempt.state,clientBinding:linkedLoginAttempt.clientBinding}),200);
+ assert.equal(freshGoogle.userId,a.userId);assert.equal(freshEmail.userId,a.userId);
+ assert.deepEqual((await status(await req('me',undefined,freshGoogle.accessToken),200)).data.providers,['EMAIL','GOOGLE']);
+ assert.equal((await pool.query("SELECT id FROM auth_security_events WHERE user_id=$1 AND event_type='GOOGLE_LINKED'",[a.userId])).rowCount,1);
+ console.log('AUTH-06a3a/b/06a4b1 PASS: Google login, encrypted callback and explicit Google linking with retained Email proof.');
 }
-(async()=>{try{await main();}catch(e){console.error('AUTH-06a3a/b FAIL:',e.name,e.message);process.exitCode=1;}finally{
+(async()=>{try{await main();}catch(e){console.error('AUTH-06a3a/b/06a4b1 FAIL:',e.name,e.message);process.exitCode=1;}finally{
  try{await stop();await pool.query('DELETE FROM auth_oidc_attempts WHERE state_hash=ANY($1::text[])',[states]);await pool.query('DELETE FROM auth_invitations WHERE id=ANY($1::uuid[])',[invites]);await pool.query('DELETE FROM auth_users WHERE id=ANY($1::uuid[])',[ids]);}catch(e){console.error('fixture cleanup failed:',e.name);process.exitCode=1;}
  globalThis.fetch=originalFetch;await pool.end();
 }})();

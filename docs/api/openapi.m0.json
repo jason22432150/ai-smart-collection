@@ -537,6 +537,103 @@
             "format": "uuid"
           }
         }
+      },
+      "GoogleLinkReauth": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string",
+            "maxLength": 512,
+            "writeOnly": true
+          }
+        }
+      },
+      "GoogleLinkGrant": {
+        "type": "object",
+        "required": [
+          "grant",
+          "expiresAt"
+        ],
+        "properties": {
+          "grant": {
+            "type": "string",
+            "maxLength": 43
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "GoogleLinkBegin": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "grant",
+          "clientBinding"
+        ],
+        "properties": {
+          "grant": {
+            "type": "string",
+            "maxLength": 43,
+            "writeOnly": true
+          },
+          "clientBinding": {
+            "type": "string",
+            "maxLength": 43,
+            "writeOnly": true
+          }
+        }
+      },
+      "GoogleLinkComplete": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "grant",
+          "clientBinding",
+          "state"
+        ],
+        "properties": {
+          "grant": {
+            "type": "string",
+            "maxLength": 43,
+            "writeOnly": true
+          },
+          "clientBinding": {
+            "type": "string",
+            "maxLength": 43,
+            "writeOnly": true
+          },
+          "state": {
+            "type": "string",
+            "maxLength": 43,
+            "writeOnly": true
+          }
+        }
+      },
+      "GoogleLinked": {
+        "type": "object",
+        "required": [
+          "userId",
+          "provider",
+          "requiresLogin"
+        ],
+        "properties": {
+          "userId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "provider": {
+            "const": "GOOGLE"
+          },
+          "requiresLogin": {
+            "const": true
+          }
+        }
       }
     }
   },
@@ -1993,6 +2090,358 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/link/google/reauth": {
+      "post": {
+        "tags": [
+          "Native auth preview"
+        ],
+        "summary": "Explicit Google link reauth",
+        "description": "Authenticated test-only Google relay; exact session, password proof grant and purpose-separated OAuth. Success requires new login.",
+        "security": [
+          {
+            "previewBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleLinkReauth"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleLinkGrant"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid credential or denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Unsupported browser transport",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Preview disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "JSON required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Authentication unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/link/google/begin": {
+      "post": {
+        "tags": [
+          "Native auth preview"
+        ],
+        "summary": "Explicit Google link begin",
+        "description": "Authenticated test-only Google relay; exact session, password proof grant and purpose-separated OAuth. Success requires new login.",
+        "security": [
+          {
+            "previewBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleLinkBegin"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleAuthorization"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid credential or denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Unsupported browser transport",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Preview disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "JSON required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Authentication unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/link/google/complete": {
+      "post": {
+        "tags": [
+          "Native auth preview"
+        ],
+        "summary": "Explicit Google link complete",
+        "description": "Authenticated test-only Google relay; exact session, password proof grant and purpose-separated OAuth. Success requires new login.",
+        "security": [
+          {
+            "previewBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleLinkComplete"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleLinked"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid credential or denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Unsupported browser transport",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Preview disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Authorization pending"
+          },
+          "415": {
+            "description": "JSON required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Authentication unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/link/google/callback": {
+      "get": {
+        "tags": [
+          "Native auth preview"
+        ],
+        "summary": "Purpose-separated Google linking callback",
+        "description": "Test-only relay profile. Capture one callback for a valid state. Static no-store HTML with fixed secret-free app return link; no token issuance.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 43
+            }
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 4096
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Return to app",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed callback"
+          },
+          "401": {
+            "description": "Invalid or used state"
+          },
+          "404": {
+            "description": "Relay disabled"
+          },
+          "503": {
+            "description": "Service unavailable"
           }
         }
       }

@@ -3,6 +3,8 @@ import {AuthContext} from './auth-context';
 import type {AuthRequest} from './auth-context';
 import {AuthRuntime} from './auth-runtime';
 import {AuthHttpRoute} from './auth-http-policy';
+const {ReauthRejectedError}=require('./auth-reauth.cjs');
+const {GoogleLinkRejectedError}=require('./auth-google-link.cjs');
 const {OidcAttemptRejectedError,OidcAttemptPendingError}=require('./auth-oidc-attempt.cjs');
 const {GoogleOidcRejectedError}=require('./auth-google-oidc.cjs');
 const {OidcLoginRejectedError}=require('./auth-oidc-login.cjs');
@@ -28,7 +30,7 @@ async function safe<T>(fn:()=>Promise<T>):Promise<T>{
  try{return await fn();}catch(e){
   if(e instanceof HttpException)throw e;
   if(e instanceof OidcAttemptPendingError)throw new ConflictException('authorization_pending');
-  if(e instanceof InvalidEmailCredentialsError||e instanceof InvalidRefreshSessionError||e instanceof SessionManagementRejectedError||e instanceof InvitedEmailRejectedError||e instanceof InvalidPasswordResetError||e instanceof OidcAttemptRejectedError||e instanceof GoogleOidcRejectedError||e instanceof OidcLoginRejectedError)throw new UnauthorizedException();
+  if(e instanceof InvalidEmailCredentialsError||e instanceof InvalidRefreshSessionError||e instanceof SessionManagementRejectedError||e instanceof InvitedEmailRejectedError||e instanceof InvalidPasswordResetError||e instanceof OidcAttemptRejectedError||e instanceof GoogleOidcRejectedError||e instanceof OidcLoginRejectedError||e instanceof ReauthRejectedError||e instanceof GoogleLinkRejectedError)throw new UnauthorizedException();
   throw new ServiceUnavailableException();
  }
 }
@@ -80,6 +82,9 @@ export class AuthController {
  @Header('X-Content-Type-Options','nosniff')
  @Header('X-Frame-Options','DENY')
  async googleCallback(@Req() req:AuthRequest,@Query() q:Record<string,unknown>){
+  return this.captureCallback(req,q,this.runtime.google());
+ }
+ private async captureCallback(req:AuthRequest,q:Record<string,unknown>,provider:{capture:(input:{state:string;code?:string;cancelled:boolean;clientIp:string})=>Promise<{accepted:boolean}>}){
   // No reflected input or automatic external redirects. State is unguessable;
   // only the original client binding can redeem a captured code.
   const state=field(q.state,43);
@@ -87,7 +92,7 @@ export class AuthController {
   if((q.code===undefined)===(q.error===undefined))throw new BadRequestException('invalid callback');
   if(q.error!==undefined)field(q.error,128);
   const code=q.code===undefined?undefined:field(q.code,4096);
-  await safe(()=>this.runtime.google().capture({state,code,cancelled:q.error!==undefined,clientIp:ip(req)}));
+  await safe(()=>provider.capture({state,code,cancelled:q.error!==undefined,clientIp:ip(req)}));
   return '<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><title>返回 AI 智慧收藏</title><p>授權程序已返回，請回到 App 繼續。</p><p><a href="aismartcollection://oauth/return">返回 App</a></p></html>';
  }
  @Post('google/complete')
@@ -101,6 +106,40 @@ export class AuthController {
   const invitationToken=b.invitationToken===undefined?undefined:field(b.invitationToken,256);
   const deviceLabel=b.deviceLabel===undefined?undefined:field(b.deviceLabel,120);
   return safe(()=>this.runtime.http().tokens.loginOidc('GOOGLE',{code,state,clientBinding,invitationToken,clientIp:ip(req)},{deviceLabel}));
+ }
+ @Post('link/google/reauth')
+ @HttpCode(200)
+ @AuthHttpRoute('google-link')
+ async reauthGoogle(@Req() req:AuthRequest,@Body() raw:unknown){
+  const b=bodyFields(raw,['password']);
+  const password=field(b.password,512);
+  return safe(()=>this.runtime.googleLink().reauth.issueLinkGoogle({password,accessToken:req.headers.authorization!.slice(7),clientIp:ip(req)}));
+ }
+ @Post('link/google/begin')
+ @HttpCode(200)
+ @AuthHttpRoute('google-link')
+ async beginLinkGoogle(@Req() req:AuthRequest,@Body() raw:unknown){
+  const b=bodyFields(raw,['grant','clientBinding']);
+  const grant=field(b.grant,43),clientBinding=field(b.clientBinding,43);
+  return safe(()=>this.runtime.googleLink().link.begin({grant,clientBinding,accessToken:req.headers.authorization!.slice(7),clientIp:ip(req)}));
+ }
+ @Get('link/google/callback')
+ @AuthHttpRoute('google-link-callback')
+ @Header('Content-Type','text/html; charset=utf-8')
+ @Header('Referrer-Policy','no-referrer')
+ @Header('Content-Security-Policy',"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+ @Header('X-Content-Type-Options','nosniff')
+ @Header('X-Frame-Options','DENY')
+ async googleLinkCallback(@Req() req:AuthRequest,@Query() q:Record<string,unknown>){
+  return this.captureCallback(req,q,this.runtime.googleLink().provider);
+ }
+ @Post('link/google/complete')
+ @HttpCode(200)
+ @AuthHttpRoute('google-link')
+ async completeLinkGoogle(@Req() req:AuthRequest,@Body() raw:unknown){
+  const b=bodyFields(raw,['grant','clientBinding','state']);
+  const grant=field(b.grant,43),clientBinding=field(b.clientBinding,43),state=field(b.state,43);
+  return safe(()=>this.runtime.googleLink().link.complete({grant,clientBinding,state,accessToken:req.headers.authorization!.slice(7),clientIp:ip(req)}));
  }
  @Post('login')
  @HttpCode(200)
