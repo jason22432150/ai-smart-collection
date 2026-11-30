@@ -1,6 +1,7 @@
 import {Injectable,OnModuleInit,OnModuleDestroy,NotFoundException} from '@nestjs/common';
 import {DbService} from './db.service';
 import {readAuthMode,PREVIEW_ISSUER,PREVIEW_AUDIENCE,PREVIEW_KID} from './auth-mode';
+import {readGooglePreview,createGooglePreview} from './auth-google-preview';
 import {readResetPreview,ResetPreview} from './auth-reset-preview';
 import {readMailPreview} from './auth-mail-preview';
 const {createAuthMailer}=require('./auth-mailer.cjs');
@@ -14,6 +15,7 @@ type Tokens={
  verifyDetailed:(token:string)=>Promise<{userId:string;sessionId:string;expiresAt:number}>;
  verify:(token:string)=>Promise<{userId:string;sessionId:string}>;
  login:(input:{email:string;password:string;clientIp:string},options:{deviceLabel?:string})=>Promise<TokenPair>;
+ loginOidc:(provider:'GOOGLE',input:{code:string;state:string;clientBinding:string;clientIp:string;invitationToken?:string},options:{deviceLabel?:string})=>Promise<TokenPair>;
  refresh:(input:{refreshToken:string;clientIp:string})=>Promise<TokenPair>;
 };
 type Sessions={
@@ -33,10 +35,12 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
  private ready=false;
  private invites:InviteService|null=null;
  private recovery:ResetPreview|null=null;
+ private googleService:ReturnType<typeof createGooglePreview>|null=null;
  constructor(private readonly db:DbService){}
  async onModuleInit(){
   const mail=readMailPreview(process.env,this.mode.kind==='jwt-preview'&&this.mode.http);
   const resetKey=readResetPreview(process.env,mail!==null);
+  const googleConfig=readGooglePreview(process.env,this.mode.kind==='jwt-preview'&&this.mode.http);
   if(this.mode.kind==='demo')return;
   const m=this.mode;
   if(m.http){
@@ -44,7 +48,8 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
    catch{throw Error('auth_preview_redis_unavailable');}
   }
   try{
-   this.tokens=createAccessTokenService({pool:this.db.pool,limiter:this.limiter,issuer:PREVIEW_ISSUER,audience:PREVIEW_AUDIENCE,activeKid:PREVIEW_KID,privateKey:m.privateKey,publicKeys:{[PREVIEW_KID]:m.publicKey}});
+   if(googleConfig)this.googleService=createGooglePreview(this.db.pool,this.limiter,googleConfig);
+   this.tokens=createAccessTokenService({pool:this.db.pool,limiter:this.limiter,issuer:PREVIEW_ISSUER,audience:PREVIEW_AUDIENCE,activeKid:PREVIEW_KID,privateKey:m.privateKey,publicKeys:{[PREVIEW_KID]:m.publicKey},oidcProviders:this.googleService?{GOOGLE:this.googleService}:null});
    if(m.http)this.sessions=createSessionManager({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens});
    if(mail){const mailer=createAuthMailer(mail);this.invites=createInvitedEmailService({pool:this.db.pool,limiter:this.limiter,mailer});if(resetKey){this.recovery=new ResetPreview(this.limiter,mailer,resetKey);this.recovery.start();}}
    this.ready=true;
@@ -55,6 +60,8 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
  invitation(){if(!this.invitationEnabled||!this.invites)throw new NotFoundException();return this.invites;}
  get recoveryEnabled(){return this.httpEnabled&&this.recovery!==null;}
  resetPreview(){if(!this.recoveryEnabled||!this.recovery)throw new NotFoundException();return this.recovery;}
+ get googleEnabled(){return this.httpEnabled&&this.googleService!==null;}
+ google(){if(!this.googleEnabled||!this.googleService)throw new NotFoundException();return this.googleService;}
  verifier(){return this.tokens?.verifyDetailed??null;}
  http(){
   if(!this.httpEnabled||!this.tokens||!this.sessions)throw new NotFoundException();
