@@ -1,0 +1,7 @@
+# AUTH-06a1 — Native Email authentication HTTP preview
+
+Extend the existing loopback-only NODE_ENV=test JWT preview with an explicit AUTH_PREVIEW_HTTP=true, a disposable 32-byte base64 HMAC secret and Redis URL. No implicit Redis fallback; startup fails when the adapter cannot connect. Without the extra flag, all new routes return 404. Demo and production cannot enable the preview. The local integration network allows plaintext Redis; this is not a deployment configuration.
+
+POST /auth/login and /auth/refresh accept JSON only, no userId, IP or other unrecognized fields. POST /auth/logout and /auth/logout-all require exact Bearer access token and empty JSON object. GET /me reads profile inside the same verified owner transaction. All new routes reject Origin and Cookie headers until Web transport/CSRF integration; never issue cookies. Source IP is the actual socket address; no trust of forwarded headers. No-store responses including auth errors after guard entry. Credential rejection is generic 401, service failures sanitized 503; rate-limit denial intentionally shares rejection semantics with invalid credentials. Native clients must serialize refresh, durably replace the token pair, never retry ambiguous refresh automatically. No registration or Google endpoints in this stage; no actual production secrets, deployment, external requests or new dependency.
+
+Remaining: invitation enrollment, password recovery and Google transport; real deployment configuration/key rotation; mobile secure storage/queue, Web cookies and CSRF. Preview not production-ready.

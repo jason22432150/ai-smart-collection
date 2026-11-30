@@ -3,9 +3,11 @@ import { APP_GUARD } from '@nestjs/core';
 import { HealthController } from './health.controller';
 import { BookmarksController } from './bookmarks.controller';
 import { AuthContext } from './auth-context';
+import { AuthRuntime } from './auth-runtime';
+import { AuthController, MeController } from './auth.controller';
 import { DbService } from './db.service';
 @Module({
- controllers:[HealthController,BookmarksController],
- providers:[DbService,AuthContext,{provide:APP_GUARD,useExisting:AuthContext}],
+ controllers:[HealthController,BookmarksController,AuthController,MeController],
+ providers:[DbService,AuthRuntime,AuthContext,{provide:APP_GUARD,useExisting:AuthContext}],
 })
 export class AppModule {}
