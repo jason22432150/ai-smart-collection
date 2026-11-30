@@ -397,6 +397,72 @@
             "writeOnly": true
           }
         }
+      },
+      "GoogleBegin": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "clientBinding"
+        ],
+        "properties": {
+          "clientBinding": {
+            "type": "string",
+            "maxLength": 43,
+            "writeOnly": true
+          }
+        }
+      },
+      "GoogleComplete": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "state",
+          "clientBinding"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 4096,
+            "writeOnly": true
+          },
+          "state": {
+            "type": "string",
+            "maxLength": 43,
+            "writeOnly": true
+          },
+          "clientBinding": {
+            "type": "string",
+            "maxLength": 43,
+            "writeOnly": true
+          },
+          "invitationToken": {
+            "type": "string",
+            "maxLength": 256,
+            "writeOnly": true
+          },
+          "deviceLabel": {
+            "type": "string",
+            "maxLength": 120
+          }
+        }
+      },
+      "GoogleAuthorization": {
+        "type": "object",
+        "required": [
+          "authorizationUrl",
+          "expiresAt"
+        ],
+        "properties": {
+          "authorizationUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
       }
     }
   },
@@ -1340,6 +1406,190 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/NativeLogout"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid credential or denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Unsupported browser transport",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Preview disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "JSON required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Authentication unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/google/begin": {
+      "post": {
+        "tags": [
+          "Native auth preview"
+        ],
+        "summary": "Google authorization begin",
+        "description": "Test-only native HTTP preview. Fixed server-side Google profile and HTTPS redirect, PKCE/state/nonce. New identities require invitation matching authoritative verified email. Callback relay not yet implemented.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleBegin"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleAuthorization"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid credential or denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Unsupported browser transport",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Preview disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "JSON required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Authentication unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/google/complete": {
+      "post": {
+        "tags": [
+          "Native auth preview"
+        ],
+        "summary": "Google authorization complete",
+        "description": "Test-only native HTTP preview. Fixed server-side Google profile and HTTPS redirect, PKCE/state/nonce. New identities require invitation matching authoritative verified email. Callback relay not yet implemented.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleComplete"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeTokenPair"
                 }
               }
             }

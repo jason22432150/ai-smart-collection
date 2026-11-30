@@ -232,3 +232,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-06a2b 密碼重設 HTTP 預覽
 
 [忘記密碼與非同步郵件佇列](docs/architecture/auth-06a2b-reset-http.md)：測試限定、統一接受回應、一次性重設碼及 Session 撤銷。
+
+## AUTH-06a3a Google 登入 HTTP 預覽
+
+[Google 授權 JSON API](docs/architecture/auth-06a3a-google-http.md)：專用測試設定、PKCE、私人邀請、無自動帳號合併；尚未完成實際回呼與 App 串接。
