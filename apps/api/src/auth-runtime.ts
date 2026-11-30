@@ -6,6 +6,7 @@ import {readResetPreview,ResetPreview} from './auth-reset-preview';
 import {readMailPreview} from './auth-mail-preview';
 const {createEmailReauthService}=require('./auth-reauth.cjs');
 const {createGoogleLinkService}=require('./auth-google-link.cjs');
+const {createEmailLinkService}=require('./auth-email-link.cjs');
 const {createAuthMailer}=require('./auth-mailer.cjs');
 const {createInvitedEmailService}=require('./auth-invited-email.cjs');
 const {connectAuthRedis}=require('./auth-redis-adapter.cjs');
@@ -30,6 +31,12 @@ type Sessions={
 type GoogleLinkInput={accessToken:string;clientIp:string;grant:string;clientBinding:string};
 type GoogleLink={begin:(input:GoogleLinkInput)=>Promise<{authorizationUrl:string;expiresAt:string}>;complete:(input:GoogleLinkInput&{state:string})=>Promise<{userId:string;provider:'GOOGLE';requiresLogin:true}>};
 type Reauth={issueLinkGoogle:(input:{accessToken:string;clientIp:string;password:string})=>Promise<{grant:string;expiresAt:string}>};
+type EmailLinkInput={accessToken:string;clientIp:string;email:string;clientBinding:string};
+type EmailLink={
+ begin:(input:EmailLinkInput)=>Promise<{authorizationUrl:string;expiresAt:string}>;
+ requestVerification:(input:EmailLinkInput&{state:string})=>Promise<{accepted:boolean}>;
+ activate:(input:{accessToken:string;clientIp:string;email:string;verificationToken:string;password:string})=>Promise<{userId:string;provider:'EMAIL';requiresLogin:true}>;
+};
 type InviteService={
  requestVerification:(input:{email:string;invitationToken:string;clientIp:string})=>Promise<{accepted:boolean}>;
  activate:(input:{email:string;invitationToken:string;verificationToken:string;username:string;password:string;clientIp:string})=>Promise<{userId:string;email:string;requiresVerification:boolean}>;
@@ -43,6 +50,8 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
  private ready=false;
  private invites:InviteService|null=null;
  private recovery:ResetPreview|null=null;
+ private emailLinkProvider:ReturnType<typeof createGooglePreview>|null=null;
+ private emailLinkService:EmailLink|null=null;
  private googleLinkProvider:ReturnType<typeof createGooglePreview>|null=null;
  private googleLinkService:GoogleLink|null=null;
  private reauth:Reauth|null=null;
@@ -67,7 +76,7 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
     this.googleLinkService=createGoogleLinkService({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens,google:this.googleLinkProvider});
    }
    if(m.http)this.sessions=createSessionManager({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens});
-   if(mail){const mailer=createAuthMailer(mail);this.invites=createInvitedEmailService({pool:this.db.pool,limiter:this.limiter,mailer});if(resetKey){this.recovery=new ResetPreview(this.limiter,mailer,resetKey);this.recovery.start();}}
+   if(mail){const mailer=createAuthMailer(mail);if(googleConfig?.relay){this.emailLinkProvider=createGooglePreview(this.db.pool,this.limiter,googleConfig,'LINK_EMAIL');this.emailLinkService=createEmailLinkService({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens,google:this.emailLinkProvider,mailer});}this.invites=createInvitedEmailService({pool:this.db.pool,limiter:this.limiter,mailer});if(resetKey){this.recovery=new ResetPreview(this.limiter,mailer,resetKey);this.recovery.start();}}
    this.ready=true;
   }catch{await this.recovery?.stop();this.limiter.close?.();throw Error('auth_preview_initialization_failed');}
  }
@@ -81,6 +90,8 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
  google(){if(!this.googleEnabled||!this.googleService)throw new NotFoundException();return this.googleService;}
  get googleLinkEnabled(){return this.googleRelayEnabled&&this.googleLinkService!==null&&this.reauth!==null&&this.googleLinkProvider!==null;}
  googleLink(){if(!this.googleLinkEnabled||!this.googleLinkService||!this.reauth||!this.googleLinkProvider)throw new NotFoundException();return {link:this.googleLinkService,reauth:this.reauth,provider:this.googleLinkProvider};}
+ get emailLinkEnabled(){return this.googleRelayEnabled&&this.emailLinkService!==null&&this.emailLinkProvider!==null;}
+ emailLink(){if(!this.emailLinkEnabled||!this.emailLinkService||!this.emailLinkProvider)throw new NotFoundException();return {link:this.emailLinkService,provider:this.emailLinkProvider};}
  verifier(){return this.tokens?.verifyDetailed??null;}
  http(){
   if(!this.httpEnabled||!this.tokens||!this.sessions)throw new NotFoundException();

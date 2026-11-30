@@ -22,14 +22,14 @@ export function readGooglePreview(env:NodeJS.ProcessEnv,httpEnabled:boolean):Con
  if(relay&&new URL(redirectUri).pathname!=='/api/v1/auth/google/callback')throw Error('invalid_google_callback_path');
  return {clientId,clientSecret,redirectUri,secret,relay};
 }
-export function createGooglePreview(pool:Pool,limiter:Limiter,config:Config,purpose:'LOGIN'|'LINK_GOOGLE'='LOGIN'){
+export function createGooglePreview(pool:Pool,limiter:Limiter,config:Config,purpose:'LOGIN'|'LINK_GOOGLE'|'LINK_EMAIL'='LOGIN'){
  const {clientId,clientSecret,secret,relay}=config;
  if(purpose!=='LOGIN'&&!relay)throw Error('link_requires_relay');
- const redirectUri=purpose==='LOGIN'?config.redirectUri:new URL('/api/v1/auth/link/google/callback',config.redirectUri).href;
- const profileId=purpose==='LINK_GOOGLE'?'native-preview-link-google':relay?'native-preview-relay':'native-preview-login';
+ const redirectUri=purpose==='LOGIN'?config.redirectUri:new URL(purpose==='LINK_GOOGLE'?'/api/v1/auth/link/google/callback':'/api/v1/auth/link/email/callback',config.redirectUri).href;
+ const profileId=purpose==='LINK_EMAIL'?'native-preview-link-email':purpose==='LINK_GOOGLE'?'native-preview-link-google':relay?'native-preview-relay':'native-preview-login';
  const attempts=createOidcAttemptService({pool,limiter,secret,profiles:[{id:profileId,provider:'GOOGLE',purpose,clientId,redirectUri,relay}]});
  const service=createGoogleOidcService({attempts,profileId,clientId,clientSecret,redirectUri,purpose,relay}) as {
-  purpose:'LOGIN'|'LINK_GOOGLE';
+  purpose:'LOGIN'|'LINK_GOOGLE'|'LINK_EMAIL';
   begin:(input:{clientBinding:string;clientIp:string})=>Promise<{authorizationUrl:string;expiresAt:string}>;
   complete:(input:unknown)=>Promise<unknown>;
  };

@@ -4,7 +4,7 @@ const {randomBytes,createHash}=require('node:crypto');
 const {normalizeEmail,hashPassword}=require('./auth-email-password.cjs');
 const {acceptableNewPassword}=require('./auth-password-policy.cjs');
 const {InvalidAccessTokenError}=require('./auth-access-token.cjs');
-const {OidcAttemptRejectedError}=require('./auth-oidc-attempt.cjs');
+const {OidcAttemptRejectedError,OidcAttemptPendingError}=require('./auth-oidc-attempt.cjs');
 const {GoogleOidcRejectedError}=require('./auth-google-oidc.cjs');
 const {recordSecurityEvent}=require('./auth-security-events.cjs');
 class EmailLinkRejectedError extends Error{constructor(){super('email_link_rejected');this.name='EmailLinkRejectedError';}}
@@ -43,7 +43,7 @@ function createEmailLinkService({pool,accessTokens,google,limiter,mailer}={}){
    if(identities.rowCount!==1||identities.rows[0].provider!=='GOOGLE')throw new EmailLinkRejectedError();
    return {user:u.rows[0],session:s.rows[0],identity:identities.rows[0]};
  }
- function providerError(e){if(e instanceof OidcAttemptRejectedError||e instanceof GoogleOidcRejectedError)throw new EmailLinkRejectedError();throw new EmailLinkUnavailableError();}
+ function providerError(e){if(e instanceof OidcAttemptPendingError)throw e;if(e instanceof OidcAttemptRejectedError||e instanceof GoogleOidcRejectedError)throw new EmailLinkRejectedError();throw new EmailLinkUnavailableError();}
  async function begin(input){
    const a=await prepare(input,'emailLinkBegin');
    await tx(c=>lockActor(c,a.p));
