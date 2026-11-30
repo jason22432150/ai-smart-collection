@@ -93,7 +93,7 @@ function createAccessTokenService({pool,limiter,issuer,audience,activeKid,privat
     if(!admission.allowed||hash===null)throw new InvalidRefreshSessionError();
     return rotateRefreshSession(pool,input.refreshToken,mint);
   }
-  async function verify(accessToken){
+  async function verify(accessToken,includeExpiry=false){
     if(typeof accessToken!=='string'||accessToken.length>4096||!(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/).test(accessToken))throw new InvalidAccessTokenError();
     let payload;
     try{
@@ -141,8 +141,8 @@ function createAccessTokenService({pool,limiter,issuer,audience,activeKid,privat
         throw new AccessTokenUnavailableError();
       }finally{if(client)client.release();}
     }
-    return Object.freeze({userId:row.user_id,sessionId:row.id});
+    return Object.freeze({userId:row.user_id,sessionId:row.id,...(includeExpiry?{expiresAt:payload.exp}:{})});
   }
-  return Object.freeze({login,loginOidc,refresh,verify});
+  return Object.freeze({login,loginOidc,refresh,verify:token=>verify(token),verifyDetailed:token=>verify(token,true)});
 }
 module.exports={createAccessTokenService,InvalidAccessTokenError,AccessTokenUnavailableError};

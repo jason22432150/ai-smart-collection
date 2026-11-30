@@ -212,3 +212,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-05a 收藏資料所有權
 
 [資料庫所有權約束](docs/architecture/auth-05a-bookmark-ownership.md)：正式帳號外鍵、同擁有者請求紀錄、保留 Demo 資料；尚未啟用正式收藏 API 授權。
+
+## AUTH-05b JWT 收藏 API 測試模式
+
+[JWT Guard 與收藏 ACL](docs/architecture/auth-05b-jwt-preview.md)：僅限測試環境，正式部署仍關閉；Demo 與 JWT 不互相 fallback。

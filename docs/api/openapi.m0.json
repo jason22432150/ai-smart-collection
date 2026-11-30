@@ -1,9 +1,9 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "AI Smart Collection — M0 Demo API",
+    "title": "AI Smart Collection — local Demo / JWT preview API",
     "version": "0.1.0",
-    "description": "Share-to-Save PoC only. Hardcoded demo owner and bearer token are not production authentication."
+    "description": "Local development Demo or test-only JWT preview, mutually exclusive. Not production authentication deployment."
   },
   "servers": [
     {
@@ -25,6 +25,12 @@
         "type": "http",
         "scheme": "bearer",
         "description": "Development-only token; never expose to the public Internet."
+      },
+      "previewBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "Test-only JWT preview, unavailable in production."
       }
     },
     "schemas": {
@@ -92,7 +98,8 @@
             "minLength": 1,
             "description": "Optional. Scoped to owner. Same ID+normalized URL returns saved bookmark; ID reused with different URL returns 409."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "BookmarkCreated": {
         "type": "object",
@@ -173,7 +180,10 @@
                     },
                     "mode": {
                       "type": "string",
-                      "const": "demo-only"
+                      "enum": [
+                        "demo-only",
+                        "jwt-preview"
+                      ]
                     }
                   }
                 }
@@ -188,10 +198,13 @@
         "tags": [
           "Bookmarks"
         ],
-        "summary": "List saved demo-user bookmarks",
+        "summary": "List bookmarks of verified owner (or isolated local Demo owner)",
         "security": [
           {
             "demoBearer": []
+          },
+          {
+            "previewBearer": []
           }
         ],
         "parameters": [
@@ -229,7 +242,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid demo bearer token",
+            "description": "Missing, invalid or revoked credential for the selected mode",
             "content": {
               "application/json": {
                 "schema": {
@@ -237,6 +250,9 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Authentication verification unavailable"
           }
         }
       },
@@ -248,6 +264,9 @@
         "security": [
           {
             "demoBearer": []
+          },
+          {
+            "previewBearer": []
           }
         ],
         "requestBody": {
@@ -282,7 +301,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid demo bearer token",
+            "description": "Missing, invalid or revoked credential for the selected mode",
             "content": {
               "application/json": {
                 "schema": {
@@ -300,6 +319,9 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Authentication verification unavailable"
           }
         }
       }
