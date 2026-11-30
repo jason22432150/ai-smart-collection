@@ -236,3 +236,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-06a3a Google 登入 HTTP 預覽
 
 [Google 授權 JSON API](docs/architecture/auth-06a3a-google-http.md)：專用測試設定、PKCE、私人邀請、無自動帳號合併；尚未完成實際回呼與 App 串接。
+
+## AUTH-06a3b Google 回呼預覽
+
+[Google HTTPS 回呼與 App 交接](docs/architecture/auth-06a3b-google-callback.md)：加密暫存、私密 client binding、固定不含秘密的 App 返回連結，正式 HTTPS 與實機整合待完成。

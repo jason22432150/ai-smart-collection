@@ -18,11 +18,12 @@ export class AuthContext implements CanActivate {
  async canActivate(context:ExecutionContext):Promise<boolean>{
   const req=context.switchToHttp().getRequest<AuthRequest>();
   if(context.getClass()===HealthController&&req.method==='GET'&&req.path==='/health')return true;
-  const route=Reflect.getMetadata(AUTH_HTTP_ROUTE,context.getHandler()) as 'anonymous'|'authenticated'|'invitation'|'recovery'|'google'|undefined;
+  const route=Reflect.getMetadata(AUTH_HTTP_ROUTE,context.getHandler()) as 'anonymous'|'authenticated'|'invitation'|'recovery'|'google'|'google-callback'|undefined;
   if(route){
    const res=context.switchToHttp().getResponse<Response>();
    res.setHeader('Cache-Control','no-store');res.setHeader('Pragma','no-cache');
-   if(!this.runtime.httpEnabled||(route==='invitation'&&!this.runtime.invitationEnabled)||(route==='recovery'&&!this.runtime.recoveryEnabled)||(route==='google'&&!this.runtime.googleEnabled))throw new NotFoundException();
+   if(!this.runtime.httpEnabled||(route==='invitation'&&!this.runtime.invitationEnabled)||(route==='recovery'&&!this.runtime.recoveryEnabled)||(route==='google'&&!this.runtime.googleEnabled)||(route==='google-callback'&&!this.runtime.googleRelayEnabled))throw new NotFoundException();
+   if(route==='google-callback')return true; // Browser GET only; no ambient authentication.
    // Native bearer transport only. Browser cookies and Origin requests are
    // unsupported until the separate Web CSRF design.
    if(req.headers.origin!==undefined||req.headers.cookie!==undefined)throw new ForbiddenException();

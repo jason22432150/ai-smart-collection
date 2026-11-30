@@ -48,7 +48,7 @@ async function jsonRequest(fetcher,url,options={}){
     throw new GoogleOidcUnavailableError();
   }finally{if(reader)reader.releaseLock();}
 }
-function createGoogleOidcService({attempts,profileId,clientId,clientSecret,redirectUri,purpose='LOGIN',fetcher=globalThis.fetch}={}){
+function createGoogleOidcService({attempts,profileId,clientId,clientSecret,redirectUri,purpose='LOGIN',relay=false,fetcher=globalThis.fetch}={}){
   if(!['LOGIN','LINK_GOOGLE','LINK_EMAIL','UNLINK_EMAIL'].includes(purpose)||!attempts||typeof attempts.begin!=='function'||typeof attempts.consume!=='function'||
     typeof profileId!=='string'||!(/^[a-z0-9_-]{1,64}$/).test(profileId)||
     !safeString(clientId,255)||!clientId.endsWith('.apps.googleusercontent.com')||
@@ -95,11 +95,13 @@ function createGoogleOidcService({attempts,profileId,clientId,clientSecret,redir
     return Object.freeze({authorizationUrl:url.href,expiresAt:a.expiresAt});
   }
   async function complete(input){
-    if(!safeString(input?.code,4096))throw new GoogleOidcRejectedError();
+    if(relay?input?.code!==undefined:!safeString(input?.code,4096))throw new GoogleOidcRejectedError();
     const a=await attempts.consume({profileId,purpose,state:input?.state,clientBinding:input?.clientBinding,clientIp:input?.clientIp});
     if(!matched(a)||!safeString(a.expectedNonce,43)||!safeString(a.codeVerifier,43))throw new GoogleOidcUnavailableError();
+    const code=relay?a.code:input.code;
+    if(!safeString(code,4096))throw new GoogleOidcRejectedError();
     const data=await jsonRequest(fetcher,TOKEN,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded',accept:'application/json'},
-      body:new URLSearchParams({grant_type:'authorization_code',code:input.code,client_id:clientId,client_secret:clientSecret,redirect_uri:redirectUri,code_verifier:a.codeVerifier}).toString()});
+      body:new URLSearchParams({grant_type:'authorization_code',code,client_id:clientId,client_secret:clientSecret,redirect_uri:redirectUri,code_verifier:a.codeVerifier}).toString()});
     if(!safeString(data.id_token,16384)||!safeString(data.access_token,8192)||typeof data.token_type!=='string'||data.token_type.toLowerCase()!=='bearer')throw new GoogleOidcRejectedError();
     const resolve=await keyset();
     let payload;

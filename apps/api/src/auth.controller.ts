@@ -1,9 +1,9 @@
-import {Body,Controller,Get,Post,HttpCode,Req,BadRequestException,UnauthorizedException,ServiceUnavailableException,HttpException} from '@nestjs/common';
+import {Body,Controller,Get,Post,HttpCode,Req,BadRequestException,UnauthorizedException,ServiceUnavailableException,HttpException,ConflictException,Query,Header} from '@nestjs/common';
 import {AuthContext} from './auth-context';
 import type {AuthRequest} from './auth-context';
 import {AuthRuntime} from './auth-runtime';
 import {AuthHttpRoute} from './auth-http-policy';
-const {OidcAttemptRejectedError}=require('./auth-oidc-attempt.cjs');
+const {OidcAttemptRejectedError,OidcAttemptPendingError}=require('./auth-oidc-attempt.cjs');
 const {GoogleOidcRejectedError}=require('./auth-google-oidc.cjs');
 const {OidcLoginRejectedError}=require('./auth-oidc-login.cjs');
 const {InvalidPasswordResetError}=require('./auth-password-reset.cjs');
@@ -27,6 +27,7 @@ function ip(req:AuthRequest):string{
 async function safe<T>(fn:()=>Promise<T>):Promise<T>{
  try{return await fn();}catch(e){
   if(e instanceof HttpException)throw e;
+  if(e instanceof OidcAttemptPendingError)throw new ConflictException('authorization_pending');
   if(e instanceof InvalidEmailCredentialsError||e instanceof InvalidRefreshSessionError||e instanceof SessionManagementRejectedError||e instanceof InvitedEmailRejectedError||e instanceof InvalidPasswordResetError||e instanceof OidcAttemptRejectedError||e instanceof GoogleOidcRejectedError||e instanceof OidcLoginRejectedError)throw new UnauthorizedException();
   throw new ServiceUnavailableException();
  }
@@ -71,12 +72,32 @@ export class AuthController {
   const b=bodyFields(raw,['clientBinding']);
   return safe(()=>this.runtime.google().begin({clientBinding:field(b.clientBinding,43),clientIp:ip(req)}));
  }
+ @Get('google/callback')
+ @AuthHttpRoute('google-callback')
+ @Header('Content-Type','text/html; charset=utf-8')
+ @Header('Referrer-Policy','no-referrer')
+ @Header('Content-Security-Policy',"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+ @Header('X-Content-Type-Options','nosniff')
+ @Header('X-Frame-Options','DENY')
+ async googleCallback(@Req() req:AuthRequest,@Query() q:Record<string,unknown>){
+  // No reflected input or automatic external redirects. State is unguessable;
+  // only the original client binding can redeem a captured code.
+  const state=field(q.state,43);
+  if(Object.keys(q).some(k=>!['state','code','error','error_description','scope','authuser','prompt','hd','iss'].includes(k)||typeof q[k]!=='string'))throw new BadRequestException('invalid callback');
+  if((q.code===undefined)===(q.error===undefined))throw new BadRequestException('invalid callback');
+  if(q.error!==undefined)field(q.error,128);
+  const code=q.code===undefined?undefined:field(q.code,4096);
+  await safe(()=>this.runtime.google().capture({state,code,cancelled:q.error!==undefined,clientIp:ip(req)}));
+  return '<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><title>返回 AI 智慧收藏</title><p>授權程序已返回，請回到 App 繼續。</p><p><a href="aismartcollection://oauth/return">返回 App</a></p></html>';
+ }
  @Post('google/complete')
  @HttpCode(200)
  @AuthHttpRoute('google')
  async googleComplete(@Req() req:AuthRequest,@Body() raw:unknown){
   const b=bodyFields(raw,['code','state','clientBinding','invitationToken','deviceLabel']);
-  const code=field(b.code,4096),state=field(b.state,43),clientBinding=field(b.clientBinding,43);
+  const relay=this.runtime.google().relay;
+  if(relay&&b.code!==undefined)throw new BadRequestException('code not accepted in relay mode');
+  const code=relay?undefined:field(b.code,4096),state=field(b.state,43),clientBinding=field(b.clientBinding,43);
   const invitationToken=b.invitationToken===undefined?undefined:field(b.invitationToken,256);
   const deviceLabel=b.deviceLabel===undefined?undefined:field(b.deviceLabel,120);
   return safe(()=>this.runtime.http().tokens.loginOidc('GOOGLE',{code,state,clientBinding,invitationToken,clientIp:ip(req)},{deviceLabel}));

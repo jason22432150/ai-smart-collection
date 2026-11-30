@@ -15,7 +15,7 @@ type Tokens={
  verifyDetailed:(token:string)=>Promise<{userId:string;sessionId:string;expiresAt:number}>;
  verify:(token:string)=>Promise<{userId:string;sessionId:string}>;
  login:(input:{email:string;password:string;clientIp:string},options:{deviceLabel?:string})=>Promise<TokenPair>;
- loginOidc:(provider:'GOOGLE',input:{code:string;state:string;clientBinding:string;clientIp:string;invitationToken?:string},options:{deviceLabel?:string})=>Promise<TokenPair>;
+ loginOidc:(provider:'GOOGLE',input:{code?:string;state:string;clientBinding:string;clientIp:string;invitationToken?:string},options:{deviceLabel?:string})=>Promise<TokenPair>;
  refresh:(input:{refreshToken:string;clientIp:string})=>Promise<TokenPair>;
 };
 type Sessions={
@@ -61,6 +61,7 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
  get recoveryEnabled(){return this.httpEnabled&&this.recovery!==null;}
  resetPreview(){if(!this.recoveryEnabled||!this.recovery)throw new NotFoundException();return this.recovery;}
  get googleEnabled(){return this.httpEnabled&&this.googleService!==null;}
+ get googleRelayEnabled(){return this.googleEnabled&&this.googleService?.relay===true;}
  google(){if(!this.googleEnabled||!this.googleService)throw new NotFoundException();return this.googleService;}
  verifier(){return this.tokens?.verifyDetailed??null;}
  http(){
