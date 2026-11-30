@@ -196,3 +196,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-04e3 Google 帳號新增 Email
 
 [反向帳號連結](docs/architecture/auth-04e3-email-link.md)：專用 Google 身分驗證、信箱驗證碼、Argon2id 密碼、原子連結與舊 Session 撤銷；尚無公開 API。
+
+## AUTH-04f 解除帳號連結
+
+[解除登入身分](docs/architecture/auth-04f-unlink.md)：驗證保留的登入方式、禁止移除最後一種、原子撤銷 Session；尚無公開 API。

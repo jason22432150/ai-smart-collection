@@ -49,7 +49,7 @@ async function jsonRequest(fetcher,url,options={}){
   }finally{if(reader)reader.releaseLock();}
 }
 function createGoogleOidcService({attempts,profileId,clientId,clientSecret,redirectUri,purpose='LOGIN',fetcher=globalThis.fetch}={}){
-  if(!['LOGIN','LINK_GOOGLE','LINK_EMAIL'].includes(purpose)||!attempts||typeof attempts.begin!=='function'||typeof attempts.consume!=='function'||
+  if(!['LOGIN','LINK_GOOGLE','LINK_EMAIL','UNLINK_EMAIL'].includes(purpose)||!attempts||typeof attempts.begin!=='function'||typeof attempts.consume!=='function'||
     typeof profileId!=='string'||!(/^[a-z0-9_-]{1,64}$/).test(profileId)||
     !safeString(clientId,255)||!clientId.endsWith('.apps.googleusercontent.com')||
     !safeString(clientSecret,512)||typeof fetcher!=='function'||typeof redirectUri!=='string'||redirectUri.length>1024)
