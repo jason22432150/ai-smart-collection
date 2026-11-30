@@ -3,6 +3,7 @@ import {AuthContext} from './auth-context';
 import type {AuthRequest} from './auth-context';
 import {AuthRuntime} from './auth-runtime';
 import {AuthHttpRoute} from './auth-http-policy';
+const {InvitedEmailRejectedError}=require('./auth-invited-email.cjs');
 const {InvalidEmailCredentialsError}=require('./auth-email-password.cjs');
 const {InvalidRefreshSessionError}=require('./auth-session.cjs');
 const {SessionManagementRejectedError}=require('./auth-session-manager.cjs');
@@ -22,13 +23,29 @@ function ip(req:AuthRequest):string{
 async function safe<T>(fn:()=>Promise<T>):Promise<T>{
  try{return await fn();}catch(e){
   if(e instanceof HttpException)throw e;
-  if(e instanceof InvalidEmailCredentialsError||e instanceof InvalidRefreshSessionError||e instanceof SessionManagementRejectedError)throw new UnauthorizedException();
+  if(e instanceof InvalidEmailCredentialsError||e instanceof InvalidRefreshSessionError||e instanceof SessionManagementRejectedError||e instanceof InvitedEmailRejectedError)throw new UnauthorizedException();
   throw new ServiceUnavailableException();
  }
 }
 @Controller('auth')
 export class AuthController {
  constructor(private readonly runtime:AuthRuntime,private readonly auth:AuthContext){}
+ @Post('invite/email/request')
+ @HttpCode(202)
+ @AuthHttpRoute('invitation')
+ async inviteRequest(@Req() req:AuthRequest,@Body() raw:unknown){
+  const b=bodyFields(raw,['email','invitationToken']);
+  const email=field(b.email,254),invitationToken=field(b.invitationToken,256);
+  return safe(()=>this.runtime.invitation().requestVerification({email,invitationToken,clientIp:ip(req)}));
+ }
+ @Post('invite/email/activate')
+ @HttpCode(200)
+ @AuthHttpRoute('invitation')
+ async inviteActivate(@Req() req:AuthRequest,@Body() raw:unknown){
+  const b=bodyFields(raw,['email','invitationToken','verificationToken','username','password']);
+  const email=field(b.email,254),invitationToken=field(b.invitationToken,256),verificationToken=field(b.verificationToken,256),username=field(b.username,40),password=field(b.password,512);
+  return safe(()=>this.runtime.invitation().activate({email,invitationToken,verificationToken,username,password,clientIp:ip(req)}));
+ }
  @Post('login')
  @HttpCode(200)
  @AuthHttpRoute('anonymous')

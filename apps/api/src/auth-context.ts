@@ -18,16 +18,16 @@ export class AuthContext implements CanActivate {
  async canActivate(context:ExecutionContext):Promise<boolean>{
   const req=context.switchToHttp().getRequest<AuthRequest>();
   if(context.getClass()===HealthController&&req.method==='GET'&&req.path==='/health')return true;
-  const route=Reflect.getMetadata(AUTH_HTTP_ROUTE,context.getHandler()) as 'anonymous'|'authenticated'|undefined;
+  const route=Reflect.getMetadata(AUTH_HTTP_ROUTE,context.getHandler()) as 'anonymous'|'authenticated'|'invitation'|undefined;
   if(route){
    const res=context.switchToHttp().getResponse<Response>();
    res.setHeader('Cache-Control','no-store');res.setHeader('Pragma','no-cache');
-   if(!this.runtime.httpEnabled)throw new NotFoundException();
+   if(!this.runtime.httpEnabled||(route==='invitation'&&!this.runtime.invitationEnabled))throw new NotFoundException();
    // Native bearer transport only. Browser cookies and Origin requests are
    // unsupported until the separate Web CSRF design.
    if(req.headers.origin!==undefined||req.headers.cookie!==undefined)throw new ForbiddenException();
    if(req.method==='POST'&&!req.is('application/json'))throw new UnsupportedMediaTypeException();
-   if(route==='anonymous')return true;
+   if(route==='anonymous'||route==='invitation')return true;
   }
   const header=req.headers.authorization;
   if(typeof header!=='string'||!header.startsWith('Bearer ')||header.length>4103)throw new UnauthorizedException();

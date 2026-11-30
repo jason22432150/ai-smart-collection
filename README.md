@@ -224,3 +224,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-06a1 Native Email 登入 HTTP 預覽
 
 [登入、Token 更新、登出與帳號資料](docs/architecture/auth-06a1-native-http.md)：測試環境的 JWT HTTP 模式，真實 Redis 限流，正式部署尚未開放。
+
+## AUTH-06a2a 私人邀請註冊 HTTP 預覽
+
+[邀請及信箱驗證 API](docs/architecture/auth-06a2a-invite-http.md)：測試限定 TLS SMTP，沒有邀請不能註冊，不回傳驗證秘密。
