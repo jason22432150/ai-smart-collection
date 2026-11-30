@@ -131,7 +131,7 @@ async function main(){
  assert.throws(()=>readResetPreview({...env,...recoveryEnv,AUTH_PREVIEW_MAIL_KEY_B64:env.AUTH_PREVIEW_RATE_SECRET_B64},true));
  assert.equal(readResetPreview({...env,...recoveryEnv},true).length,32);
  // Keep a non-reset job to verify the worker does not consume other purposes.
- const unrelated=(await pool.query("INSERT INTO auth_mail_requests(purpose,encrypted_email) VALUES('EMAIL_VERIFY',$1) RETURNING id",[randomBytes(40)])).rows[0].id;
+ const unrelated=(await pool.query("INSERT INTO auth_mail_requests(id,purpose,encrypted_email) VALUES(gen_random_uuid(),'EMAIL_VERIFY',$1) RETURNING id",[randomBytes(40)])).rows[0].id;
  try{
   await start(recoveryEnv);
   const unknown=prefix+'_unknown@example.test';
