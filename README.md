@@ -264,3 +264,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-06b2 Mobile Email 登入測試介面
 
 [獨立登入測試模式](docs/architecture/auth-06b2-email-ui.md)：指定 HTTPS 測試 API、登入恢復、受邀啟用、密碼重設及登出。預設 Demo 不變，測試模式停用 Demo 收藏與分享保存；尚未啟用正式部署。
+
+## AUTH-06b3a Mobile Google 登入核心
+
+[Google Relay Client](docs/architecture/auth-06b3a-google-client.md)：私密短效 OAuth 交易、固定瀏覽器 URL、一次性兌換與 Session 建立；原生安全亂數與瀏覽器介面仍待整合。
