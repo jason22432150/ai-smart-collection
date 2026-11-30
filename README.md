@@ -220,3 +220,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-05c 收藏隔離驗收
 
 [跨帳號及 Session 競態測試](docs/architecture/auth-05c-bookmark-isolation.md)：並行重試、簽章宣告、登出、輪替與撤銷鎖定驗收，資料庫暫時故障回覆 503。
+
+## AUTH-06a1 Native Email 登入 HTTP 預覽
+
+[登入、Token 更新、登出與帳號資料](docs/architecture/auth-06a1-native-http.md)：測試環境的 JWT HTTP 模式，真實 Redis 限流，正式部署尚未開放。

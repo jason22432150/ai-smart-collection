@@ -1,39 +1,46 @@
-import {CanActivate,ExecutionContext,Injectable,HttpException,UnauthorizedException,ServiceUnavailableException} from '@nestjs/common';
+import {CanActivate,ExecutionContext,Injectable,HttpException,UnauthorizedException,ServiceUnavailableException,NotFoundException,ForbiddenException,UnsupportedMediaTypeException} from '@nestjs/common';
 import {timingSafeEqual} from 'node:crypto';
-import type {Request} from 'express';
+import type {Request,Response} from 'express';
 import type {PoolClient} from 'pg';
 import {DbService} from './db.service';
 import {HealthController} from './health.controller';
-import {readAuthMode,DEMO_OWNER,PREVIEW_ISSUER,PREVIEW_AUDIENCE,PREVIEW_KID} from './auth-mode';
-const {createAccessTokenService,InvalidAccessTokenError}=require('./auth-access-token.cjs');
+import {DEMO_OWNER} from './auth-mode';
+import {AuthRuntime} from './auth-runtime';
+import {AUTH_HTTP_ROUTE} from './auth-http-policy';
+const {InvalidAccessTokenError}=require('./auth-access-token.cjs');
 const {ACTIVE_APPROVED_SQL}=require('./auth-eligibility.cjs') as {ACTIVE_APPROVED_SQL:string};
 type Actor=Readonly<{kind:'demo';userId:string}|{kind:'jwt';userId:string;sessionId:string;expiresAt:number}>;
 const ACTOR:unique symbol=Symbol('verifiedActor');
 export type AuthRequest=Request&{[ACTOR]?:Actor};
 @Injectable()
 export class AuthContext implements CanActivate {
- private readonly mode=readAuthMode(process.env);
- private readonly verifyToken:((token:string)=>Promise<{userId:string;sessionId:string;expiresAt:number}>)|null;
- constructor(private readonly db:DbService){
-  const m=this.mode;
-  // Only verification is exposed. All token issuance operations are unavailable
-  // via HTTP in this preview, and its limiter denies issuance if called.
-  this.verifyToken=m.kind==='jwt-preview'?createAccessTokenService({pool:db.pool,limiter:{check:async()=>({allowed:false})},issuer:PREVIEW_ISSUER,audience:PREVIEW_AUDIENCE,activeKid:PREVIEW_KID,privateKey:m.privateKey,publicKeys:{[PREVIEW_KID]:m.publicKey}}).verifyDetailed:null;
- }
+ constructor(private readonly db:DbService,private readonly runtime:AuthRuntime){}
  async canActivate(context:ExecutionContext):Promise<boolean>{
   const req=context.switchToHttp().getRequest<AuthRequest>();
   if(context.getClass()===HealthController&&req.method==='GET'&&req.path==='/health')return true;
+  const route=Reflect.getMetadata(AUTH_HTTP_ROUTE,context.getHandler()) as 'anonymous'|'authenticated'|undefined;
+  if(route){
+   const res=context.switchToHttp().getResponse<Response>();
+   res.setHeader('Cache-Control','no-store');res.setHeader('Pragma','no-cache');
+   if(!this.runtime.httpEnabled)throw new NotFoundException();
+   // Native bearer transport only. Browser cookies and Origin requests are
+   // unsupported until the separate Web CSRF design.
+   if(req.headers.origin!==undefined||req.headers.cookie!==undefined)throw new ForbiddenException();
+   if(req.method==='POST'&&!req.is('application/json'))throw new UnsupportedMediaTypeException();
+   if(route==='anonymous')return true;
+  }
   const header=req.headers.authorization;
   if(typeof header!=='string'||!header.startsWith('Bearer ')||header.length>4103)throw new UnauthorizedException();
   const token=header.slice(7);
-  if(this.mode.kind==='demo'){
-   const supplied=Buffer.from(token),expected=Buffer.from(this.mode.token);
+  if(this.runtime.mode.kind==='demo'){
+   const supplied=Buffer.from(token),expected=Buffer.from(this.runtime.mode.token);
    if(supplied.length!==expected.length||!timingSafeEqual(supplied,expected))throw new UnauthorizedException();
    req[ACTOR]=Object.freeze({kind:'demo',userId:DEMO_OWNER});return true;
   }
-  if(!this.verifyToken)throw new ServiceUnavailableException();
+  const verifyToken=this.runtime.verifier();
+  if(!verifyToken)throw new ServiceUnavailableException();
   try{
-   const proof=await this.verifyToken(token);
+   const proof=await verifyToken(token);
    if(proof.userId===DEMO_OWNER)throw new UnauthorizedException();
    req[ACTOR]=Object.freeze({kind:'jwt',...proof});return true;
   }catch(e){
@@ -43,7 +50,7 @@ export class AuthContext implements CanActivate {
  }
  async withOwner<T>(req:AuthRequest,operation:(client:PoolClient,owner:string)=>Promise<T>):Promise<T>{
   const actor=req[ACTOR];
-  if(!actor||(actor.kind==='demo')!==(this.mode.kind==='demo'))throw new UnauthorizedException();
+  if(!actor||(actor.kind==='demo')!==(this.runtime.mode.kind==='demo'))throw new UnauthorizedException();
   let client:PoolClient|undefined;
   try{
    client=await this.db.pool.connect();

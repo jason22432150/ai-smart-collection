@@ -1,0 +1,77 @@
+import {Body,Controller,Get,Post,HttpCode,Req,BadRequestException,UnauthorizedException,ServiceUnavailableException,HttpException} from '@nestjs/common';
+import {AuthContext} from './auth-context';
+import type {AuthRequest} from './auth-context';
+import {AuthRuntime} from './auth-runtime';
+import {AuthHttpRoute} from './auth-http-policy';
+const {InvalidEmailCredentialsError}=require('./auth-email-password.cjs');
+const {InvalidRefreshSessionError}=require('./auth-session.cjs');
+const {SessionManagementRejectedError}=require('./auth-session-manager.cjs');
+function bodyFields(value:unknown,allowed:string[]):Record<string,unknown>{
+ if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!allowed.includes(k)))throw new BadRequestException('invalid request body');
+ return value as Record<string,unknown>;
+}
+function field(value:unknown,max:number):string{
+ if(typeof value!=='string'||value.length>max||value.includes('\0'))throw new BadRequestException('invalid request body');
+ return value;
+}
+function ip(req:AuthRequest):string{
+ // Socket address only; never trust a caller-provided IP or forwarded header.
+ if(!req.socket.remoteAddress)throw new ServiceUnavailableException();
+ return req.socket.remoteAddress;
+}
+async function safe<T>(fn:()=>Promise<T>):Promise<T>{
+ try{return await fn();}catch(e){
+  if(e instanceof HttpException)throw e;
+  if(e instanceof InvalidEmailCredentialsError||e instanceof InvalidRefreshSessionError||e instanceof SessionManagementRejectedError)throw new UnauthorizedException();
+  throw new ServiceUnavailableException();
+ }
+}
+@Controller('auth')
+export class AuthController {
+ constructor(private readonly runtime:AuthRuntime,private readonly auth:AuthContext){}
+ @Post('login')
+ @HttpCode(200)
+ @AuthHttpRoute('anonymous')
+ async login(@Req() req:AuthRequest,@Body() raw:unknown){
+  const b=bodyFields(raw,['email','password','deviceLabel']);
+  const email=field(b.email,254),password=field(b.password,512);
+  const deviceLabel=b.deviceLabel===undefined?undefined:field(b.deviceLabel,120);
+  return safe(()=>this.runtime.http().tokens.login({email,password,clientIp:ip(req)},{deviceLabel}));
+ }
+ @Post('refresh')
+ @HttpCode(200)
+ @AuthHttpRoute('anonymous')
+ async refresh(@Req() req:AuthRequest,@Body() raw:unknown){
+  const b=bodyFields(raw,['refreshToken']);
+  const refreshToken=field(b.refreshToken,256);
+  return safe(()=>this.runtime.http().tokens.refresh({refreshToken,clientIp:ip(req)}));
+ }
+ @Post('logout')
+ @HttpCode(200)
+ @AuthHttpRoute('authenticated')
+ async logout(@Req() req:AuthRequest,@Body() raw:unknown){
+  bodyFields(raw,[]);
+  return safe(()=>this.runtime.http().sessions.logoutCurrent({accessToken:req.headers.authorization!.slice(7),clientIp:ip(req)}));
+ }
+ @Post('logout-all')
+ @HttpCode(200)
+ @AuthHttpRoute('authenticated')
+ async logoutAll(@Req() req:AuthRequest,@Body() raw:unknown){
+  bodyFields(raw,[]);
+  return safe(()=>this.runtime.http().sessions.logoutAll({accessToken:req.headers.authorization!.slice(7),clientIp:ip(req)}));
+ }
+}
+@Controller('me')
+export class MeController {
+ constructor(private readonly auth:AuthContext){}
+ @Get()
+ @AuthHttpRoute('authenticated')
+ async me(@Req() req:AuthRequest){
+  return this.auth.withOwner(req,async(c,owner)=>{
+   const q=await c.query('SELECT id AS "userId",username,primary_email AS email FROM auth_users WHERE id=$1',[owner]);
+   if(q.rowCount!==1)throw new UnauthorizedException();
+   const identities=await c.query("SELECT provider FROM auth_identities WHERE user_id=$1 AND provider IN ('EMAIL','GOOGLE') ORDER BY provider",[owner]);
+   return {data:{...q.rows[0],providers:identities.rows.map(x=>x.provider)}};
+  });
+ }
+}
