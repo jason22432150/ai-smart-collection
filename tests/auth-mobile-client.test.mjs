@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {authOrigin,createAuthClient,createSessionManager} from '../apps/mobile/src/auth-client.ts';
+import {authOrigin,createAuthClient,createSessionManager,googleBinding} from '../apps/mobile/src/auth-client.ts';
 const origin='https://example.test',start=Date.parse('2026-01-01T00:00:00Z'),owner=randomUUID(),family=randomUUID();
 function tokens(n=1){return {userId:owner,sessionId:randomUUID(),refreshFamilyId:family,accessToken:'eyJ.test.sig'+n,refreshToken:String(n).repeat(43),expiresAt:new Date(start+86400000).toISOString(),accessExpiresAt:new Date(start+900000*n).toISOString(),confirmBy:new Date(start+300000).toISOString()};}
 function fixture(){
@@ -91,4 +91,64 @@ test('private flow rejects invalid or malformed responses without exposing serve
  const malformed=createAuthClient(origin,{http:async()=>new Response(JSON.stringify({accepted:false,secret:'private'}))});
  await assert.rejects(malformed.forgotPassword('user@example.test'),e=>e.kind==='unavailable'&&e.message==='unavailable');
  await assert.rejects(malformed.activateInvitation('user@example.test','i','p','user','secret'),/unavailable/);
+});
+
+const binding=googleBinding(new Uint8Array(32).fill(17)),state=googleBinding(new Uint8Array(32).fill(23)),nonce=googleBinding(new Uint8Array(32).fill(39)),challenge=googleBinding(new Uint8Array(32).fill(65));
+const invite=googleBinding(new Uint8Array(32).fill(7));
+const entropy=async()=>new Uint8Array(32).fill(17);
+function googleFixture(){
+ let raw=null,time=start,mode='pending',beginOverride={},calls=[];
+ const issued=tokens();
+ const store={read:async()=>raw,write:async v=>{raw=v;},clear:async()=>{raw=null;}};
+ const authUrl=new URL('https://accounts.google.com/o/oauth2/v2/auth');
+ for(const [k,v] of Object.entries({state,nonce,code_challenge:challenge,code_challenge_method:'S256',response_type:'code',redirect_uri:origin+'/api/v1/auth/google/callback',client_id:'fixture.apps.googleusercontent.com'}))authUrl.searchParams.set(k,v);
+ const http=async(url,opts)=>{
+  const route=url.split('/api/v1/')[1],body=opts.body?JSON.parse(opts.body):undefined;calls.push({route,body});
+  assert.equal(opts.credentials,'omit');assert.equal(opts.redirect,'error');
+  if(route==='auth/google/begin'){assert.deepEqual(body,{clientBinding:binding});assert.equal(opts.headers.Authorization,undefined);return new Response(JSON.stringify({authorizationUrl:authUrl.href,expiresAt:new Date(start+300000).toISOString(),...beginOverride}));}
+  if(route==='auth/google/complete'){
+   assert.equal(body.state,state);assert.equal(body.clientBinding,binding);assert.equal(Object.hasOwn(body,'code'),false);assert.equal(opts.headers.Authorization,undefined);
+   if(mode==='offline')throw Error('private transport error');
+   if(mode==='pending')return new Response('{}',{status:409});
+   if(mode==='rejected')return new Response('{}',{status:401});
+   return new Response(JSON.stringify(issued));
+  }
+  if(route==='me'){assert.ok(raw);return new Response(JSON.stringify({data:{userId:owner,username:'fixture',email:null,providers:['GOOGLE']}}));}
+  throw Error('unexpected route');
+ };
+ const manager=()=>createSessionManager(createAuthClient(origin,{http}),store,()=>time);
+ return {manager,authUrl,calls,get raw(){return raw;},set mode(v){mode=v;},set time(v){time=v;},set beginOverride(v){beginOverride=v;}};
+}
+test('32-byte base64url matches Node, rejects invalid entropy length',()=>{
+ for(let i=0;i<40;i++){const bytes=new Uint8Array(32).map((_,j)=>(i*73+j*23)%256);assert.equal(googleBinding(bytes),Buffer.from(bytes).toString('base64url'));}
+ assert.throws(()=>googleBinding(new Uint8Array(31)),/configuration/);
+});
+test('Google relay keeps binding/invite private, 409 can resume, persist then confirm',async()=>{
+ const f=googleFixture(),m=f.manager();const a=await m.beginGoogleSignIn(entropy,invite);
+ assert.equal(a.authorizationUrl,f.authUrl.href);assert.equal(a.clientBinding,undefined);assert.equal(a.state,undefined);assert.ok(!a.authorizationUrl.includes(binding));assert.ok(!a.authorizationUrl.includes(invite));assert.equal(f.raw,null);
+ await assert.rejects(m.signIn('other@example.test','password'),/session_exists/);
+ await assert.rejects(m.completeGoogleSignIn(),/pending/);assert.ok(m.googlePending());assert.equal(f.raw,null);
+ f.mode='success';const v=await m.completeGoogleSignIn();assert.equal(v.userId,owner);assert.equal(m.googlePending(),null);
+ assert.deepEqual(f.calls.filter(x=>x.route==='auth/google/complete').map(x=>x.body),[{state,clientBinding:binding,invitationToken:invite},{state,clientBinding:binding,invitationToken:invite}]);
+ assert.ok(!f.raw.includes(invite));assert.ok(!f.raw.includes(binding));assert.equal(v.accessToken,undefined);
+ await assert.rejects(m.completeGoogleSignIn(),/invalid/);await assert.rejects(m.beginGoogleSignIn(entropy),/session_exists/);
+});
+test('ambiguous Google completion never repeats and process restart loses pending attempt',async()=>{
+ const f=googleFixture(),m=f.manager();await m.beginGoogleSignIn(entropy);
+ await assert.rejects(f.manager().completeGoogleSignIn(),/invalid/);
+ f.mode='offline';await assert.rejects(m.completeGoogleSignIn(),/unavailable/);
+ assert.equal(m.googlePending(),null);await assert.rejects(m.completeGoogleSignIn(),/invalid/);assert.equal(f.calls.filter(x=>x.route==='auth/google/complete').length,1);
+});
+test('cancel, expiry, rejection and entropy failure cannot redeem',async()=>{
+ const f=googleFixture(),m=f.manager();
+ await assert.rejects(m.beginGoogleSignIn(async()=>{throw Error('native unavailable');}),/configuration/);assert.equal(f.calls.length,0);
+ await m.beginGoogleSignIn(entropy);await m.cancelGoogleSignIn();await assert.rejects(m.completeGoogleSignIn(),/invalid/);
+ await m.beginGoogleSignIn(entropy);f.time=start+300001;await assert.rejects(m.completeGoogleSignIn(),/invalid/);assert.equal(f.calls.filter(x=>x.route==='auth/google/complete').length,0);
+ f.time=start;await m.beginGoogleSignIn(entropy);f.mode='rejected';await assert.rejects(m.completeGoogleSignIn(),/invalid/);assert.equal(m.googlePending(),null);
+});
+test('Google browser allowlist rejects wrong provider, callback, duplicate state and missing PKCE',async()=>{
+ for(const mutate of [u=>u.hostname='evil.test',u=>u.searchParams.set('redirect_uri','https://evil.test/api/v1/auth/google/callback'),u=>u.searchParams.append('state',state),u=>u.searchParams.delete('code_challenge')]){
+  const f=googleFixture(),m=f.manager();const u=new URL(f.authUrl);mutate(u);f.beginOverride={authorizationUrl:u.href};
+  await assert.rejects(m.beginGoogleSignIn(entropy),/unavailable/);assert.equal(m.googlePending(),null);
+ }
 });

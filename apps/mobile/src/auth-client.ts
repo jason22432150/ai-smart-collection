@@ -3,7 +3,7 @@ export type TokenPair=Readonly<{userId:string;sessionId:string;refreshFamilyId:s
 export type Profile=Readonly<{userId:string;username:string;email:string|null;providers:readonly ('EMAIL'|'GOOGLE')[]}>;
 export type SessionView=Readonly<{userId:string;sessionId:string;profile:Profile;accessExpiresAt:string}>;
 export interface CredentialStore {read():Promise<string|null>;write(value:string):Promise<void>;clear():Promise<void>}
-type ErrorKind='invalid'|'unavailable'|'storage'|'configuration'|'signed_out'|'session_exists';
+type ErrorKind='pending'|'invalid'|'unavailable'|'storage'|'configuration'|'signed_out'|'session_exists';
 export class AuthClientError extends Error {
  readonly kind:ErrorKind;
  constructor(kind:ErrorKind){super(kind);this.name='AuthClientError';this.kind=kind;}
@@ -29,15 +29,33 @@ export function authOrigin(value:string,allowLoopback=false):string {
  if(u.protocol!=='https:'&&!(allowLoopback&&u.protocol==='http:'&&['127.0.0.1','localhost','10.0.2.2','[::1]'].includes(u.hostname)))return fail('configuration');
  return u.origin;
 }
+const opaque32=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(v);
+/** Only use a cryptographically secure native byte source; no random fallback. */
+export function googleBinding(bytes:Uint8Array):string{
+ if(!(bytes instanceof Uint8Array)||bytes.length!==32)return fail('configuration');
+ const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';let out='',acc=0,bits=0;
+ for(const b of bytes){acc=(acc<<8)|b;bits+=8;while(bits>=6){bits-=6;out+=alphabet[(acc>>>bits)&63];}acc&=(1<<bits)-1;}
+ if(bits)out+=alphabet[(acc<<(6-bits))&63];return out;
+}
+function googleAttempt(value:unknown,origin:string){
+ const v=object(value);if(typeof v.authorizationUrl!=='string'||v.authorizationUrl.length>8192||!date(v.expiresAt))return fail('unavailable');
+ let u:URL;try{u=new URL(v.authorizationUrl);}catch{return fail('unavailable');}
+ if(u.origin!=='https://accounts.google.com'||u.pathname!=='/o/oauth2/v2/auth'||u.username||u.password||u.hash)return fail('unavailable');
+ const one=(key:string)=>{const a=u.searchParams.getAll(key);return a.length===1?a[0]:null;};
+ const state=one('state');
+ if(!opaque32(state)||!opaque32(one('nonce'))||!opaque32(one('code_challenge'))||one('code_challenge_method')!=='S256'||one('response_type')!=='code'||one('redirect_uri')!==origin+'/api/v1/auth/google/callback'||!one('client_id'))return fail('unavailable');
+ return Object.freeze({authorizationUrl:u.href,state,expiresAt:v.expiresAt});
+}
 export function createAuthClient(baseUrl:string,{http=fetch,allowLoopback=false,timeoutMs=15000}:{http?:typeof fetch;allowLoopback?:boolean;timeoutMs?:number}={}){
  const origin=authOrigin(baseUrl,allowLoopback);
  if(!Number.isFinite(timeoutMs)||timeoutMs<=0||timeoutMs>60000)return fail('configuration');
- async function call(path:string,body?:object,token?:string):Promise<unknown>{
+ async function call(path:string,body?:object,token?:string,allowPending=false):Promise<unknown>{
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeoutMs);
   try{
    const res=await http(origin+'/api/v1/'+path,{method:body===undefined?'GET':'POST',headers:{Accept:'application/json',...(body===undefined?{}:{'Content-Type':'application/json'}),...(token?{Authorization:'Bearer '+token}:{})},...(body===undefined?{}:{body:JSON.stringify(body)}),credentials:'omit',redirect:'error',signal:controller.signal});
    if(res.redirected||(res.url&&new URL(res.url).origin!==origin))return fail('unavailable');
    if(res.status===401)return fail('invalid');
+   if(res.status===409&&allowPending)return fail('pending');
    if(!res.ok)return fail('unavailable');
    const raw=await res.text();if(raw.length>16384)return fail('unavailable');
    return JSON.parse(raw) as unknown;
@@ -46,6 +64,8 @@ export function createAuthClient(baseUrl:string,{http=fetch,allowLoopback=false,
  }
  async function accepted(path:string,body:object){const v=object(await call(path,body));if(v.accepted!==true)return fail('unavailable');}
  return Object.freeze({origin,
+  googleBegin:async(clientBinding:string)=>{if(!opaque32(clientBinding))return fail('configuration');return googleAttempt(await call('auth/google/begin',{clientBinding}),origin);},
+  googleComplete:async(state:string,clientBinding:string,invitationToken?:string)=>{if(!opaque32(state)||!opaque32(clientBinding)||(invitationToken!==undefined&&!opaque32(invitationToken)))return fail('configuration');return pair(await call('auth/google/complete',{state,clientBinding,...(invitationToken===undefined?{}:{invitationToken})},undefined,true));},
   requestInvitation:(email:string,invitationToken:string)=>accepted('auth/invite/email/request',{email,invitationToken}),
   activateInvitation:async(email:string,invitationToken:string,verificationToken:string,username:string,password:string)=>{const v=object(await call('auth/invite/email/activate',{email,invitationToken,verificationToken,username,password}));if(!uuid(v.userId)||typeof v.email!=='string'||v.requiresVerification!==false)return fail('unavailable');},
   forgotPassword:(email:string)=>accepted('auth/password/forgot',{email}),
@@ -60,6 +80,7 @@ export type AuthClient=ReturnType<typeof createAuthClient>;
 /** One manager per process; serialize all operations on its credential record. */
 export function createSessionManager(client:AuthClient,store:CredentialStore,now:()=>number=Date.now){
  let current:TokenPair|null=null,view:SessionView|null=null;
+ let google:Readonly<{state:string;clientBinding:string;expiresAt:string;invitationToken?:string}>|null=null;
  let tail:Promise<unknown>=Promise.resolve();
  function serial<T>(fn:()=>Promise<T>):Promise<T>{const next=tail.then(fn,fn);tail=next.then(()=>{},()=>{});return next;}
  async function storage<T>(fn:()=>Promise<T>):Promise<T>{try{return await fn();}catch{return fail('storage');}}
@@ -99,10 +120,32 @@ export function createSessionManager(client:AuthClient,store:CredentialStore,now
  return Object.freeze({
   restore:()=>serial(restoreInternal),
   signIn:(email:string,password:string,deviceLabel?:string)=>serial(async()=>{
-   if(current||await load())return fail('session_exists');
+   if(google||current||await load())return fail('session_exists');
    const p=await client.login(email,password,deviceLabel);
    await persist(p);return confirm(p);
   }),
+  beginGoogleSignIn:(secureBytes:()=>Promise<Uint8Array>,invitationToken?:string)=>serial(async()=>{
+   if(current||await load())return fail('session_exists');
+   if(google&&Date.parse(google.expiresAt)>now())return fail('session_exists');
+   google=null;
+   if(invitationToken!==undefined&&!opaque32(invitationToken))return fail('invalid');
+   let bytes:Uint8Array;try{bytes=await secureBytes();}catch{return fail('configuration');}
+   const clientBinding=googleBinding(bytes);const a=await client.googleBegin(clientBinding);
+   if(Date.parse(a.expiresAt)<=now()||Date.parse(a.expiresAt)>now()+6*60*1000)return fail('unavailable');
+   google=Object.freeze({state:a.state,clientBinding,expiresAt:a.expiresAt,...(invitationToken===undefined?{}:{invitationToken})});
+   return Object.freeze({authorizationUrl:a.authorizationUrl,expiresAt:a.expiresAt});
+  }),
+  completeGoogleSignIn:()=>serial(async()=>{
+   const attempt=google;google=null;
+   if(!attempt||Date.parse(attempt.expiresAt)<=now())return fail('invalid');
+   if(current||await load())return fail('session_exists');
+   let p:TokenPair;
+   try{p=await client.googleComplete(attempt.state,attempt.clientBinding,attempt.invitationToken);}
+   catch(e){if(e instanceof AuthClientError&&e.kind==='pending'&&Date.parse(attempt.expiresAt)>now())google=attempt;throw e;}
+   await persist(p);return confirm(p);
+  }),
+  cancelGoogleSignIn:()=>serial(async()=>{google=null;}),
+  googlePending:()=>google&&Date.parse(google.expiresAt)>now()?Object.freeze({expiresAt:google.expiresAt}):null,
   credential:()=>serial(async()=>{
    if(!current||!view)return fail('signed_out');
    if(Date.parse(current.expiresAt)<=now()){await clear();return fail('signed_out');}
@@ -111,7 +154,7 @@ export function createSessionManager(client:AuthClient,store:CredentialStore,now
    return Object.freeze({userId:p.userId,sessionId:p.sessionId,accessToken:p.accessToken});
   }),
   logout:()=>serial(async()=>{
-   const p=current??await load();await clear();
+   google=null;const p=current??await load();await clear();
    if(!p)return {remoteRevoked:false};
    try{await client.logout(p);return {remoteRevoked:true};}catch{return {remoteRevoked:false};}
   }),
