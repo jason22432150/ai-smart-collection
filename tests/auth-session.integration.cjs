@@ -17,6 +17,7 @@ async function newUser(name){
   const result=await pool.query('INSERT INTO auth_users(username,admission_status) VALUES($1,\'APPROVED\') RETURNING id',[username]);
   const id=result.rows[0].id;
   userIds.push(id);
+  await pool.query("INSERT INTO auth_identities(user_id,provider,provider_subject) VALUES($1,'GOOGLE',$2)",[id,username]);
   return id;
 }
 async function persisted(token){

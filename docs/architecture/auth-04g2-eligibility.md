@@ -1,0 +1,7 @@
+# AUTH-04g2 — Unified session eligibility
+
+Fixed shared SQL predicates for active/approved users and supported identity structure. At least one EMAIL or GOOGLE identity must exist; every EMAIL identity must match a verified primary email. A historical Apple identity alone never grants access. Mixed historical identities are not deleted. Structural eligibility is not credential verification: actual Email password or Google proof remains required. No claim that unsupported or corrupt legacy rows are repaired. 
+
+Use the same predicates in raw session issuance/rotation, JWT liveness, session management, standalone Email password verification and operator approval (approval checks active + identities without requiring preexisting approval). Login calls an explicit transaction-only issuance helper; raw pool issuance acquires the account lock then rechecks with a fresh statement. Unusable identity on refresh rejects and revokes the family using existing replay behavior. Credential login maps ineligibility to generic rejection. No database migration, public API, production data writes or new dependency. Tests use disposable PostgreSQL, including removed identities, mismatch, unverified, Apple-only, legitimate accounts and raw legacy refresh. Existing raw session fixtures now have a synthetic Google identity.
+
+Next: remaining security acceptance and transport/configuration gates, then authenticated collection ACL. No deployment readiness claim.

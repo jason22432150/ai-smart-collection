@@ -1,5 +1,6 @@
 'use strict';
 // Trusted operator primitives only, not an authenticated HTTP admin interface.
+const {IDENTITY_ELIGIBILITY_SQL}=require('./auth-eligibility.cjs');
 const {recordSecurityEvent}=require('./auth-security-events.cjs');
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 class AdmissionRejectedError extends Error{constructor(){super('admission_rejected');this.name='AdmissionRejectedError';}}
@@ -14,7 +15,7 @@ async function changeAdmission(pool,userId,next){
     if(owner.rowCount!==1||owner.rows[0].status==='DELETION_PENDING')throw new AdmissionRejectedError();
     if(next==='APPROVED'){
       // Approval is not credential verification and cannot unlock a locked account.
-      const eligible=await c.query("SELECT u.id FROM auth_users u WHERE u.id=$1 AND u.status='ACTIVE' AND EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider IN ('EMAIL','GOOGLE')) AND (NOT EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider='EMAIL') OR (u.email_verified_at IS NOT NULL AND EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id=u.id AND i.provider='EMAIL' AND i.provider_subject=u.primary_email::text)))",[userId]);
+      const eligible=await c.query("SELECT u.id FROM auth_users u WHERE u.id=$1 AND u.status='ACTIVE' AND "+IDENTITY_ELIGIBILITY_SQL,[userId]);
       if(eligible.rowCount!==1)throw new AdmissionRejectedError();
     }
     if(owner.rows[0].admission_status!==next){

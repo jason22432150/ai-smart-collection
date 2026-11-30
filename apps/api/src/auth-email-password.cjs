@@ -2,6 +2,7 @@
 // AUTH-02b internal credentials only. No HTTP routes or session issuance.
 const {randomBytes}=require('node:crypto');
 const argon2=require('argon2');
+const {ACTIVE_APPROVED_SQL}=require('./auth-eligibility.cjs');
 const {validPassword,acceptableNewPassword}=require('./auth-password-policy.cjs');
 const POLICY=Object.freeze({type:argon2.argon2id,version:0x13,memoryCost:65536,timeCost:3,parallelism:1,hashLength:32});
 const PHC=/^\$argon2id\$v=19\$m=65536,t=3,p=1\$[A-Za-z0-9+/]{22}\$[A-Za-z0-9+/]{43}$/;
@@ -90,7 +91,7 @@ async function authenticateEmailPassword(pool,input){
   const current=await pool.query(
     "SELECT u.id FROM auth_users u JOIN auth_identities i ON i.user_id=u.id "+
     "WHERE i.id=$1 AND i.provider='EMAIL' AND i.provider_subject=$2 AND i.password_hash=$3 "+
-    "AND u.status='ACTIVE' AND u.admission_status='APPROVED' AND u.email_verified_at IS NOT NULL AND u.primary_email=$2",
+    "AND "+ACTIVE_APPROVED_SQL+" AND u.email_verified_at IS NOT NULL AND u.primary_email=$2",
     [row.id,email,row.password_hash]
   );
   if(current.rowCount!==1)throw new InvalidEmailCredentialsError();

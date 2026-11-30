@@ -204,3 +204,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-04g1 身分驗證維護
 
 [限量過期資料清理](docs/architecture/auth-04g1-maintenance.md)：管理員 CLI 提供短效授權及既有 Session／稽核維護，尚未自動排程。
+
+## AUTH-04g2 登入資格一致性
+
+[共用登入與 Session 資格](docs/architecture/auth-04g2-eligibility.md)：拒絕無有效登入身分的帳號、統一 JWT 與 Refresh Token 資格，尚未開放正式 API。

@@ -2,7 +2,7 @@
 // Only called with a trusted provider service that consumes an actual OIDC attempt.
 // Never expose a raw provider/subject -> session issuance endpoint.
 const {randomBytes}=require('node:crypto');
-const {issueRefreshSession}=require('./auth-session.cjs');
+const {issueRefreshSessionInTransaction,InvalidRefreshSessionError}=require('./auth-session.cjs');
 const {recordSecurityEvent}=require('./auth-security-events.cjs');
 const {redeemInvitation,InvitationRejectedError}=require('./auth-invitations.cjs');
 const {normalizeEmail}=require('./auth-email-password.cjs');
@@ -48,7 +48,7 @@ async function loginOidcSession(pool,provider,service,input,options,finalize){
       const identity=await client.query("SELECT id FROM auth_identities WHERE id=$1 AND user_id=$2 AND provider=$3 AND provider_subject=$4 FOR UPDATE",[identityId,userId,provider,subject]);
       if(identity.rowCount!==1)throw new OidcLoginRejectedError();
     }else throw new OidcLoginUnavailableError();
-    const session=await issueRefreshSession(client,userId,options);
+    const session=await issueRefreshSessionInTransaction(client,userId,options);
     await client.query("UPDATE auth_identities SET last_used_at=clock_timestamp() WHERE id=$1",[identityId]);
     await recordSecurityEvent(client,provider+'_LOGIN',userId,session.refreshFamilyId);
     const result=await finalize(client,Object.freeze({userId,...session}));
@@ -56,7 +56,7 @@ async function loginOidcSession(pool,provider,service,input,options,finalize){
     return result;
   }catch(e){
     if(client){try{await client.query('ROLLBACK');}catch{}}
-    if(e instanceof OidcLoginRejectedError||e instanceof InvitationRejectedError)throw new OidcLoginRejectedError();
+    if(e instanceof OidcLoginRejectedError||e instanceof InvitationRejectedError||e instanceof InvalidRefreshSessionError)throw new OidcLoginRejectedError();
     throw new OidcLoginUnavailableError();
   }finally{if(client)client.release();}
 }
