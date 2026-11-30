@@ -4,7 +4,12 @@ import { router } from 'expo-router';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { queueBookmark } from '../src/storage';
 import { extractSharedWebUrls } from '../src/share-utils';
-export default function HandleShare() {
+import {authPreviewEnabled} from '../src/auth-preview';
+export default function HandleShare(){
+ if(authPreviewEnabled)return <View style={styles.container}><Text style={styles.info}>登入測試模式尚未啟用帳號收藏，這次分享未保存。請保留原始連結。</Text><Pressable accessibilityRole="button" style={styles.button} onPress={()=>router.replace('/')}><Text style={styles.buttonText}>回到登入測試</Text></Pressable></View>;
+ return <DemoHandleShare/>;
+}
+function DemoHandleShare() {
  const { sharedPayloads, clearSharedPayloads, isResolving }=useIncomingShare();
  const [message,setMessage]=useState('正在辨識分享內容…');
  const processingKey=useRef<string|null>(null);

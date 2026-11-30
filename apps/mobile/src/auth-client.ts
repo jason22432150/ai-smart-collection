@@ -44,7 +44,12 @@ export function createAuthClient(baseUrl:string,{http=fetch,allowLoopback=false,
   }catch(e){if(e instanceof AuthClientError)throw e;return fail('unavailable');}
   finally{clearTimeout(timer);}
  }
+ async function accepted(path:string,body:object){const v=object(await call(path,body));if(v.accepted!==true)return fail('unavailable');}
  return Object.freeze({origin,
+  requestInvitation:(email:string,invitationToken:string)=>accepted('auth/invite/email/request',{email,invitationToken}),
+  activateInvitation:async(email:string,invitationToken:string,verificationToken:string,username:string,password:string)=>{const v=object(await call('auth/invite/email/activate',{email,invitationToken,verificationToken,username,password}));if(!uuid(v.userId)||typeof v.email!=='string'||v.requiresVerification!==false)return fail('unavailable');},
+  forgotPassword:(email:string)=>accepted('auth/password/forgot',{email}),
+  resetPassword:(resetToken:string,password:string)=>accepted('auth/password/reset',{resetToken,password}),
   login:async(email:string,password:string,deviceLabel?:string)=>pair(await call('auth/login',{email,password,...(deviceLabel===undefined?{}:{deviceLabel})})),
   refresh:async(refreshToken:string)=>pair(await call('auth/refresh',{refreshToken})),
   me:async(p:TokenPair)=>profile(await call('me',undefined,p.accessToken),p.userId),

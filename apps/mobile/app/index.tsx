@@ -2,8 +2,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { AppState, FlatList, Linking, Pressable, SafeAreaView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { getApiUrl, getForegroundAutoSyncEnabled, listBookmarks, PendingBookmark, queueBookmark, setApiUrl, setForegroundAutoSyncEnabled, syncQueued } from '../src/storage';
+import AuthPreviewScreen from '../src/auth-preview-screen';
+import {authPreviewEnabled} from '../src/auth-preview';
+export default function HomeScreen(){return authPreviewEnabled?<AuthPreviewScreen/>:<DemoHomeScreen/>;}
 const TOKEN_KEY='m0-demo-api-token';
-export default function HomeScreen() {
+function DemoHomeScreen() {
  const [url,setUrl]=useState('');
  const [apiUrl,setApiUrlField]=useState('');
  const [demoToken,setDemoToken]=useState('');
