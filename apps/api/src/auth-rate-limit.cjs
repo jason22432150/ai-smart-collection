@@ -28,6 +28,7 @@ const policies=Object.freeze({
   sessionLogout:Object.freeze({ip:[60,15*MINUTE],subject:[10,15*MINUTE],global:[300,MINUTE]}),
   sessionLogoutAll:Object.freeze({ip:[20,15*MINUTE],subject:[5,15*MINUTE],global:[120,MINUTE]}),
   oidcBegin:Object.freeze({ip:[30,15*MINUTE],subject:[300,MINUTE],global:[300,MINUTE]}),
+  oidcCallback:Object.freeze({ip:[60,15*MINUTE],subject:[10,15*MINUTE],global:[300,MINUTE]}),
   oidcConsume:Object.freeze({ip:[60,15*MINUTE],subject:[10,15*MINUTE],global:[300,MINUTE]}),
 });
 class RateLimitUnavailableError extends Error{

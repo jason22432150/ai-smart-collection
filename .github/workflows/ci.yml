@@ -147,7 +147,7 @@ jobs:
           export AUTH_TEST_TLS_KEY_B64="$(base64 -w0 "$d/key.pem")"
           export AUTH_TEST_TLS_CERT_B64="$(base64 -w0 "$d/cert.pem")"
           docker compose --env-file .env -f infra/compose.yaml exec -T -e AUTH_TEST_TLS_KEY_B64 -e AUTH_TEST_TLS_CERT_B64 api node - < tests/auth-invite-http.integration.cjs
-      - name: AUTH-06a3a Google login HTTP signed provider integration
+      - name: AUTH-06a3a/b Google login and callback relay integration
         run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-google-http.integration.cjs
       - name: Reuse volume, rerun migration, verify retained API data
         env:

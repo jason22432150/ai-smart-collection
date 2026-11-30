@@ -416,7 +416,6 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "code",
           "state",
           "clientBinding"
         ],
@@ -424,7 +423,8 @@
           "code": {
             "type": "string",
             "maxLength": 4096,
-            "writeOnly": true
+            "writeOnly": true,
+            "description": "Required for direct test mode; prohibited in callback relay mode."
           },
           "state": {
             "type": "string",
@@ -1571,7 +1571,7 @@
           "Native auth preview"
         ],
         "summary": "Google authorization complete",
-        "description": "Test-only native HTTP preview. Fixed server-side Google profile and HTTPS redirect, PKCE/state/nonce. New identities require invitation matching authoritative verified email. Callback relay not yet implemented.",
+        "description": "Test-only. Direct mode accepts code; relay mode accepts only state and private client binding, plus optional invitation/device label. Pending callback returns 409; no code or app tokens in the callback page.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -1634,6 +1634,9 @@
               }
             }
           },
+          "409": {
+            "description": "Authorization pending; retry only after returning from browser"
+          },
           "415": {
             "description": "JSON required",
             "content": {
@@ -1653,6 +1656,67 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/google/callback": {
+      "get": {
+        "tags": [
+          "Native auth preview"
+        ],
+        "summary": "Google HTTPS callback relay",
+        "description": "Test-only relay profile. Capture one callback for a valid state. Static no-store HTML with fixed secret-free app return link; no token issuance.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 43
+            }
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 4096
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Return to app",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed callback"
+          },
+          "401": {
+            "description": "Invalid or used state"
+          },
+          "404": {
+            "description": "Relay disabled"
+          },
+          "503": {
+            "description": "Service unavailable"
           }
         }
       }

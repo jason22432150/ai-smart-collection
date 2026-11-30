@@ -14,7 +14,8 @@ const pool=new Pool({connectionString:process.env.DATABASE_URL,max:6});
 const prefix='ghttp_'+randomBytes(6).toString('hex'),email=prefix+'@gmail.com',ids=[],invites=[],states=[];
 const key=generateKeyPairSync('ec',{namedCurve:'prime256v1',privateKeyEncoding:{format:'pem',type:'pkcs8'},publicKeyEncoding:{format:'pem',type:'spki'}});
 const rsa=generateKeyPairSync('rsa',{modulusLength:2048});
-const clientId='ci-http.apps.googleusercontent.com',clientSecret='ci-only-google-http-secret',redirectUri='https://example.test/google/callback';
+const clientId='ci-http.apps.googleusercontent.com',clientSecret='ci-only-google-http-secret';
+let redirectUri='https://example.test/google/callback';
 const env={NODE_ENV:'test',AUTH_MODE:'jwt-preview',ALLOW_DEMO_AUTH:'false',AUTH_PREVIEW_PRIVATE_KEY_B64:Buffer.from(key.privateKey).toString('base64'),AUTH_PREVIEW_HTTP:'true',AUTH_PREVIEW_REDIS_URL:'redis://redis:6379',AUTH_PREVIEW_RATE_SECRET_B64:randomBytes(32).toString('base64')};
 const googleEnv={AUTH_PREVIEW_GOOGLE:'true',AUTH_PREVIEW_GOOGLE_CLIENT_ID:clientId,AUTH_PREVIEW_GOOGLE_CLIENT_SECRET:clientSecret,AUTH_PREVIEW_GOOGLE_REDIRECT_URI:redirectUri,AUTH_PREVIEW_GOOGLE_STATE_KEY_B64:randomBytes(32).toString('base64')};
 const originalFetch=globalThis.fetch,codes=new Map();
@@ -91,9 +92,46 @@ async function main(){
  await suspendAccount(pool,pair.userId);
  await status(await req('auth/google/complete',callback(await begin(),subject)),401);
  await status(await req('me',undefined,returning.accessToken),401);
- console.log('AUTH-06a3a PASS: Google JSON transport, real signed mock provider, PKCE, invitation, no auto-link, state binding/replay and suspension.');
+ // Relay mode has a distinct server-side profile and fixed HTTPS callback path.
+ await stop();
+ redirectUri='https://example.test/api/v1/auth/google/callback';
+ googleEnv.AUTH_PREVIEW_GOOGLE_REDIRECT_URI=redirectUri;
+ googleEnv.AUTH_PREVIEW_GOOGLE_RELAY='true';
+ await start(true);
+ const relayInvite=await issueInvitation(pool,{provider:'GOOGLE',email});invites.push(relayInvite.id);
+ const attempt=await begin(),cbRelay=callback(attempt,prefix+'-relay'),relayBody={state:attempt.state,clientBinding:attempt.clientBinding,invitationToken:relayInvite.token};
+ const requestCallback=async(query)=>originalFetch(origin+'/api/v1/auth/google/callback?'+new URLSearchParams(query),{redirect:'manual',signal:AbortSignal.timeout(10000)});
+ const beforeRelay=calls;
+ await status(await req('auth/google/complete',relayBody),409);
+ await status(await req('auth/google/complete',{...relayBody,code:cbRelay.code}),400);
+ await status(await req('auth/google/complete',{...relayBody,clientBinding:randomBytes(32).toString('base64url')}),401);
+ assert.equal(calls,beforeRelay);
+ const page=await requestCallback({state:attempt.state,code:cbRelay.code,scope:'openid email',authuser:'0'});
+ assert.equal(page.status,200);assert.equal(page.headers.get('cache-control'),'no-store');assert.equal(page.headers.get('referrer-policy'),'no-referrer');
+ assert.match(page.headers.get('content-security-policy'),/default-src 'none'/);
+ const html=await page.text();assert.ok(html.includes('aismartcollection://oauth/return'));assert.ok(!html.includes(cbRelay.code));assert.ok(!html.includes(attempt.state));
+ assert.equal(calls,beforeRelay);
+ const stored=(await pool.query('SELECT callback_outcome,callback_ciphertext FROM auth_oidc_attempts WHERE state_hash=$1',[hash(attempt.state)])).rows[0];
+ assert.equal(stored.callback_outcome,'CODE');assert.ok(Buffer.isBuffer(stored.callback_ciphertext));assert.ok(!stored.callback_ciphertext.includes(Buffer.from(cbRelay.code)));
+ assert.equal((await requestCallback({state:attempt.state,code:cbRelay.code})).status,401);
+ const relayed=await status(await req('auth/google/complete',relayBody),200);ids.push(relayed.userId);
+ assert.notEqual(relayed.userId,a.userId);assert.equal(calls,beforeRelay+1);
+ assert.equal((await status(await req('me',undefined,relayed.accessToken),200)).data.userId,relayed.userId);
+ await status(await req('auth/google/complete',relayBody),401);
+ const cancel=await begin();
+ assert.equal((await requestCallback({state:cancel.state,error:'access_denied'})).status,200);
+ await status(await req('auth/google/complete',{state:cancel.state,clientBinding:cancel.clientBinding}),401);
+ assert.equal((await pool.query('SELECT state_hash FROM auth_oidc_attempts WHERE state_hash=$1',[hash(cancel.state)])).rowCount,0);
+ const expired=await begin();
+ await pool.query("UPDATE auth_oidc_attempts SET created_at=clock_timestamp()-interval '10 minutes',expires_at=clock_timestamp()-interval '1 second' WHERE state_hash=$1",[hash(expired.state)]);
+ assert.equal((await requestCallback({state:expired.state,code:'expired-code'})).status,401);
+ await status(await req('auth/google/complete',{state:expired.state,clientBinding:expired.clientBinding}),401);
+ assert.equal((await requestCallback({state:randomBytes(32).toString('base64url'),code:'unknown-code'})).status,401);
+ assert.equal((await requestCallback({state:expired.state,code:'x',error:'access_denied'})).status,400);
+ assert.equal(calls,beforeRelay+1);
+ console.log('AUTH-06a3a/b PASS: signed Google JSON and encrypted callback relay, pending, cancellation, replay and expiry.');
 }
-(async()=>{try{await main();}catch(e){console.error('AUTH-06a3a FAIL:',e.name,e.message);process.exitCode=1;}finally{
+(async()=>{try{await main();}catch(e){console.error('AUTH-06a3a/b FAIL:',e.name,e.message);process.exitCode=1;}finally{
  try{await stop();await pool.query('DELETE FROM auth_oidc_attempts WHERE state_hash=ANY($1::text[])',[states]);await pool.query('DELETE FROM auth_invitations WHERE id=ANY($1::uuid[])',[invites]);await pool.query('DELETE FROM auth_users WHERE id=ANY($1::uuid[])',[ids]);}catch(e){console.error('fixture cleanup failed:',e.name);process.exitCode=1;}
  globalThis.fetch=originalFetch;await pool.end();
 }})();
