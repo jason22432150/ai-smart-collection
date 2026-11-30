@@ -161,6 +161,18 @@ async function main(){
  assert.equal(messages.length,1);
  assert.ok(messages[0].split('\n').some(line=>line.trim()==='To: '+target));
  const code=decodeBody(messages[0]).split('\n').map(s=>s.trim()).find(s=>/^[A-Za-z0-9_-]{43}$/.test(s));assert.ok(code);
+ // A fresh signed authorization within the real Redis mail cooldown cannot
+ // send again or replace the already-issued mailbox challenge.
+ const again=await status(await req('auth/link/email/begin',input,pair.accessToken),200);
+ const againUrl=new URL(again.authorizationUrl);
+ const againAttempt={state:againUrl.searchParams.get('state'),nonce:againUrl.searchParams.get('nonce'),challenge:againUrl.searchParams.get('code_challenge'),clientBinding:input.clientBinding,redirectUri:againUrl.searchParams.get('redirect_uri')};
+ states.push(hash(againAttempt.state));
+ const againCb=callback(againAttempt,subject);
+ assert.equal((await capture('auth/link/email/callback',{state:againCb.state,code:againCb.code})).status,200);
+ const beforeCooldown=calls;
+ await status(await req('auth/link/email/request',{...input,state:againCb.state},pair.accessToken),401);
+ assert.equal(calls,beforeCooldown+1,'second signed proof reached mail cooldown');
+ assert.equal(messages.length,1,'cooldown must prevent another SMTP message');
  const activation={email:target,verificationToken:code,password};
  const stored=(await pool.query('SELECT token_hash FROM auth_email_link_challenges WHERE session_id=$1',[pair.sessionId])).rows[0];
  assert.equal(stored.token_hash,hash(code));
@@ -176,7 +188,7 @@ async function main(){
  assert.equal((await pool.query('SELECT session_id FROM auth_email_link_challenges WHERE user_id=$1',[u])).rowCount,0);
  console.log('AUTH-06a4b2 PASS: signed Google relay, real TLS mailbox proof, session isolation and retained account.');
 }
-(async()=>{try{await main();}catch(e){console.error('AUTH-06a4b2 FAIL:',e.name,e.message);process.exitCode=1;}finally{
+(async()=>{try{await main();}catch(e){console.error('AUTH-06a4b2 FAIL:',e.name,e.message,e.stack?.split('\n').filter(line=>line.includes('[stdin]')).slice(0,3).join('\n'));process.exitCode=1;}finally{
  try{await stop();if(server)await close(server);await pool.query('DELETE FROM auth_oidc_attempts WHERE state_hash=ANY($1::text[])',[states]);await pool.query('DELETE FROM auth_users WHERE id=ANY($1::uuid[])',[ids]);}catch(e){console.error('fixture cleanup failed:',e.name);process.exitCode=1;}
  globalThis.fetch=originalFetch;await pool.end();
 }})();
