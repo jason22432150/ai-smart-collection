@@ -1,4 +1,4 @@
-import {CanActivate,ExecutionContext,Injectable,UnauthorizedException,ServiceUnavailableException} from '@nestjs/common';
+import {CanActivate,ExecutionContext,Injectable,HttpException,UnauthorizedException,ServiceUnavailableException} from '@nestjs/common';
 import {timingSafeEqual} from 'node:crypto';
 import type {Request} from 'express';
 import type {PoolClient} from 'pg';
@@ -44,8 +44,9 @@ export class AuthContext implements CanActivate {
  async withOwner<T>(req:AuthRequest,operation:(client:PoolClient,owner:string)=>Promise<T>):Promise<T>{
   const actor=req[ACTOR];
   if(!actor||(actor.kind==='demo')!==(this.mode.kind==='demo'))throw new UnauthorizedException();
-  const client=await this.db.pool.connect();
+  let client:PoolClient|undefined;
   try{
+   client=await this.db.pool.connect();
    await client.query('BEGIN');
    await client.query("SET LOCAL lock_timeout='2s'");
    await client.query("SET LOCAL statement_timeout='5s'");
@@ -57,7 +58,11 @@ export class AuthContext implements CanActivate {
    }
    const result=await operation(client,actor.userId);
    await client.query('COMMIT');return result;
-  }catch(e){try{await client.query('ROLLBACK');}catch{}throw e;}
-  finally{client.release();}
+  }catch(e){
+   if(client){try{await client.query('ROLLBACK');}catch{}}
+   if(e instanceof HttpException)throw e;
+   throw new ServiceUnavailableException();
+  }
+  finally{client?.release();}
  }
 }

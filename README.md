@@ -216,3 +216,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-05b JWT 收藏 API 測試模式
 
 [JWT Guard 與收藏 ACL](docs/architecture/auth-05b-jwt-preview.md)：僅限測試環境，正式部署仍關閉；Demo 與 JWT 不互相 fallback。
+
+## AUTH-05c 收藏隔離驗收
+
+[跨帳號及 Session 競態測試](docs/architecture/auth-05c-bookmark-isolation.md)：並行重試、簽章宣告、登出、輪替與撤銷鎖定驗收，資料庫暫時故障回覆 503。
