@@ -634,6 +634,95 @@
             "const": true
           }
         }
+      },
+      "EmailLinkBegin": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "email",
+          "clientBinding"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 254
+          },
+          "clientBinding": {
+            "type": "string",
+            "maxLength": 43,
+            "writeOnly": true
+          }
+        }
+      },
+      "EmailLinkRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "email",
+          "clientBinding",
+          "state"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 254
+          },
+          "clientBinding": {
+            "type": "string",
+            "maxLength": 43,
+            "writeOnly": true
+          },
+          "state": {
+            "type": "string",
+            "maxLength": 43,
+            "writeOnly": true
+          }
+        }
+      },
+      "EmailLinkActivate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "email",
+          "verificationToken",
+          "password"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 254
+          },
+          "verificationToken": {
+            "type": "string",
+            "maxLength": 43,
+            "writeOnly": true
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 512,
+            "writeOnly": true
+          }
+        }
+      },
+      "EmailLinked": {
+        "type": "object",
+        "required": [
+          "userId",
+          "provider",
+          "requiresLogin"
+        ],
+        "properties": {
+          "userId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "provider": {
+            "const": "EMAIL"
+          },
+          "requiresLogin": {
+            "const": true
+          }
+        }
       }
     }
   },
@@ -2391,6 +2480,358 @@
           "Native auth preview"
         ],
         "summary": "Purpose-separated Google linking callback",
+        "description": "Test-only relay profile. Capture one callback for a valid state. Static no-store HTML with fixed secret-free app return link; no token issuance.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 43
+            }
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 4096
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Return to app",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed callback"
+          },
+          "401": {
+            "description": "Invalid or used state"
+          },
+          "404": {
+            "description": "Relay disabled"
+          },
+          "503": {
+            "description": "Service unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/link/email/begin": {
+      "post": {
+        "tags": [
+          "Native auth preview"
+        ],
+        "summary": "Explicit Email link begin",
+        "description": "Authenticated test-only Google relay and TLS mail mode; exact session and target mailbox bound to Google proof. Successful activation requires fresh login.",
+        "security": [
+          {
+            "previewBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailLinkBegin"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleAuthorization"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid credential or denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Unsupported browser transport",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Preview disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "JSON required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Authentication unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/link/email/request": {
+      "post": {
+        "tags": [
+          "Native auth preview"
+        ],
+        "summary": "Explicit Email link request",
+        "description": "Authenticated test-only Google relay and TLS mail mode; exact session and target mailbox bound to Google proof. Successful activation requires fresh login.",
+        "security": [
+          {
+            "previewBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailLinkRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeLogout"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid credential or denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Unsupported browser transport",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Preview disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Authorization pending"
+          },
+          "415": {
+            "description": "JSON required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Authentication unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/link/email/activate": {
+      "post": {
+        "tags": [
+          "Native auth preview"
+        ],
+        "summary": "Explicit Email link activate",
+        "description": "Authenticated test-only Google relay and TLS mail mode; exact session and target mailbox bound to Google proof. Successful activation requires fresh login.",
+        "security": [
+          {
+            "previewBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailLinkActivate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailLinked"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid credential or denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Unsupported browser transport",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Preview disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "JSON required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Authentication unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/link/email/callback": {
+      "get": {
+        "tags": [
+          "Native auth preview"
+        ],
+        "summary": "Purpose-separated Email linking callback",
         "description": "Test-only relay profile. Capture one callback for a valid state. Static no-store HTML with fixed secret-free app return link; no token issuance.",
         "security": [],
         "parameters": [

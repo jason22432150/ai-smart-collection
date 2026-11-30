@@ -248,3 +248,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-06a4b1 Google 帳號連結 HTTP 預覽
 
 [Email 帳號新增 Google 登入](docs/architecture/auth-06a4b1-google-link-http.md)：密碼重新驗證、獨立 OAuth 回呼及連結後重新登入。
+
+## AUTH-06a4b2 Email 帳號連結 HTTP 預覽
+
+[Google 帳號新增 Email 登入](docs/architecture/auth-06a4b2-email-link-http.md)：獨立 OAuth 回呼、TLS 信箱驗證、保留帳號與撤銷舊 Session。

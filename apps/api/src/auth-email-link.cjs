@@ -4,7 +4,7 @@ const {randomBytes,createHash}=require('node:crypto');
 const {normalizeEmail,hashPassword}=require('./auth-email-password.cjs');
 const {acceptableNewPassword}=require('./auth-password-policy.cjs');
 const {InvalidAccessTokenError}=require('./auth-access-token.cjs');
-const {OidcAttemptRejectedError}=require('./auth-oidc-attempt.cjs');
+const {OidcAttemptRejectedError,OidcAttemptPendingError}=require('./auth-oidc-attempt.cjs');
 const {GoogleOidcRejectedError}=require('./auth-google-oidc.cjs');
 const {recordSecurityEvent}=require('./auth-security-events.cjs');
 class EmailLinkRejectedError extends Error{constructor(){super('email_link_rejected');this.name='EmailLinkRejectedError';}}
@@ -43,7 +43,7 @@ function createEmailLinkService({pool,accessTokens,google,limiter,mailer}={}){
    if(identities.rowCount!==1||identities.rows[0].provider!=='GOOGLE')throw new EmailLinkRejectedError();
    return {user:u.rows[0],session:s.rows[0],identity:identities.rows[0]};
  }
- function providerError(e){if(e instanceof OidcAttemptRejectedError||e instanceof GoogleOidcRejectedError)throw new EmailLinkRejectedError();throw new EmailLinkUnavailableError();}
+ function providerError(e){if(e instanceof OidcAttemptPendingError)throw e;if(e instanceof OidcAttemptRejectedError||e instanceof GoogleOidcRejectedError)throw new EmailLinkRejectedError();throw new EmailLinkUnavailableError();}
  async function begin(input){
    const a=await prepare(input,'emailLinkBegin');
    await tx(c=>lockActor(c,a.p));
@@ -55,6 +55,14 @@ function createEmailLinkService({pool,accessTokens,google,limiter,mailer}={}){
    try{verified=await completeGoogle({state:input?.state,code:input?.code,clientBinding:a.binding,clientIp:input.clientIp});}catch(e){providerError(e);}
    const p=await actor(input.accessToken);
    if(p.userId!==a.p.userId||p.sessionId!==a.p.sessionId||verified?.provider!=='GOOGLE'||typeof verified.subject!=='string')throw new EmailLinkRejectedError();
+   // Pending/invalid callbacks spend the attempt budget, never the SMTP cooldown.
+   // Check the retained identity before charging the separate send budget.
+   await tx(async c=>{const current=await lockActor(c,p);if(current.identity.provider_subject!==verified.subject)throw new EmailLinkRejectedError();});
+   let mailLimit;
+   try{mailLimit=await limiter.check('emailLinkMail',{clientIp:input.clientIp,subject:p.userId});}catch{throw new EmailLinkUnavailableError();}
+   if(typeof mailLimit?.allowed!=='boolean')throw new EmailLinkUnavailableError();
+   if(!mailLimit.allowed)throw new EmailLinkRejectedError();
+   // Recheck inside the challenge write transaction below; never hold DB locks during Redis or SMTP.
    const token=randomBytes(32).toString('base64url');
    const expiresAt=await tx(async c=>{
      const current=await lockActor(c,p);
