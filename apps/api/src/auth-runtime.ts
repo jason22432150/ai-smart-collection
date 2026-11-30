@@ -7,6 +7,7 @@ import {readMailPreview} from './auth-mail-preview';
 const {createEmailReauthService}=require('./auth-reauth.cjs');
 const {createGoogleLinkService}=require('./auth-google-link.cjs');
 const {createEmailLinkService}=require('./auth-email-link.cjs');
+const {createUnlinkService}=require('./auth-unlink.cjs');
 const {createAuthMailer}=require('./auth-mailer.cjs');
 const {createInvitedEmailService}=require('./auth-invited-email.cjs');
 const {connectAuthRedis}=require('./auth-redis-adapter.cjs');
@@ -37,6 +38,13 @@ type EmailLink={
  requestVerification:(input:EmailLinkInput&{state:string})=>Promise<{accepted:boolean}>;
  activate:(input:{accessToken:string;clientIp:string;email:string;verificationToken:string;password:string})=>Promise<{userId:string;provider:'EMAIL';requiresLogin:true}>;
 };
+type UnlinkInput={accessToken:string;clientIp:string};
+type UnlinkResult={userId:string;provider:'EMAIL'|'GOOGLE';requiresLogin:true};
+type Unlink={
+ unlinkGoogle:(input:UnlinkInput&{password:string})=>Promise<UnlinkResult>;
+ beginUnlinkEmail:(input:UnlinkInput&{clientBinding:string})=>Promise<{authorizationUrl:string;expiresAt:string}>;
+ completeUnlinkEmail:(input:UnlinkInput&{state:string;clientBinding:string})=>Promise<UnlinkResult>;
+};
 type InviteService={
  requestVerification:(input:{email:string;invitationToken:string;clientIp:string})=>Promise<{accepted:boolean}>;
  activate:(input:{email:string;invitationToken:string;verificationToken:string;username:string;password:string;clientIp:string})=>Promise<{userId:string;email:string;requiresVerification:boolean}>;
@@ -52,6 +60,8 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
  private recovery:ResetPreview|null=null;
  private emailLinkProvider:ReturnType<typeof createGooglePreview>|null=null;
  private emailLinkService:EmailLink|null=null;
+ private unlinkProvider:ReturnType<typeof createGooglePreview>|null=null;
+ private unlinkService:Unlink|null=null;
  private googleLinkProvider:ReturnType<typeof createGooglePreview>|null=null;
  private googleLinkService:GoogleLink|null=null;
  private reauth:Reauth|null=null;
@@ -71,6 +81,8 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
    if(googleConfig)this.googleService=createGooglePreview(this.db.pool,this.limiter,googleConfig);
    this.tokens=createAccessTokenService({pool:this.db.pool,limiter:this.limiter,issuer:PREVIEW_ISSUER,audience:PREVIEW_AUDIENCE,activeKid:PREVIEW_KID,privateKey:m.privateKey,publicKeys:{[PREVIEW_KID]:m.publicKey},oidcProviders:this.googleService?{GOOGLE:this.googleService}:null});
    if(googleConfig?.relay){
+    this.unlinkProvider=createGooglePreview(this.db.pool,this.limiter,googleConfig,'UNLINK_EMAIL');
+    this.unlinkService=createUnlinkService({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens,google:this.unlinkProvider});
     this.googleLinkProvider=createGooglePreview(this.db.pool,this.limiter,googleConfig,'LINK_GOOGLE');
     this.reauth=createEmailReauthService({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens});
     this.googleLinkService=createGoogleLinkService({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens,google:this.googleLinkProvider});
@@ -92,6 +104,8 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
  googleLink(){if(!this.googleLinkEnabled||!this.googleLinkService||!this.reauth||!this.googleLinkProvider)throw new NotFoundException();return {link:this.googleLinkService,reauth:this.reauth,provider:this.googleLinkProvider};}
  get emailLinkEnabled(){return this.googleRelayEnabled&&this.emailLinkService!==null&&this.emailLinkProvider!==null;}
  emailLink(){if(!this.emailLinkEnabled||!this.emailLinkService||!this.emailLinkProvider)throw new NotFoundException();return {link:this.emailLinkService,provider:this.emailLinkProvider};}
+ get unlinkEnabled(){return this.googleRelayEnabled&&this.unlinkService!==null&&this.unlinkProvider!==null;}
+ unlink(){if(!this.unlinkEnabled||!this.unlinkService||!this.unlinkProvider)throw new NotFoundException();return {service:this.unlinkService,provider:this.unlinkProvider};}
  verifier(){return this.tokens?.verifyDetailed??null;}
  http(){
   if(!this.httpEnabled||!this.tokens||!this.sessions)throw new NotFoundException();

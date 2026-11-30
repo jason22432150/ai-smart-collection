@@ -147,9 +147,9 @@ jobs:
           export AUTH_TEST_TLS_KEY_B64="$(base64 -w0 "$d/key.pem")"
           export AUTH_TEST_TLS_CERT_B64="$(base64 -w0 "$d/cert.pem")"
           docker compose --env-file .env -f infra/compose.yaml exec -T -e AUTH_TEST_TLS_KEY_B64 -e AUTH_TEST_TLS_CERT_B64 api node - < tests/auth-invite-http.integration.cjs
-      - name: AUTH-06a3a/b/06a4b1 Google login callback and linking integration
+      - name: AUTH-06a3a/b/06a4b1/b3 Google login linking and unlink integration
         run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-google-http.integration.cjs
-      - name: AUTH-06a4b2 reverse Email linking HTTP TLS integration
+      - name: AUTH-06a4b2/b3 reverse Email linking and unlink HTTP TLS integration
         run: |
           d="$(mktemp -d)"
           trap 'rm -rf "$d"' EXIT

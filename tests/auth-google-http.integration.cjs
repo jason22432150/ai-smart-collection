@@ -68,6 +68,7 @@ async function main(){
  await status(await req('auth/google/begin',{clientBinding:randomBytes(32).toString('base64url')}),404);
  await stop();await start(true);
  await status(await req('auth/link/google/reauth',{password:'invalid'}),404);
+ await status(await req('auth/unlink/google',{password:'invalid'}),404);
  const a=await registerEmailAccount(pool,{username:prefix,email,password:'violet comet orchard 47'});ids.push(a.userId);
  const verification=await issueEmailVerificationToken(pool,a.userId);await activateEmailAccount(pool,verification.token,'violet comet orchard 47');await approveAccount(pool,a.userId);
  const subject=prefix+'-subject',invite=await issueInvitation(pool,{provider:'GOOGLE',email});invites.push(invite.id);
@@ -167,9 +168,29 @@ async function main(){
  assert.equal(freshGoogle.userId,a.userId);assert.equal(freshEmail.userId,a.userId);
  assert.deepEqual((await status(await req('me',undefined,freshGoogle.accessToken),200)).data.providers,['EMAIL','GOOGLE']);
  assert.equal((await pool.query("SELECT id FROM auth_security_events WHERE user_id=$1 AND event_type='GOOGLE_LINKED'",[a.userId])).rowCount,1);
- console.log('AUTH-06a3a/b/06a4b1 PASS: Google login, encrypted callback and explicit Google linking with retained Email proof.');
+ // Removing Google requires proof of retained Email credential and preserves account.
+ await status(await req('auth/unlink/google',{password}),401);
+ await status(await req('auth/unlink/google',{password,userId:relayed.userId},freshEmail.accessToken),400);
+ await status(await req('auth/unlink/google',{password:'wrong password long enough'},freshEmail.accessToken),401);
+ const saved=await req('bookmarks',{url:'https://example.test/'+prefix},freshEmail.accessToken);
+ assert.equal(saved.status,201);const savedId=(await saved.json()).data.id;
+ const unlinked=await status(await req('auth/unlink/google',{password},freshEmail.accessToken),200);
+ assert.deepEqual(unlinked,{userId:a.userId,provider:'GOOGLE',requiresLogin:true});
+ await status(await req('me',undefined,freshEmail.accessToken),401);
+ await status(await req('me',undefined,freshGoogle.accessToken),401);
+ const retained=await status(await req('auth/login',{email,password}),200);
+ assert.equal(retained.userId,a.userId);
+ assert.deepEqual((await status(await req('me',undefined,retained.accessToken),200)).data.providers,['EMAIL']);
+ assert.equal((await (await req('bookmarks',undefined,retained.accessToken)).json()).data[0].id,savedId);
+ await status(await req('auth/unlink/google',{password},retained.accessToken),401);
+ await status(await req('auth/unlink/email/begin',{clientBinding:randomBytes(32).toString('base64url')},retained.accessToken),401);
+ const oldGoogleAttempt=await begin(),oldGoogle=callback(oldGoogleAttempt,linkSubject);
+ assert.equal((await requestCallback({state:oldGoogle.state,code:oldGoogle.code})).status,200);
+ await status(await req('auth/google/complete',{state:oldGoogle.state,clientBinding:oldGoogle.clientBinding}),401);
+ assert.equal((await pool.query("SELECT id FROM auth_security_events WHERE user_id=$1 AND event_type='GOOGLE_UNLINKED'",[a.userId])).rowCount,1);
+ console.log('AUTH-06a3a/b/06a4b1/b3 PASS: Google login, encrypted callback and explicit Google linking with retained Email proof.');
 }
-(async()=>{try{await main();}catch(e){console.error('AUTH-06a3a/b/06a4b1 FAIL:',e.name,e.message);process.exitCode=1;}finally{
- try{await stop();await pool.query('DELETE FROM auth_oidc_attempts WHERE state_hash=ANY($1::text[])',[states]);await pool.query('DELETE FROM auth_invitations WHERE id=ANY($1::uuid[])',[invites]);await pool.query('DELETE FROM auth_users WHERE id=ANY($1::uuid[])',[ids]);}catch(e){console.error('fixture cleanup failed:',e.name);process.exitCode=1;}
+(async()=>{try{await main();}catch(e){console.error('AUTH-06a3a/b/06a4b1/b3 FAIL:',e.name,e.message);process.exitCode=1;}finally{
+ try{await stop();await pool.query('DELETE FROM auth_oidc_attempts WHERE state_hash=ANY($1::text[])',[states]);await pool.query('DELETE FROM auth_invitations WHERE id=ANY($1::uuid[])',[invites]);await pool.query('DELETE FROM bookmarks WHERE owner_id=ANY($1::uuid[])',[ids]);await pool.query('DELETE FROM auth_users WHERE id=ANY($1::uuid[])',[ids]);}catch(e){console.error('fixture cleanup failed:',e.name);process.exitCode=1;}
  globalThis.fetch=originalFetch;await pool.end();
 }})();

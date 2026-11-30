@@ -111,7 +111,7 @@ async function main(){
   if(url==='https://www.googleapis.com/oauth2/v3/certs')return new Response(JSON.stringify({keys:[{...rsa.publicKey.export({format:'jwk'}),kid:'ci-http',alg:'RS256',use:'sig'}]}),{headers:{'content-type':'application/json'}});
   if(url!=='https://oauth2.googleapis.com/token')throw Error('unexpected outbound request');
   calls++;assert.equal(options.redirect,'error');const form=new URLSearchParams(options.body);
-  assert.equal(form.get('client_secret'),clientSecret);assert.equal(form.get('client_id'),clientId);assert.ok([redirectUri,new URL('/api/v1/auth/link/email/callback',redirectUri).href].includes(form.get('redirect_uri')));
+  assert.equal(form.get('client_secret'),clientSecret);assert.equal(form.get('client_id'),clientId);assert.ok([redirectUri,new URL('/api/v1/auth/link/email/callback',redirectUri).href,new URL('/api/v1/auth/unlink/email/callback',redirectUri).href].includes(form.get('redirect_uri')));
   const proof=codes.get(form.get('code'));codes.delete(form.get('code'));
   if(!proof)return new Response('{}',{status:400});
   assert.equal(form.get('redirect_uri'),proof.attempt.redirectUri??redirectUri);
@@ -186,9 +186,42 @@ async function main(){
  assert.deepEqual((await status(await req('me',undefined,fresh.accessToken),200)).data.providers,['EMAIL','GOOGLE']);
  assert.equal((await pool.query("SELECT id FROM auth_security_events WHERE user_id=$1 AND event_type='EMAIL_LINKED'",[u])).rowCount,1);
  assert.equal((await pool.query('SELECT session_id FROM auth_email_link_challenges WHERE user_id=$1',[u])).rowCount,0);
- console.log('AUTH-06a4b2 PASS: signed Google relay, real TLS mailbox proof, session isolation and retained account.');
+ // Removing Email requires proof of the exact retained Google subject.
+ const saved=await req('bookmarks',{url:'https://example.test/'+prefix},fresh.accessToken);
+ assert.equal(saved.status,201);const savedId=(await saved.json()).data.id;
+ async function unlinkAttempt(token,proofSubject){
+  const clientBinding=randomBytes(32).toString('base64url');
+  const result=await status(await req('auth/unlink/email/begin',{clientBinding},token),200);
+  const url=new URL(result.authorizationUrl);
+  assert.equal(url.searchParams.get('redirect_uri'),'https://example.test/api/v1/auth/unlink/email/callback');
+  assert.equal(url.searchParams.get('prompt'),'select_account');
+  const attempt={state:url.searchParams.get('state'),nonce:url.searchParams.get('nonce'),challenge:url.searchParams.get('code_challenge'),clientBinding,redirectUri:url.searchParams.get('redirect_uri')};
+  states.push(hash(attempt.state));return callback(attempt,proofSubject);
+ }
+ await status(await req('auth/unlink/email/begin',{clientBinding:randomBytes(32).toString('base64url')}),401);
+ const bad=await unlinkAttempt(fresh.accessToken,prefix+'-wrong-subject');
+ assert.equal((await capture('auth/unlink/email/callback',{state:bad.state,code:bad.code})).status,200);
+ await status(await req('auth/unlink/email/complete',{state:bad.state,clientBinding:bad.clientBinding},fresh.accessToken),401);
+ const good=await unlinkAttempt(fresh.accessToken,subject),unlinkBody={state:good.state,clientBinding:good.clientBinding};
+ await status(await req('auth/unlink/email/complete',unlinkBody,fresh.accessToken),409);
+ await status(await req('auth/unlink/email/complete',{...unlinkBody,code:good.code},fresh.accessToken),400);
+ assert.equal((await capture('auth/link/email/callback',{state:good.state,code:good.code})).status,401);
+ const unlinkPage=await capture('auth/unlink/email/callback',{state:good.state,code:good.code});assert.equal(unlinkPage.status,200);
+ const unlinkHtml=await unlinkPage.text();assert.ok(!unlinkHtml.includes(good.code)&&!unlinkHtml.includes(good.state));
+ await status(await req('auth/unlink/email/complete',unlinkBody,google.accessToken),401);
+ assert.deepEqual(await status(await req('auth/unlink/email/complete',unlinkBody,fresh.accessToken),200),{userId:u,provider:'EMAIL',requiresLogin:true});
+ await status(await req('me',undefined,fresh.accessToken),401);await status(await req('me',undefined,google.accessToken),401);
+ await status(await req('auth/login',{email:target,password}),401);
+ const retained=await login();
+ const profile=(await status(await req('me',undefined,retained.accessToken),200)).data;
+ assert.deepEqual(profile.providers,['GOOGLE']);assert.equal(profile.email,null);
+ assert.equal((await (await req('bookmarks',undefined,retained.accessToken)).json()).data[0].id,savedId);
+ await status(await req('auth/unlink/email/complete',unlinkBody,retained.accessToken),401);
+ await status(await req('auth/unlink/email/begin',{clientBinding:randomBytes(32).toString('base64url')},retained.accessToken),401);
+ assert.equal((await pool.query("SELECT id FROM auth_security_events WHERE user_id=$1 AND event_type='EMAIL_UNLINKED'",[u])).rowCount,1);
+ console.log('AUTH-06a4b2/b3 PASS: signed Google relay, real TLS mailbox proof, session isolation and retained account.');
 }
-(async()=>{try{await main();}catch(e){console.error('AUTH-06a4b2 FAIL:',e.name,e.message,e.stack?.split('\n').filter(line=>line.includes('[stdin]')).slice(0,3).join('\n'));process.exitCode=1;}finally{
- try{await stop();if(server)await close(server);await pool.query('DELETE FROM auth_oidc_attempts WHERE state_hash=ANY($1::text[])',[states]);await pool.query('DELETE FROM auth_users WHERE id=ANY($1::uuid[])',[ids]);}catch(e){console.error('fixture cleanup failed:',e.name);process.exitCode=1;}
+(async()=>{try{await main();}catch(e){console.error('AUTH-06a4b2/b3 FAIL:',e.name,e.message,e.stack?.split('\n').filter(line=>line.includes('[stdin]')).slice(0,3).join('\n'));process.exitCode=1;}finally{
+ try{await stop();if(server)await close(server);await pool.query('DELETE FROM auth_oidc_attempts WHERE state_hash=ANY($1::text[])',[states]);await pool.query('DELETE FROM bookmarks WHERE owner_id=ANY($1::uuid[])',[ids]);await pool.query('DELETE FROM auth_users WHERE id=ANY($1::uuid[])',[ids]);}catch(e){console.error('fixture cleanup failed:',e.name);process.exitCode=1;}
  globalThis.fetch=originalFetch;await pool.end();
 }})();

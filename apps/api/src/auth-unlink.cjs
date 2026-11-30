@@ -2,7 +2,7 @@
 const {createHash}=require('node:crypto');
 const {validPassword,verifyPassword}=require('./auth-email-password.cjs');
 const {InvalidAccessTokenError}=require('./auth-access-token.cjs');
-const {OidcAttemptRejectedError}=require('./auth-oidc-attempt.cjs');
+const {OidcAttemptRejectedError,OidcAttemptPendingError}=require('./auth-oidc-attempt.cjs');
 const {GoogleOidcRejectedError}=require('./auth-google-oidc.cjs');
 const {recordSecurityEvent}=require('./auth-security-events.cjs');
 class UnlinkRejectedError extends Error{constructor(){super('unlink_rejected');this.name='UnlinkRejectedError';}}
@@ -75,7 +75,7 @@ function createUnlinkService({pool,accessTokens,google,limiter}={}){
   if(!validToken(input?.clientBinding))throw new UnlinkRejectedError();
   return createHash('sha256').update(JSON.stringify(['unlink-email-v1',p.userId,p.sessionId,input.clientBinding])).digest('base64url');
  }
- function providerError(e){if(e instanceof OidcAttemptRejectedError||e instanceof GoogleOidcRejectedError)throw new UnlinkRejectedError();throw new UnlinkUnavailableError();}
+ function providerError(e){if(e instanceof OidcAttemptPendingError)throw e;if(e instanceof OidcAttemptRejectedError||e instanceof GoogleOidcRejectedError)throw new UnlinkRejectedError();throw new UnlinkUnavailableError();}
  async function beginUnlinkEmail(input){
   const p=await prepare(input,'unlinkEmailBegin'),clientBinding=binding(p,input);
   await tx(c=>lockActor(c,p));

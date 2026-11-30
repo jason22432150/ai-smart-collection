@@ -18,12 +18,12 @@ export class AuthContext implements CanActivate {
  async canActivate(context:ExecutionContext):Promise<boolean>{
   const req=context.switchToHttp().getRequest<AuthRequest>();
   if(context.getClass()===HealthController&&req.method==='GET'&&req.path==='/health')return true;
-  const route=Reflect.getMetadata(AUTH_HTTP_ROUTE,context.getHandler()) as 'anonymous'|'authenticated'|'invitation'|'recovery'|'google'|'google-callback'|'google-link'|'google-link-callback'|'email-link'|'email-link-callback'|undefined;
+  const route=Reflect.getMetadata(AUTH_HTTP_ROUTE,context.getHandler()) as 'anonymous'|'authenticated'|'invitation'|'recovery'|'google'|'google-callback'|'google-link'|'google-link-callback'|'email-link'|'email-link-callback'|'unlink'|'unlink-callback'|undefined;
   if(route){
    const res=context.switchToHttp().getResponse<Response>();
    res.setHeader('Cache-Control','no-store');res.setHeader('Pragma','no-cache');
-   if(!this.runtime.httpEnabled||(route==='invitation'&&!this.runtime.invitationEnabled)||(route==='recovery'&&!this.runtime.recoveryEnabled)||(route==='google'&&!this.runtime.googleEnabled)||(route==='google-callback'&&!this.runtime.googleRelayEnabled)||((route==='google-link'||route==='google-link-callback')&&!this.runtime.googleLinkEnabled)||((route==='email-link'||route==='email-link-callback')&&!this.runtime.emailLinkEnabled))throw new NotFoundException();
-   if(route==='google-callback'||route==='google-link-callback'||route==='email-link-callback')return true; // Browser GET only; no ambient authentication.
+   if(!this.runtime.httpEnabled||(route==='invitation'&&!this.runtime.invitationEnabled)||(route==='recovery'&&!this.runtime.recoveryEnabled)||(route==='google'&&!this.runtime.googleEnabled)||(route==='google-callback'&&!this.runtime.googleRelayEnabled)||((route==='google-link'||route==='google-link-callback')&&!this.runtime.googleLinkEnabled)||((route==='email-link'||route==='email-link-callback')&&!this.runtime.emailLinkEnabled)||((route==='unlink'||route==='unlink-callback')&&!this.runtime.unlinkEnabled))throw new NotFoundException();
+   if(route==='google-callback'||route==='google-link-callback'||route==='email-link-callback'||route==='unlink-callback')return true; // Browser GET only; no ambient authentication.
    // Native bearer transport only. Browser cookies and Origin requests are
    // unsupported until the separate Web CSRF design.
    if(req.headers.origin!==undefined||req.headers.cookie!==undefined)throw new ForbiddenException();
