@@ -139,7 +139,7 @@ jobs:
         run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/bookmark-jwt-preview.integration.cjs
       - name: AUTH-06a1 native Email HTTP preview integration
         run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-native-http.integration.cjs
-      - name: AUTH-06a2a private Email invitation HTTP and TLS SMTP integration
+      - name: AUTH-06a2a/b private Email invitation and recovery HTTP TLS integration
         run: |
           d="$(mktemp -d)"
           trap 'rm -rf "$d"' EXIT

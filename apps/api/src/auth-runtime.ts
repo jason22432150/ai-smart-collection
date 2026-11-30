@@ -1,6 +1,7 @@
 import {Injectable,OnModuleInit,OnModuleDestroy,NotFoundException} from '@nestjs/common';
 import {DbService} from './db.service';
 import {readAuthMode,PREVIEW_ISSUER,PREVIEW_AUDIENCE,PREVIEW_KID} from './auth-mode';
+import {readResetPreview,ResetPreview} from './auth-reset-preview';
 import {readMailPreview} from './auth-mail-preview';
 const {createAuthMailer}=require('./auth-mailer.cjs');
 const {createInvitedEmailService}=require('./auth-invited-email.cjs');
@@ -31,9 +32,11 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
  private sessions:Sessions|null=null;
  private ready=false;
  private invites:InviteService|null=null;
+ private recovery:ResetPreview|null=null;
  constructor(private readonly db:DbService){}
  async onModuleInit(){
   const mail=readMailPreview(process.env,this.mode.kind==='jwt-preview'&&this.mode.http);
+  const resetKey=readResetPreview(process.env,mail!==null);
   if(this.mode.kind==='demo')return;
   const m=this.mode;
   if(m.http){
@@ -43,17 +46,19 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
   try{
    this.tokens=createAccessTokenService({pool:this.db.pool,limiter:this.limiter,issuer:PREVIEW_ISSUER,audience:PREVIEW_AUDIENCE,activeKid:PREVIEW_KID,privateKey:m.privateKey,publicKeys:{[PREVIEW_KID]:m.publicKey}});
    if(m.http)this.sessions=createSessionManager({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens});
-   if(mail){const mailer=createAuthMailer(mail);this.invites=createInvitedEmailService({pool:this.db.pool,limiter:this.limiter,mailer});}
+   if(mail){const mailer=createAuthMailer(mail);this.invites=createInvitedEmailService({pool:this.db.pool,limiter:this.limiter,mailer});if(resetKey){this.recovery=new ResetPreview(this.limiter,mailer,resetKey);this.recovery.start();}}
    this.ready=true;
-  }catch{this.limiter.close?.();throw Error('auth_preview_initialization_failed');}
+  }catch{await this.recovery?.stop();this.limiter.close?.();throw Error('auth_preview_initialization_failed');}
  }
  get httpEnabled(){return this.mode.kind==='jwt-preview'&&this.mode.http&&this.ready;}
  get invitationEnabled(){return this.httpEnabled&&this.invites!==null;}
  invitation(){if(!this.invitationEnabled||!this.invites)throw new NotFoundException();return this.invites;}
+ get recoveryEnabled(){return this.httpEnabled&&this.recovery!==null;}
+ resetPreview(){if(!this.recoveryEnabled||!this.recovery)throw new NotFoundException();return this.recovery;}
  verifier(){return this.tokens?.verifyDetailed??null;}
  http(){
   if(!this.httpEnabled||!this.tokens||!this.sessions)throw new NotFoundException();
   return {tokens:this.tokens,sessions:this.sessions};
  }
- onModuleDestroy(){this.ready=false;this.limiter.close?.();}
+ async onModuleDestroy(){this.ready=false;try{await this.recovery?.stop();}finally{this.limiter.close?.();}}
 }

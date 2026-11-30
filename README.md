@@ -228,3 +228,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-06a2a 私人邀請註冊 HTTP 預覽
 
 [邀請及信箱驗證 API](docs/architecture/auth-06a2a-invite-http.md)：測試限定 TLS SMTP，沒有邀請不能註冊，不回傳驗證秘密。
+
+## AUTH-06a2b 密碼重設 HTTP 預覽
+
+[忘記密碼與非同步郵件佇列](docs/architecture/auth-06a2b-reset-http.md)：測試限定、統一接受回應、一次性重設碼及 Session 撤銷。

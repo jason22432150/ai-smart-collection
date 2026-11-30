@@ -3,6 +3,7 @@ import {AuthContext} from './auth-context';
 import type {AuthRequest} from './auth-context';
 import {AuthRuntime} from './auth-runtime';
 import {AuthHttpRoute} from './auth-http-policy';
+const {InvalidPasswordResetError}=require('./auth-password-reset.cjs');
 const {InvitedEmailRejectedError}=require('./auth-invited-email.cjs');
 const {InvalidEmailCredentialsError}=require('./auth-email-password.cjs');
 const {InvalidRefreshSessionError}=require('./auth-session.cjs');
@@ -23,7 +24,7 @@ function ip(req:AuthRequest):string{
 async function safe<T>(fn:()=>Promise<T>):Promise<T>{
  try{return await fn();}catch(e){
   if(e instanceof HttpException)throw e;
-  if(e instanceof InvalidEmailCredentialsError||e instanceof InvalidRefreshSessionError||e instanceof SessionManagementRejectedError||e instanceof InvitedEmailRejectedError)throw new UnauthorizedException();
+  if(e instanceof InvalidEmailCredentialsError||e instanceof InvalidRefreshSessionError||e instanceof SessionManagementRejectedError||e instanceof InvitedEmailRejectedError||e instanceof InvalidPasswordResetError)throw new UnauthorizedException();
   throw new ServiceUnavailableException();
  }
 }
@@ -45,6 +46,20 @@ export class AuthController {
   const b=bodyFields(raw,['email','invitationToken','verificationToken','username','password']);
   const email=field(b.email,254),invitationToken=field(b.invitationToken,256),verificationToken=field(b.verificationToken,256),username=field(b.username,40),password=field(b.password,512);
   return safe(()=>this.runtime.invitation().activate({email,invitationToken,verificationToken,username,password,clientIp:ip(req)}));
+ }
+ @Post('password/forgot')
+ @HttpCode(202)
+ @AuthHttpRoute('recovery')
+ async forgot(@Req() req:AuthRequest,@Body() raw:unknown){
+  const b=bodyFields(raw,['email']);
+  return safe(()=>this.runtime.resetPreview().request(field(b.email,254),ip(req)));
+ }
+ @Post('password/reset')
+ @HttpCode(200)
+ @AuthHttpRoute('recovery')
+ async reset(@Req() req:AuthRequest,@Body() raw:unknown){
+  const b=bodyFields(raw,['resetToken','password']);
+  return safe(()=>this.runtime.resetPreview().reset(field(b.resetToken,256),field(b.password,512),ip(req)));
  }
  @Post('login')
  @HttpCode(200)
