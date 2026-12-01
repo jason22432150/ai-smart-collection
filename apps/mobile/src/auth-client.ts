@@ -114,6 +114,15 @@ export function createAuthClient(baseUrl:string,{http=fetch,allowLoopback=false,
    const v=object(await call('auth/unlink/google',{password},p.accessToken));
    if(v.userId!==p.userId||v.provider!=='GOOGLE'||v.requiresLogin!==true)return fail('unavailable');
   },
+  emailUnlinkBegin:async(p:TokenPair,clientBinding:string)=>{
+   if(!opaque32(clientBinding))return fail('configuration');
+   return googleAttempt(await call('auth/unlink/email/begin',{clientBinding},p.accessToken),origin,'/api/v1/auth/unlink/email/callback');
+  },
+  emailUnlinkComplete:async(p:TokenPair,state:string,clientBinding:string)=>{
+   if(!opaque32(state)||!opaque32(clientBinding))return fail('configuration');
+   const v=object(await call('auth/unlink/email/complete',{state,clientBinding},p.accessToken,true));
+   if(v.userId!==p.userId||v.provider!=='EMAIL'||v.requiresLogin!==true)return fail('unavailable');
+  },
   requestInvitation:(email:string,invitationToken:string)=>accepted('auth/invite/email/request',{email,invitationToken}),
   activateInvitation:async(email:string,invitationToken:string,verificationToken:string,username:string,password:string)=>{const v=object(await call('auth/invite/email/activate',{email,invitationToken,verificationToken,username,password}));if(!uuid(v.userId)||typeof v.email!=='string'||v.requiresVerification!==false)return fail('unavailable');},
   forgotPassword:(email:string)=>accepted('auth/password/forgot',{email}),
@@ -141,10 +150,11 @@ export function createSessionManager(client:AuthClient,store:CredentialStore,now
  type EmailLinkBase={userId:string;sessionId:string;email:string;expiresAt:number};
  type EmailLink=Readonly<EmailLinkBase&({phase:'google';state:string;clientBinding:string}|{phase:'mail'})>;
  let emailLink:EmailLink|null=null;
+ let emailUnlink:Readonly<{userId:string;sessionId:string;state:string;clientBinding:string;expiresAt:number}>|null=null;
  let tail:Promise<unknown>=Promise.resolve();
  function serial<T>(fn:()=>Promise<T>):Promise<T>{const next=tail.then(fn,fn);tail=next.then(()=>{},()=>{});return next;}
  async function storage<T>(fn:()=>Promise<T>):Promise<T>{try{return await fn();}catch{return fail('storage');}}
- async function clear(){emailLink=null;link=null;current=null;view=null;await storage(()=>store.clear());}
+ async function clear(){emailUnlink=null;emailLink=null;link=null;current=null;view=null;await storage(()=>store.clear());}
  async function load():Promise<TokenPair|null>{
   const raw=await storage(()=>store.read());if(raw===null)return null;
   try{
@@ -161,7 +171,7 @@ export function createSessionManager(client:AuthClient,store:CredentialStore,now
   try{
    const info=await client.me(p);
    current=p;view=Object.freeze({userId:p.userId,sessionId:p.sessionId,profile:info,accessExpiresAt:p.accessExpiresAt});return view;
-  }catch(e){emailLink=null;link=null;current=null;view=null;if(e instanceof AuthClientError&&e.kind==='invalid')await clear();throw e;}
+  }catch(e){emailUnlink=null;emailLink=null;link=null;current=null;view=null;if(e instanceof AuthClientError&&e.kind==='invalid')await clear();throw e;}
  }
  async function rotate(p:TokenPair):Promise<SessionView>{
   // Remove old pair durably BEFORE dispatching the one-use refresh token.
@@ -180,7 +190,8 @@ export function createSessionManager(client:AuthClient,store:CredentialStore,now
  async function activePair(expectedUserId?:string):Promise<TokenPair>{
   if(link&&link.expiresAt<=now())link=null;
   if(emailLink&&emailLink.expiresAt<=now())emailLink=null;
-  if(link||emailLink)return fail('session_exists');
+  if(emailUnlink&&emailUnlink.expiresAt<=now())emailUnlink=null;
+  if(link||emailLink||emailUnlink)return fail('session_exists');
   if(!current||!view)return fail('signed_out');
   if(expectedUserId!==undefined&&current.userId!==expectedUserId)return fail('signed_out');
   if(Date.parse(current.expiresAt)<=now()){await clear();return fail('signed_out');}
@@ -305,6 +316,35 @@ export function createSessionManager(client:AuthClient,store:CredentialStore,now
    }
    await clear();
   }),
+  beginEmailUnlink:(expectedUserId:string,secureBytes:()=>Promise<Uint8Array>)=>serial(async()=>{
+   const p=await activePair(expectedUserId);
+   if(!view?.profile.providers.includes('EMAIL')||!view.profile.providers.includes('GOOGLE'))return fail('invalid');
+   let bytes:Uint8Array;try{bytes=await secureBytes();}catch{return fail('configuration');}
+   const clientBinding=googleBinding(bytes),a=await client.emailUnlinkBegin(p,clientBinding);
+   const end=Math.min(Date.parse(a.expiresAt),Date.parse(p.accessExpiresAt),Date.parse(p.expiresAt));
+   if(end<=now()||Date.parse(a.expiresAt)>now()+6*60*1000)return fail('invalid');
+   emailUnlink=Object.freeze({userId:p.userId,sessionId:p.sessionId,state:a.state,clientBinding,expiresAt:end});
+   return Object.freeze({authorizationUrl:a.authorizationUrl,expiresAt:new Date(end).toISOString()});
+  }),
+  completeEmailUnlink:(expectedUserId:string)=>serial(async()=>{
+   const a=emailUnlink;
+   if(!a||a.userId!==expectedUserId)return fail('invalid');
+   emailUnlink=null;
+   const p=current;
+   if(!p||!view||p.userId!==a.userId||p.sessionId!==a.sessionId||a.expiresAt<=now()||!view.profile.providers.includes('EMAIL')||!view.profile.providers.includes('GOOGLE'))return fail('invalid');
+   try{await client.emailUnlinkComplete(p,a.state,a.clientBinding);}
+   catch(e){
+    if(e instanceof AuthClientError&&e.kind==='pending'){
+     if(a.expiresAt>now())emailUnlink=a;
+     throw e;
+    }
+    // No replay after a definitive rejection or ambiguous mutation outcome.
+    await clear();throw e;
+   }
+   await clear();
+  }),
+  cancelEmailUnlink:()=>serial(async()=>{emailUnlink=null;}),
+  emailUnlinkPending:()=>emailUnlink&&emailUnlink.expiresAt>now()&&current?.sessionId===emailUnlink.sessionId?Object.freeze({expiresAt:new Date(emailUnlink.expiresAt).toISOString()}):null,
   devices:(expectedUserId:string,after:string|null=null)=>serial(async()=>{
    const p=await activePair(expectedUserId);
    return client.devices(p,after);

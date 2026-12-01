@@ -37,6 +37,8 @@ export default function AuthPreviewScreen(){
  const [showEmailLink,setShowEmailLink]=useState(false);
  const [emailLinkPhase,setEmailLinkPhase]=useState<'google'|'mail'|null>(null);
  const [showUnlinkGoogle,setShowUnlinkGoogle]=useState(false);
+ const [showUnlinkEmail,setShowUnlinkEmail]=useState(false);
+ const [emailUnlinkPending,setEmailUnlinkPending]=useState(false);
  const [devicePage,setDevicePage]=useState<DevicePage|null>(null);
  const [confirmDevice,setConfirmDevice]=useState<DeviceSession|null>(null);
  const [message,setMessage]=useState(''),[busy,setBusy]=useState(false);
@@ -50,7 +52,7 @@ export default function AuthPreviewScreen(){
  }
  function showSession(v:SessionView|null){
   if(!mounted.current)return;
-  setShowUnlinkGoogle(false);setPassword('');setDevicePage(null);setConfirmDevice(null);setProfile(v);setStage(v?'signedIn':'anonymous');
+  setShowUnlinkGoogle(false);const pendingUnlink=!!v&&!!getRuntime().manager.emailUnlinkPending();setShowUnlinkEmail(pendingUnlink);setEmailUnlinkPending(pendingUnlink);setPassword('');setDevicePage(null);setConfirmDevice(null);setProfile(v);setStage(v?'signedIn':'anonymous');
   if(v){setGooglePending(false);setInvite('');const pending=!!getRuntime().manager.googleLinkPending();setLinkPending(pending);setShowLink(pending);const e=getRuntime().manager.emailLinkPending();setShowEmailLink(!!e);setEmailLinkPhase(e?.phase??null);if(e)setEmail(e.email);}else{setShowEmailLink(false);setEmailLinkPhase(null);setLinkPending(false);setShowLink(false);const pending=!!getRuntime().manager.googlePending();setGooglePending(pending);if(pending)setMode('google');}
  }
  const restore=()=>run(async()=>{showSession(await getRuntime().manager.restore());},()=>{setProfile(null);setStage('recovery');});
@@ -63,7 +65,7 @@ export default function AuthPreviewScreen(){
   const result=await getRuntime().manager.logout();showSession(null);changeModeAfterLogout();
   if(mounted.current)setMessage(result.remoteRevoked?'已登出。':'本機憑證已清除，無法確認遠端 Session 已撤銷。');
  },()=>{setProfile(null);setStage('recovery');});
- function changeModeAfterLogout(){setShowUnlinkGoogle(false);setShowEmailLink(false);setEmailLinkPhase(null);setLinkPending(false);setShowLink(false);setMode('login');setGooglePending(false);setEmail('');setPassword('');setInvite('');setProof('');setUsername('');}
+ function changeModeAfterLogout(){setShowUnlinkEmail(false);setEmailUnlinkPending(false);setShowUnlinkGoogle(false);setShowEmailLink(false);setEmailLinkPhase(null);setLinkPending(false);setShowLink(false);setMode('login');setGooglePending(false);setEmail('');setPassword('');setInvite('');setProof('');setUsername('');}
  const signIn=()=>run(async()=>{
   const p=password;setPassword('');
   showSession(await getRuntime().manager.signIn(email.trim(),p));
@@ -141,6 +143,26 @@ export default function AuthPreviewScreen(){
    setMessage('無法確認解除連結結果，請重新確認登入狀態，不會自動重送。');
   }
  });
+ function emailUnlinkFailure(){
+  const pending=!!runtime?.manager.emailUnlinkPending();setEmailUnlinkPending(pending);
+  if(!runtime?.manager.snapshot()){setShowUnlinkEmail(false);setProfile(null);setStage('recovery');setMessage('無法確認解除結果，請重新確認登入狀態，不會自動重送。');}
+ }
+ const beginEmailUnlink=()=>run(async()=>{
+  if(!profile||!showUnlinkEmail)return;
+  const manager=getRuntime().manager;
+  const a=await manager.beginEmailUnlink(profile.userId,()=>getRandomBytesAsync(32));
+  try{await Linking.openURL(a.authorizationUrl);}catch{await manager.cancelEmailUnlink();throw new AuthClientError('unavailable');}
+  if(mounted.current){setEmailUnlinkPending(!!manager.emailUnlinkPending());setMessage('請驗證原 Google 帳號，再返回 App 確認解除 Email 登入。');}
+ },emailUnlinkFailure);
+ const finishEmailUnlink=()=>run(async()=>{
+  if(!profile||!showUnlinkEmail)return;
+  await getRuntime().manager.completeEmailUnlink(profile.userId);
+  showSession(null);changeModeAfterLogout();
+  if(mounted.current)setMessage('Email 登入方式已移除。請使用原 Google 帳號重新登入。');
+ },emailUnlinkFailure);
+ const cancelEmailUnlink=()=>run(async()=>{
+  await getRuntime().manager.cancelEmailUnlink();setShowUnlinkEmail(false);setEmailUnlinkPending(false);setMessage('已取消解除 Email 登入方式。');
+ });
  function deviceFailure(e:unknown){
   setDevicePage(null);setConfirmDevice(null);
   if(e instanceof AuthClientError&&(e.kind==='signed_out'||e.kind==='invalid'||e.kind==='storage')||!runtime?.manager.snapshot()){
@@ -190,7 +212,7 @@ export default function AuthPreviewScreen(){
   <Text style={styles.caption}>伺服器：{authPreviewOrigin}</Text>
   {stage==='checking'&&<Text>正在確認登入狀態…</Text>}
   {stage==='recovery'&&<>{action('重新確認登入狀態',restore)}{action('清除本機登入並嘗試遠端登出',logout,false,true)}</>}
-  {stage==='signedIn'&&profile&&<><Text style={styles.label}>已登入：{profile.profile.username}</Text><Text>{profile.profile.email??'未設定 Email'}</Text><Text>登入方式：{profile.profile.providers.join(' / ')}</Text>{!linkPending&&!emailLinkPhase&&!showUnlinkGoogle&&action('重新確認登入狀態',restore,false,true)}
+  {stage==='signedIn'&&profile&&<><Text style={styles.label}>已登入：{profile.profile.username}</Text><Text>{profile.profile.email??'未設定 Email'}</Text><Text>登入方式：{profile.profile.providers.join(' / ')}</Text>{!linkPending&&!emailLinkPhase&&!showUnlinkGoogle&&!showUnlinkEmail&&action('重新確認登入狀態',restore,false,true)}
    {profile.profile.providers.length===1&&profile.profile.providers[0]==='EMAIL'&&<>
     {!showLink&&action('新增 Google 登入方式',()=>{setShowLink(true);setDevicePage(null);setConfirmDevice(null);},false,true)}
     {showLink&&<>
@@ -211,7 +233,7 @@ export default function AuthPreviewScreen(){
     </>}
    </>}
    {profile.profile.providers.includes('EMAIL')&&profile.profile.providers.includes('GOOGLE')&&<>
-    {!showUnlinkGoogle&&action('解除 Google 登入方式',()=>{setPassword('');setShowUnlinkGoogle(true);setDevicePage(null);setConfirmDevice(null);},false,true)}
+    {!showUnlinkGoogle&&!showUnlinkEmail&&action('解除 Google 登入方式',()=>{setPassword('');setShowUnlinkGoogle(true);setDevicePage(null);setConfirmDevice(null);},false,true)}
     {showUnlinkGoogle&&<>
      <Text style={styles.caption}>移除 Google 後，只能使用 Email 登入。原帳號及收藏不變，所有舊登入會被撤銷。請確認你仍可使用 Email 和密碼。</Text>
      {field('保留的 Email 密碼',password,setPassword,{secret:true})}
@@ -219,7 +241,16 @@ export default function AuthPreviewScreen(){
      {action('取消解除連結',()=>{setShowUnlinkGoogle(false);setPassword('');},false,true)}
     </>}
    </>}
-   {!showLink&&!showEmailLink&&!showUnlinkGoogle&&<><Text style={styles.label}>登入裝置</Text>
+   {profile.profile.providers.includes('EMAIL')&&profile.profile.providers.includes('GOOGLE')&&!showUnlinkGoogle&&<>
+    {!showUnlinkEmail&&action('解除 Email 登入方式',()=>{setShowUnlinkEmail(true);setPassword('');setDevicePage(null);setConfirmDevice(null);},false,true)}
+    {showUnlinkEmail&&<>
+     <Text style={styles.caption}>移除 Email 後，原 Email 登入及密碼將失效。請確認你仍可使用原 Google 帳號；原帳號及收藏不變，所有舊登入將被撤銷。</Text>
+     {!emailUnlinkPending&&action('驗證保留的 Google 身分',beginEmailUnlink)}
+     {emailUnlinkPending&&action('確認解除 Email 並登出所有裝置',finishEmailUnlink)}
+     {action('取消解除 Email 連結',cancelEmailUnlink,false,true)}
+    </>}
+   </>}
+   {!showLink&&!showEmailLink&&!showUnlinkGoogle&&!showUnlinkEmail&&<><Text style={styles.label}>登入裝置</Text>
    {action('重新整理裝置清單',()=>loadDevices(),false,true)}
    {devicePage&&<>
     {devicePage.items.length===0&&<Text>本頁沒有裝置。</Text>}
