@@ -21,6 +21,7 @@ const policies=Object.freeze({
   verifyResend:Object.freeze({ip:[10,HOUR],subject:[3,HOUR],global:[120,MINUTE],cooldown:[1,MINUTE]}),
   passwordForgot:Object.freeze({ip:[10,HOUR],subject:[3,HOUR],global:[120,MINUTE],cooldown:[1,MINUTE]}),
   activate:Object.freeze({ip:[20,15*MINUTE],subject:[5,15*MINUTE],global:[120,MINUTE]}),
+  passwordChange:Object.freeze({ip:[20,15*MINUTE],subject:[5,15*MINUTE],global:[120,MINUTE]}),
   passwordReset:Object.freeze({ip:[20,15*MINUTE],subject:[5,15*MINUTE],global:[120,MINUTE]}),
   login:Object.freeze({ip:[40,15*MINUTE],subject:[10,15*MINUTE],global:[180,MINUTE]}),
   refresh:Object.freeze({ip:[120,15*MINUTE],subject:[10,15*MINUTE],global:[600,MINUTE]}),
