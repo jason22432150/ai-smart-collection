@@ -1,6 +1,6 @@
 import type {AccountSessionKey,SessionView} from './auth-client';
 import type {IncomingShareItem} from './share-utils.ts';
-import {extractSharedWebUrls} from './share-utils';
+import {extractSharedWebUrls} from './share-utils.ts';
 import {sameAccountSession} from './account-view.ts';
 export const MAX_SHARE_URLS=20;
 export type ShareReview=Readonly<{session:SessionView;payloadKey:string;urls:readonly string[]}>;
