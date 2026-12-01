@@ -304,3 +304,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-06c1 Mobile 帳號隔離 SQLite
 
 [帳號專屬離線佇列](docs/architecture/auth-06c1-account-storage.md)：HTTPS 來源與 User ID 雙重隔離、保留 Demo，尚未接入 UI／同步。
+
+## AUTH-06c2 Session 綁定與收藏同步基礎
+
+[帳號專屬同步](docs/architecture/auth-06c2-account-sync.md)：逐筆 Session 核對、明確手動同步、舊帳號資料不誤傳；尚未接入 UI。

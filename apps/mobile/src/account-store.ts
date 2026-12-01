@@ -60,6 +60,13 @@ export function createAccountStore(db:AccountSql,scope:AccountScope,normalize:(v
    await prepare();
    return (await db.getAllAsync<{id:string;original_url:string}>("SELECT id,original_url FROM account_outbox WHERE origin=? AND owner_id=? AND state='QUEUED' ORDER BY created_at,id",...args)).map(r=>Object.freeze({id:r.id,originalUrl:r.original_url}));
   },
+  async queuedById(id:string){
+   if(!REQUEST.test(id))throw Error('invalid_request_id');
+   await prepare();
+   const rows=await db.getAllAsync<{id:string;original_url:string;canonical_url:string}>("SELECT id,original_url,canonical_url FROM account_outbox WHERE origin=? AND owner_id=? AND id=? AND state='QUEUED'",...args,id);
+   const r=rows[0];
+   return r?Object.freeze({id:r.id,originalUrl:r.original_url,canonicalUrl:r.canonical_url}):null;
+  },
   async markSynced(id:string,remoteId:string){
    if(!UUID.test(remoteId))throw Error('invalid_remote_id');
    await update(id,"UPDATE account_outbox SET state='SYNCED',remote_id=?,error_message=NULL WHERE origin=? AND owner_id=? AND id=? AND state='QUEUED'",remoteId);
