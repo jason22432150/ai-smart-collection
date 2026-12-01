@@ -400,3 +400,55 @@ test('Email unlink non-pending rejection or uncertain result clears pair without
   await assert.rejects(m.completeEmailUnlink(owner),/invalid/);assert.equal(f.calls.filter(c=>c.path==='auth/unlink/email/complete').length,1);
  }
 });
+
+function changePasswordFixture(providers=['EMAIL']){
+ let raw=null,mode='success',calls=[];
+ const issued=tokens(),old='fixture password old',next='fixture password new';
+ const store={read:async()=>raw,write:async v=>{raw=v;},clear:async()=>{raw=null;}};
+ const json=(v,status=200)=>new Response(JSON.stringify(v),{status});
+ const http=async(url,opts)=>{
+  const path=url.split('/api/v1/')[1],body=opts.body?JSON.parse(opts.body):undefined;calls.push({path,body});
+  if(path==='auth/login')return json(issued);
+  assert.equal(opts.headers.Authorization,'Bearer '+issued.accessToken);assert.equal(opts.credentials,'omit');
+  if(path==='me')return json({data:{userId:owner,username:'fixture',email:'user@example.test',providers}});
+  if(path==='auth/password/change'){
+   assert.deepEqual(body,{currentPassword:old,newPassword:next});
+   if(mode==='invalid')return json({},401);
+   if(mode==='offline')throw Error('offline');
+   return json({accepted:true,requiresLogin:mode==='success'});
+  }
+  throw Error('unexpected path');
+ };
+ const manager=createSessionManager(createAuthClient(origin,{http}),store,()=>start);
+ return {manager,calls,old,next,get raw(){return raw;},set mode(v){mode=v;}};
+}
+test('password change requires Email identity, owner, distinct nonempty passwords; success revokes local pair',async()=>{
+ const denied=changePasswordFixture(['GOOGLE']);await denied.manager.signIn('user@example.test','password');
+ await assert.rejects(denied.manager.changePassword(owner,denied.old,denied.next),/invalid/);
+ assert.equal(denied.calls.filter(c=>c.path==='auth/password/change').length,0);
+ for(const providers of [['EMAIL'],['EMAIL','GOOGLE']]){
+  const f=changePasswordFixture(providers),m=f.manager;await m.signIn('user@example.test','password');
+  await assert.rejects(m.changePassword(randomUUID(),f.old,f.next),/signed_out/);
+  await assert.rejects(m.changePassword(owner,f.old,f.old),/invalid/);
+  await assert.rejects(m.changePassword(owner,'',f.next),/invalid/);
+  assert.equal(f.calls.filter(c=>c.path==='auth/password/change').length,0);
+  f.mode='invalid';await assert.rejects(m.changePassword(owner,f.old,f.next),/invalid/);assert.ok(f.raw);
+  f.mode='success';await m.changePassword(owner,f.old,f.next);assert.equal(f.raw,null);assert.equal(m.snapshot(),null);
+  await assert.rejects(m.changePassword(owner,f.old,f.next),/signed_out/);
+  assert.equal(f.calls.filter(c=>c.path==='auth/password/change').length,2);
+ }
+});
+test('password change ambiguous response or missing requiresLogin clears local credentials and never replays',async()=>{
+ for(const mode of ['offline','malformed']){
+  const f=changePasswordFixture(),m=f.manager;await m.signIn('user@example.test','password');f.mode=mode;
+  await assert.rejects(m.changePassword(owner,f.old,f.next),/unavailable/);assert.equal(f.raw,null);
+  await assert.rejects(m.changePassword(owner,f.old,f.next),/signed_out/);
+  assert.equal(f.calls.filter(c=>c.path==='auth/password/change').length,1);
+ }
+});
+test('password change cannot race an outstanding account link or unlink',async()=>{
+ const g=linkFixture(),m=g.manager();await m.signIn('user@example.test','fixture password');await m.beginGoogleLink(owner,'fixture password',entropy);
+ await assert.rejects(m.changePassword(owner,'old password fixture','new password fixture'),/session_exists/);
+ const e=unlinkEmailFixture(),n=e.manager();await n.signIn('user@example.test','password');await n.beginEmailUnlink(owner,entropy);
+ await assert.rejects(n.changePassword(owner,'old password fixture','new password fixture'),/session_exists/);
+});

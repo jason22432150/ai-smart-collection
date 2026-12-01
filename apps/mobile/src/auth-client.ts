@@ -123,6 +123,11 @@ export function createAuthClient(baseUrl:string,{http=fetch,allowLoopback=false,
    const v=object(await call('auth/unlink/email/complete',{state,clientBinding},p.accessToken,true));
    if(v.userId!==p.userId||v.provider!=='EMAIL'||v.requiresLogin!==true)return fail('unavailable');
   },
+  changePassword:async(p:TokenPair,currentPassword:string,newPassword:string)=>{
+   if(!currentPassword||!newPassword||currentPassword.length>512||newPassword.length>512||currentPassword===newPassword)return fail('invalid');
+   const v=object(await call('auth/password/change',{currentPassword,newPassword},p.accessToken));
+   if(v.accepted!==true||v.requiresLogin!==true)return fail('unavailable');
+  },
   requestInvitation:(email:string,invitationToken:string)=>accepted('auth/invite/email/request',{email,invitationToken}),
   activateInvitation:async(email:string,invitationToken:string,verificationToken:string,username:string,password:string)=>{const v=object(await call('auth/invite/email/activate',{email,invitationToken,verificationToken,username,password}));if(!uuid(v.userId)||typeof v.email!=='string'||v.requiresVerification!==false)return fail('unavailable');},
   forgotPassword:(email:string)=>accepted('auth/password/forgot',{email}),
@@ -345,6 +350,17 @@ export function createSessionManager(client:AuthClient,store:CredentialStore,now
   }),
   cancelEmailUnlink:()=>serial(async()=>{emailUnlink=null;}),
   emailUnlinkPending:()=>emailUnlink&&emailUnlink.expiresAt>now()&&current?.sessionId===emailUnlink.sessionId?Object.freeze({expiresAt:new Date(emailUnlink.expiresAt).toISOString()}):null,
+  changePassword:(expectedUserId:string,currentPassword:string,newPassword:string)=>serial(async()=>{
+   const p=await activePair(expectedUserId);
+   if(!view?.profile.providers.includes('EMAIL')||!currentPassword||!newPassword||currentPassword.length>512||newPassword.length>512||currentPassword===newPassword)return fail('invalid');
+   try{await client.changePassword(p,currentPassword,newPassword);}
+   catch(e){
+    if(e instanceof AuthClientError&&e.kind==='invalid')throw e;
+    // The server may already have committed the change. Never replay.
+    await clear();throw e;
+   }
+   await clear();
+  }),
   devices:(expectedUserId:string,after:string|null=null)=>serial(async()=>{
    const p=await activePair(expectedUserId);
    return client.devices(p,after);
