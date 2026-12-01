@@ -8,7 +8,7 @@
     "apps/mobile"
   ],
   "scripts": {
-    "test:unit": "node --experimental-strip-types --test tests/url.test.cjs tests/share.test.mjs tests/sync-queue.test.mjs tests/demo-policy.test.cjs tests/auth-session.unit.test.cjs tests/auth-mobile-client.test.mjs tests/account-store.test.mjs tests/account-sync.test.mjs tests/account-view.test.mjs",
+    "test:unit": "node --experimental-strip-types --test tests/url.test.cjs tests/share.test.mjs tests/sync-queue.test.mjs tests/demo-policy.test.cjs tests/auth-session.unit.test.cjs tests/auth-mobile-client.test.mjs tests/account-store.test.mjs tests/account-sync.test.mjs tests/account-view.test.mjs tests/account-share.test.mjs",
     "check:structure": "node scripts/check-structure.cjs",
     "check:security": "node scripts/check-security.cjs",
     "check:docker": "node scripts/check-docker-lockfile.cjs",

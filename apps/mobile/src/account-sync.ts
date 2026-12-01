@@ -13,6 +13,13 @@ export function createAccountCollection(manager:Manager,openStore:OpenStore){
  }
  return Object.freeze({
   queue:(expected:AccountSessionKey,url:string)=>manager.accountLocal(expected,async(origin,session)=>(await scoped(origin,session)).queue(url)),
+  queueMany:(expected:AccountSessionKey,urls:readonly string[])=>manager.accountLocal(expected,async(origin,session)=>{
+   if(!Array.isArray(urls)||urls.length<1||urls.length>20)throw Error('invalid_share_count');
+   const s=await scoped(origin,session);
+   // Keep all writes in one manager operation; a failure may leave a durable prefix.
+   // Callers retain the payload and retry only after explicit confirmation.
+   for(const url of urls)await s.queue(url);
+  }),
   list:(expected:AccountSessionKey)=>manager.accountLocal(expected,async(origin,session)=>(await scoped(origin,session)).list()),
   sync:async(expected:AccountSessionKey)=>{
    if(syncing)throw Error('account_sync_busy');
