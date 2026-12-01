@@ -308,3 +308,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-06c2 Session 綁定與收藏同步基礎
 
 [帳號專屬同步](docs/architecture/auth-06c2-account-sync.md)：逐筆 Session 核對、明確手動同步、舊帳號資料不誤傳；尚未接入 UI。
+
+## AUTH-06c3 Mobile 帳號收藏介面
+
+[本機收藏介面](docs/architecture/auth-06c3-account-collection-ui.md)：登入後本機列表、手動保存與同步、原始網址跳轉；尚未下載其他裝置收藏或接入正式分享。
