@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {Linking,Platform,Pressable,ScrollView,StyleSheet,Text,TextInput,View} from 'react-native';
 import {getRandomBytesAsync} from 'expo-crypto';
 import {AuthClientError,createAuthClient,createSessionManager,launchGoogleBrowser} from './auth-client';
-import type {SessionView} from './auth-client';
+import type {DevicePage,DeviceSession,SessionView} from './auth-client';
 import {nativeCredentialStore} from './auth-secure-store';
 import {authPreviewOrigin} from './auth-preview';
 type Mode='login'|'invite'|'forgot'|'reset'|'google';
@@ -32,6 +32,8 @@ export default function AuthPreviewScreen(){
  const [profile,setProfile]=useState<SessionView|null>(null);
  const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[invite,setInvite]=useState(''),[proof,setProof]=useState(''),[username,setUsername]=useState('');
  const [googlePending,setGooglePending]=useState(false);
+ const [devicePage,setDevicePage]=useState<DevicePage|null>(null);
+ const [confirmDevice,setConfirmDevice]=useState<DeviceSession|null>(null);
  const [message,setMessage]=useState(''),[busy,setBusy]=useState(false);
  const running=useRef(false);
  const mounted=useRef(false);
@@ -43,7 +45,7 @@ export default function AuthPreviewScreen(){
  }
  function showSession(v:SessionView|null){
   if(!mounted.current)return;
-  setProfile(v);setStage(v?'signedIn':'anonymous');
+  setDevicePage(null);setConfirmDevice(null);setProfile(v);setStage(v?'signedIn':'anonymous');
   if(v){setGooglePending(false);setInvite('');}else{const pending=!!getRuntime().manager.googlePending();setGooglePending(pending);if(pending)setMode('google');}
  }
  const restore=()=>run(async()=>{showSession(await getRuntime().manager.restore());},()=>{setProfile(null);setStage('recovery');});
@@ -75,6 +77,25 @@ export default function AuthPreviewScreen(){
  const cancelGoogle=()=>run(async()=>{
   await getRuntime().manager.cancelGoogleSignIn();setGooglePending(false);setInvite('');setMode('login');setMessage('已取消本次 Google 登入。');
  });
+ function deviceFailure(e:unknown){
+  setDevicePage(null);setConfirmDevice(null);
+  if(e instanceof AuthClientError&&(e.kind==='signed_out'||e.kind==='invalid'||e.kind==='storage')||!runtime?.manager.snapshot()){
+   setProfile(null);setStage('recovery');
+  }
+ }
+ const loadDevices=(after:string|null=null)=>run(async()=>{
+  if(!profile)return;
+  const owner=profile.userId;setConfirmDevice(null);
+  const page=await getRuntime().manager.devices(owner,after);
+  if(mounted.current)setDevicePage(page);
+ },deviceFailure);
+ const revokeDevice=()=>run(async()=>{
+  if(!profile||!confirmDevice||confirmDevice.current)return;
+  const owner=profile.userId,family=confirmDevice.familyId;
+  setConfirmDevice(null);setDevicePage(null);
+  await getRuntime().manager.revokeDevice(owner,family);
+  if(mounted.current)setMessage('已接受遠端登出請求，請重新整理裝置清單確認。');
+ },e=>{deviceFailure(e);if(mounted.current)setMessage('無法確認遠端登出結果；請重新確認登入及裝置清單，不會自動重送。');});
  const requestInvite=()=>run(async()=>{
   await getRuntime().client.requestInvitation(email.trim(),invite.trim());
   if(mounted.current)setMessage('已接受寄送請求，請查看信箱。');
@@ -105,7 +126,25 @@ export default function AuthPreviewScreen(){
   <Text style={styles.caption}>伺服器：{authPreviewOrigin}</Text>
   {stage==='checking'&&<Text>正在確認登入狀態…</Text>}
   {stage==='recovery'&&<>{action('重新確認登入狀態',restore)}{action('清除本機登入並嘗試遠端登出',logout,false,true)}</>}
-  {stage==='signedIn'&&profile&&<><Text style={styles.label}>已登入：{profile.profile.username}</Text><Text>{profile.profile.email??'未設定 Email'}</Text><Text>登入方式：{profile.profile.providers.join(' / ')}</Text>{action('重新確認登入狀態',restore,false,true)}{action('登出',logout)}</>}
+  {stage==='signedIn'&&profile&&<><Text style={styles.label}>已登入：{profile.profile.username}</Text><Text>{profile.profile.email??'未設定 Email'}</Text><Text>登入方式：{profile.profile.providers.join(' / ')}</Text>{action('重新確認登入狀態',restore,false,true)}
+   <Text style={styles.label}>登入裝置</Text>
+   {action('重新整理裝置清單',()=>loadDevices(),false,true)}
+   {devicePage&&<>
+    {devicePage.items.length===0&&<Text>本頁沒有裝置。</Text>}
+    {devicePage.items.map(d=><View key={d.familyId} style={styles.field}>
+     <Text style={styles.label}>{d.deviceLabel||'未命名裝置'}{d.current?'（目前裝置）':''}</Text>
+     <Text style={styles.caption}>最後更新：{new Date(d.lastRefreshAt).toLocaleString()}</Text>
+     <Text style={styles.caption}>有效期限：{new Date(d.expiresAt).toLocaleString()}</Text>
+     {!d.current&&action('遠端登出此裝置',()=>setConfirmDevice(d),false,true)}
+    </View>)}
+    {devicePage.nextCursor&&action('下一頁',()=>loadDevices(devicePage.nextCursor),false,true)}
+    {action('關閉裝置清單',()=>{setDevicePage(null);setConfirmDevice(null);},false,true)}
+   </>}
+   {confirmDevice&&<View style={styles.field}>
+    <Text>確定登出「{confirmDevice.deviceLabel||'未命名裝置'}」？該裝置將需要重新登入。</Text>
+    {action('確認遠端登出',revokeDevice)}{action('取消',()=>setConfirmDevice(null),false,true)}
+   </View>}
+   {action('登出',logout)}</>}
   {stage==='anonymous'&&<>
    {mode!=='reset'&&mode!=='google'&&field('Email',email,setEmail,{mail:true,max:254})}
    {mode==='login'&&<>{field('密碼',password,setPassword,{secret:true})}{action('登入',signIn,!email.trim()||!password)}{action('使用 Google 登入',()=>changeMode('google'),false,true)}{action('持有邀請碼，啟用帳號',()=>changeMode('invite'),false,true)}{action('忘記密碼',()=>changeMode('forgot'),false,true)}{action('已有密碼重設碼',()=>changeMode('reset'),false,true)}</>}

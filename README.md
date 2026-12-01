@@ -272,3 +272,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-06b3b Mobile Google 登入測試介面
 
 [原生 Google 登入預覽](docs/architecture/auth-06b3b-google-ui.md)：系統瀏覽器、Expo Crypto 安全亂數、固定 App 回呼及手動完成授權；私人邀請制，仍待實際 Google 與真機驗收。
+
+## AUTH-06b4a Mobile 裝置管理
+
+[登入裝置管理預覽](docs/architecture/auth-06b4a-device-ui.md)：分頁、目前裝置辨識及確認後遠端登出，沿用私人登入測試模式。

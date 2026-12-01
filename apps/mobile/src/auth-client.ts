@@ -2,6 +2,8 @@
 export type TokenPair=Readonly<{userId:string;sessionId:string;refreshFamilyId:string;accessToken:string;refreshToken:string;expiresAt:string;accessExpiresAt:string;confirmBy:string}>;
 export type Profile=Readonly<{userId:string;username:string;email:string|null;providers:readonly ('EMAIL'|'GOOGLE')[]}>;
 export type SessionView=Readonly<{userId:string;sessionId:string;profile:Profile;accessExpiresAt:string}>;
+export type DeviceSession=Readonly<{familyId:string;deviceLabel:string|null;createdAt:string;lastRefreshAt:string;expiresAt:string;current:boolean}>;
+export type DevicePage=Readonly<{items:readonly DeviceSession[];nextCursor:string|null}>;
 export interface CredentialStore {read():Promise<string|null>;write(value:string):Promise<void>;clear():Promise<void>}
 type ErrorKind='pending'|'invalid'|'unavailable'|'storage'|'configuration'|'signed_out'|'session_exists';
 export class AuthClientError extends Error {
@@ -21,6 +23,18 @@ function profile(value:unknown,owner:string):Profile {
  const v=object(object(value).data);
  if(v.userId!==owner||typeof v.username!=='string'||!v.username||v.username.length>40||(v.email!==null&&typeof v.email!=='string')||!Array.isArray(v.providers)||v.providers.length<1||v.providers.length>2||v.providers.some(p=>p!=='EMAIL'&&p!=='GOOGLE')||new Set(v.providers).size!==v.providers.length)return fail('unavailable');
  return Object.freeze({userId:owner,username:v.username,email:v.email as string|null,providers:Object.freeze([...v.providers]) as Profile['providers']});
+}
+function devicePage(value:unknown,p:TokenPair,after:string|null,limit:number):DevicePage{
+ const v=object(value);
+ if(!Array.isArray(v.items)||v.items.length>limit||(v.nextCursor!==null&&!uuid(v.nextCursor)))return fail('unavailable');
+ const items:DeviceSession[]=[];const seen=new Set<string>();
+ for(const raw of v.items){
+  const d=object(raw);
+  if(!uuid(d.familyId)||seen.has(d.familyId)||d.familyId===after||(d.deviceLabel!==null&&(typeof d.deviceLabel!=='string'||d.deviceLabel.length>128))||!date(d.createdAt)||!date(d.lastRefreshAt)||!date(d.expiresAt)||typeof d.current!=='boolean'||d.current!==(d.familyId===p.refreshFamilyId))return fail('unavailable');
+  seen.add(d.familyId);items.push(Object.freeze({familyId:d.familyId,deviceLabel:d.deviceLabel as string|null,createdAt:d.createdAt,lastRefreshAt:d.lastRefreshAt,expiresAt:d.expiresAt,current:d.current}));
+ }
+ if(v.nextCursor!==null&&(items.length!==limit||v.nextCursor!==items[items.length-1]?.familyId))return fail('unavailable');
+ return Object.freeze({items:Object.freeze(items),nextCursor:v.nextCursor as string|null});
 }
 export function authOrigin(value:string,allowLoopback=false):string {
  let u:URL;
@@ -72,6 +86,14 @@ export function createAuthClient(baseUrl:string,{http=fetch,allowLoopback=false,
   resetPassword:(resetToken:string,password:string)=>accepted('auth/password/reset',{resetToken,password}),
   login:async(email:string,password:string,deviceLabel?:string)=>pair(await call('auth/login',{email,password,...(deviceLabel===undefined?{}:{deviceLabel})})),
   refresh:async(refreshToken:string)=>pair(await call('auth/refresh',{refreshToken})),
+  devices:async(p:TokenPair,after:string|null=null,limit=20)=>{
+   if(!Number.isInteger(limit)||limit<1||limit>100||(after!==null&&!uuid(after)))return fail('configuration');
+   return devicePage(await call('auth/sessions?limit='+limit+(after===null?'':'&after='+encodeURIComponent(after)),undefined,p.accessToken),p,after,limit);
+  },
+  revokeDevice:async(p:TokenPair,familyId:string)=>{
+   if(!uuid(familyId)||familyId===p.refreshFamilyId)return fail('invalid');
+   const v=object(await call('auth/sessions/revoke',{familyId},p.accessToken));if(v.accepted!==true)return fail('unavailable');
+  },
   me:async(p:TokenPair)=>profile(await call('me',undefined,p.accessToken),p.userId),
   logout:async(p:TokenPair)=>{const v=object(await call('auth/logout',{},p.accessToken));if(v.accepted!==true)return fail('unavailable');}
  });
@@ -117,6 +139,15 @@ export function createSessionManager(client:AuthClient,store:CredentialStore,now
   if(Date.parse(p.accessExpiresAt)<=now()+30000)return rotate(p);
   return confirm(p);
  }
+ async function activePair(expectedUserId?:string):Promise<TokenPair>{
+  if(!current||!view)return fail('signed_out');
+  if(expectedUserId!==undefined&&current.userId!==expectedUserId)return fail('signed_out');
+  if(Date.parse(current.expiresAt)<=now()){await clear();return fail('signed_out');}
+  if(Date.parse(current.accessExpiresAt)<=now()+30000)await rotate(current);
+  const p=current as TokenPair|null;
+  if(!p||(expectedUserId!==undefined&&p.userId!==expectedUserId))return fail('signed_out');
+  return p;
+ }
  return Object.freeze({
   restore:()=>serial(restoreInternal),
   signIn:(email:string,password:string,deviceLabel?:string)=>serial(async()=>{
@@ -147,11 +178,16 @@ export function createSessionManager(client:AuthClient,store:CredentialStore,now
   }),
   cancelGoogleSignIn:()=>serial(async()=>{google=null;}),
   googlePending:()=>google&&Date.parse(google.expiresAt)>now()?Object.freeze({expiresAt:google.expiresAt}):null,
+  devices:(expectedUserId:string,after:string|null=null)=>serial(async()=>{
+   const p=await activePair(expectedUserId);
+   return client.devices(p,after);
+  }),
+  revokeDevice:(expectedUserId:string,familyId:string)=>serial(async()=>{
+   const p=await activePair(expectedUserId);
+   await client.revokeDevice(p,familyId);
+  }),
   credential:()=>serial(async()=>{
-   if(!current||!view)return fail('signed_out');
-   if(Date.parse(current.expiresAt)<=now()){await clear();return fail('signed_out');}
-   if(Date.parse(current.accessExpiresAt)<=now()+30000)await rotate(current);
-   const p=current as TokenPair|null;if(!p)return fail('signed_out');
+   const p=await activePair();
    return Object.freeze({userId:p.userId,sessionId:p.sessionId,accessToken:p.accessToken});
   }),
   logout:()=>serial(async()=>{
