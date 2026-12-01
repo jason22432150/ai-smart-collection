@@ -300,3 +300,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-06b4c3b Mobile 密碼管理
 
 [登入後修改密碼預覽](docs/architecture/auth-06b4c3b-password-change-ui.md)：原密碼、新密碼確認、所有舊 Session 撤銷及重新登入。
+
+## AUTH-06c1 Mobile 帳號隔離 SQLite
+
+[帳號專屬離線佇列](docs/architecture/auth-06c1-account-storage.md)：HTTPS 來源與 User ID 雙重隔離、保留 Demo，尚未接入 UI／同步。
