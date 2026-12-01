@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {authOrigin,createAuthClient,createSessionManager,googleBinding} from '../apps/mobile/src/auth-client.ts';
+import {authOrigin,createAuthClient,createSessionManager,googleBinding,launchGoogleBrowser} from '../apps/mobile/src/auth-client.ts';
 const origin='https://example.test',start=Date.parse('2026-01-01T00:00:00Z'),owner=randomUUID(),family=randomUUID();
 function tokens(n=1){return {userId:owner,sessionId:randomUUID(),refreshFamilyId:family,accessToken:'eyJ.test.sig'+n,refreshToken:String(n).repeat(43),expiresAt:new Date(start+86400000).toISOString(),accessExpiresAt:new Date(start+900000*n).toISOString(),confirmBy:new Date(start+300000).toISOString()};}
 function fixture(){
@@ -151,4 +151,14 @@ test('Google browser allowlist rejects wrong provider, callback, duplicate state
   const f=googleFixture(),m=f.manager();const u=new URL(f.authUrl);mutate(u);f.beginOverride={authorizationUrl:u.href};
   await assert.rejects(m.beginGoogleSignIn(entropy),/unavailable/);assert.equal(m.googlePending(),null);
  }
+});
+
+test('system browser launch failure cancels pending attempt and never redeems',async()=>{
+ const f=googleFixture(),m=f.manager();await assert.rejects(launchGoogleBrowser(m,entropy,async url=>{assert.equal(url,f.authUrl.href);throw Error('private browser error');},invite),/unavailable/);
+ assert.equal(m.googlePending(),null);assert.equal(f.calls.filter(x=>x.route==='auth/google/complete').length,0);
+ await launchGoogleBrowser(m,entropy,async url=>assert.equal(url,f.authUrl.href));assert.ok(m.googlePending());assert.equal(f.calls.filter(x=>x.route==='auth/google/complete').length,0);
+});
+test('expired Google attempt does not block later Email login',async()=>{
+ const f=googleFixture(),m=f.manager();await m.beginGoogleSignIn(entropy);f.time=start+300001;
+ await assert.rejects(m.signIn('user@example.test','fixture password'),/unavailable/);assert.ok(f.calls.some(x=>x.route==='auth/login'));assert.equal(m.googlePending(),null);
 });

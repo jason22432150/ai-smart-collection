@@ -120,6 +120,7 @@ export function createSessionManager(client:AuthClient,store:CredentialStore,now
  return Object.freeze({
   restore:()=>serial(restoreInternal),
   signIn:(email:string,password:string,deviceLabel?:string)=>serial(async()=>{
+   if(google&&Date.parse(google.expiresAt)<=now())google=null;
    if(google||current||await load())return fail('session_exists');
    const p=await client.login(email,password,deviceLabel);
    await persist(p);return confirm(p);
@@ -163,4 +164,10 @@ export function createSessionManager(client:AuthClient,store:CredentialStore,now
   }),
   snapshot:()=>view
  });
+}
+
+/** Browser launch is not proof of authentication; redeem explicitly. */
+export async function launchGoogleBrowser(manager:ReturnType<typeof createSessionManager>,secureBytes:()=>Promise<Uint8Array>,openUrl:(url:string)=>Promise<unknown>,invitationToken?:string){
+ const attempt=await manager.beginGoogleSignIn(secureBytes,invitationToken);
+ try{await openUrl(attempt.authorizationUrl);}catch{await manager.cancelGoogleSignIn();return fail('unavailable');}
 }
