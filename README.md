@@ -276,3 +276,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-06b4a Mobile 裝置管理
 
 [登入裝置管理預覽](docs/architecture/auth-06b4a-device-ui.md)：分頁、目前裝置辨識及確認後遠端登出，沿用私人登入測試模式。
+
+## AUTH-06b4b1 Mobile 新增 Google 登入方式
+
+[Google 帳號連結預覽](docs/architecture/auth-06b4b1-google-link-ui.md)：Email 密碼重新驗證、獨立 OAuth Relay、連結後重新登入，正式部署仍關閉。

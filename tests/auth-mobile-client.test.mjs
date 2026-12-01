@@ -193,3 +193,54 @@ test('device pagination and refresh preserve family scope',async()=>{
  assert.equal((await m.devices(owner,cursor)).items[0].current,true);
  assert.ok(f.events.includes('auth/sessions?limit=20&after='+cursor));assert.equal(f.events.filter(x=>x==='auth/refresh').length,1);
 });
+
+function linkFixture(){
+ let raw=null,time=start,mode='pending',calls=[],wrongRedirect=false,wrongOwner=false,providers=['EMAIL'];
+ const issued=tokens(),grant=googleBinding(new Uint8Array(32).fill(61));
+ const store={read:async()=>raw,write:async v=>{raw=v;},clear:async()=>{raw=null;}};
+ const json=(v,status=200)=>new Response(JSON.stringify(v),{status});
+ const http=async(url,opts)=>{
+  const path=url.split('/api/v1/')[1],body=opts.body?JSON.parse(opts.body):undefined;
+  calls.push({path,body});assert.equal(opts.credentials,'omit');
+  if(path==='auth/login')return json(issued);
+  assert.equal(opts.headers.Authorization,'Bearer '+issued.accessToken);
+  if(path==='me')return json({data:{userId:owner,username:'fixture',email:'user@example.test',providers}});
+  if(path==='auth/link/google/reauth'){assert.deepEqual(body,{password:'fixture password'});return json({grant,expiresAt:new Date(start+300000).toISOString()});}
+  if(path==='auth/link/google/begin'){assert.deepEqual(body,{grant,clientBinding:binding});const u=new URL('https://accounts.google.com/o/oauth2/v2/auth');for(const [k,v] of Object.entries({state,nonce,code_challenge:challenge,code_challenge_method:'S256',response_type:'code',redirect_uri:origin+(wrongRedirect?'/api/v1/auth/google/callback':'/api/v1/auth/link/google/callback'),client_id:'fixture.apps.googleusercontent.com'}))u.searchParams.set(k,v);return json({authorizationUrl:u.href,expiresAt:new Date(start+300000).toISOString()});}
+  if(path==='auth/link/google/complete'){assert.deepEqual(body,{grant,state,clientBinding:binding});if(mode==='pending')return json({},409);if(mode==='offline')throw Error('private failure');return json({userId:wrongOwner?randomUUID():owner,provider:'GOOGLE',requiresLogin:true});}
+  if(path==='auth/logout')return json({accepted:true});
+  throw Error('unexpected path');
+ };
+ const manager=()=>createSessionManager(createAuthClient(origin,{http}),store,()=>time);
+ return {manager,calls,get raw(){return raw;},set time(v){time=v;},set mode(v){mode=v;},set wrongRedirect(v){wrongRedirect=v;},set wrongOwner(v){wrongOwner=v;},set providers(v){providers=v;}};
+}
+test('Google link uses explicit purpose and session, retains pending only on 409, clears local pair on success',async()=>{
+ const f=linkFixture(),m=f.manager();await m.signIn('user@example.test','fixture password');
+ await assert.rejects(m.beginGoogleLink(randomUUID(),'fixture password',entropy),/signed_out/);
+ const a=await m.beginGoogleLink(owner,'fixture password',entropy);
+ assert.equal(a.grant,undefined);assert.equal(a.clientBinding,undefined);assert.ok(m.googleLinkPending());
+ await assert.rejects(m.credential(),/session_exists/);
+ await assert.rejects(m.completeGoogleLink(randomUUID()),/invalid/);assert.ok(m.googleLinkPending());
+ await assert.rejects(m.completeGoogleLink(owner),/pending/);assert.ok(m.googleLinkPending());assert.ok(f.raw);
+ f.mode='success';await m.completeGoogleLink(owner);assert.equal(f.raw,null);assert.equal(m.snapshot(),null);assert.equal(m.googleLinkPending(),null);
+ await assert.rejects(m.completeGoogleLink(owner),/invalid/);assert.equal(f.calls.filter(c=>c.path==='auth/link/google/complete').length,2);
+});
+test('Google link rejects login callback, wrong retained provider, expiry, cancellation and restart',async()=>{
+ const f=linkFixture(),m=f.manager();await m.signIn('user@example.test','fixture password');
+ f.wrongRedirect=true;await assert.rejects(m.beginGoogleLink(owner,'fixture password',entropy),/unavailable/);assert.equal(m.googleLinkPending(),null);
+ f.wrongRedirect=false;await m.beginGoogleLink(owner,'fixture password',entropy);
+ await assert.rejects(f.manager().completeGoogleLink(owner),/invalid/);
+ await m.cancelGoogleLink();await assert.rejects(m.completeGoogleLink(owner),/invalid/);
+ await m.beginGoogleLink(owner,'fixture password',entropy);f.time=start+300001;
+ await assert.rejects(m.completeGoogleLink(owner),/invalid/);assert.ok(f.raw);assert.ok(await m.credential());
+ f.time=start;f.providers=['EMAIL','GOOGLE'];await m.restore();await assert.rejects(m.beginGoogleLink(owner,'fixture password',entropy),/invalid/);
+ assert.equal(f.calls.filter(c=>c.path==='auth/link/google/complete').length,0);
+});
+test('Google link ambiguous or invalid success response clears pair and never replays',async()=>{
+ for(const kind of ['offline','wrong-owner']){
+  const f=linkFixture(),m=f.manager();await m.signIn('user@example.test','fixture password');await m.beginGoogleLink(owner,'fixture password',entropy);
+  if(kind==='offline')f.mode='offline';else{f.mode='success';f.wrongOwner=true;}
+  await assert.rejects(m.completeGoogleLink(owner),/unavailable/);assert.equal(f.raw,null);assert.equal(m.googleLinkPending(),null);
+  await assert.rejects(m.completeGoogleLink(owner),/invalid/);assert.equal(f.calls.filter(c=>c.path==='auth/link/google/complete').length,1);
+ }
+});

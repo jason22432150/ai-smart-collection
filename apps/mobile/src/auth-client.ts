@@ -51,13 +51,13 @@ export function googleBinding(bytes:Uint8Array):string{
  for(const b of bytes){acc=(acc<<8)|b;bits+=8;while(bits>=6){bits-=6;out+=alphabet[(acc>>>bits)&63];}acc&=(1<<bits)-1;}
  if(bits)out+=alphabet[(acc<<(6-bits))&63];return out;
 }
-function googleAttempt(value:unknown,origin:string){
+function googleAttempt(value:unknown,origin:string,callback='/api/v1/auth/google/callback'){
  const v=object(value);if(typeof v.authorizationUrl!=='string'||v.authorizationUrl.length>8192||!date(v.expiresAt))return fail('unavailable');
  let u:URL;try{u=new URL(v.authorizationUrl);}catch{return fail('unavailable');}
  if(u.origin!=='https://accounts.google.com'||u.pathname!=='/o/oauth2/v2/auth'||u.username||u.password||u.hash)return fail('unavailable');
  const one=(key:string)=>{const a=u.searchParams.getAll(key);return a.length===1?a[0]:null;};
  const state=one('state');
- if(!opaque32(state)||!opaque32(one('nonce'))||!opaque32(one('code_challenge'))||one('code_challenge_method')!=='S256'||one('response_type')!=='code'||one('redirect_uri')!==origin+'/api/v1/auth/google/callback'||!one('client_id'))return fail('unavailable');
+ if(!opaque32(state)||!opaque32(one('nonce'))||!opaque32(one('code_challenge'))||one('code_challenge_method')!=='S256'||one('response_type')!=='code'||one('redirect_uri')!==origin+callback||!one('client_id'))return fail('unavailable');
  return Object.freeze({authorizationUrl:u.href,state,expiresAt:v.expiresAt});
 }
 export function createAuthClient(baseUrl:string,{http=fetch,allowLoopback=false,timeoutMs=15000}:{http?:typeof fetch;allowLoopback?:boolean;timeoutMs?:number}={}){
@@ -80,6 +80,21 @@ export function createAuthClient(baseUrl:string,{http=fetch,allowLoopback=false,
  return Object.freeze({origin,
   googleBegin:async(clientBinding:string)=>{if(!opaque32(clientBinding))return fail('configuration');return googleAttempt(await call('auth/google/begin',{clientBinding}),origin);},
   googleComplete:async(state:string,clientBinding:string,invitationToken?:string)=>{if(!opaque32(state)||!opaque32(clientBinding)||(invitationToken!==undefined&&!opaque32(invitationToken)))return fail('configuration');return pair(await call('auth/google/complete',{state,clientBinding,...(invitationToken===undefined?{}:{invitationToken})},undefined,true));},
+  googleLinkReauth:async(p:TokenPair,password:string)=>{
+   if(!password||password.length>512)return fail('invalid');
+   const v=object(await call('auth/link/google/reauth',{password},p.accessToken));
+   if(!opaque32(v.grant)||!date(v.expiresAt))return fail('unavailable');
+   return Object.freeze({grant:v.grant,expiresAt:v.expiresAt});
+  },
+  googleLinkBegin:async(p:TokenPair,grant:string,clientBinding:string)=>{
+   if(!opaque32(grant)||!opaque32(clientBinding))return fail('configuration');
+   return googleAttempt(await call('auth/link/google/begin',{grant,clientBinding},p.accessToken),origin,'/api/v1/auth/link/google/callback');
+  },
+  googleLinkComplete:async(p:TokenPair,grant:string,state:string,clientBinding:string)=>{
+   if(!opaque32(grant)||!opaque32(state)||!opaque32(clientBinding))return fail('configuration');
+   const v=object(await call('auth/link/google/complete',{grant,state,clientBinding},p.accessToken,true));
+   if(v.userId!==p.userId||v.provider!=='GOOGLE'||v.requiresLogin!==true)return fail('unavailable');
+  },
   requestInvitation:(email:string,invitationToken:string)=>accepted('auth/invite/email/request',{email,invitationToken}),
   activateInvitation:async(email:string,invitationToken:string,verificationToken:string,username:string,password:string)=>{const v=object(await call('auth/invite/email/activate',{email,invitationToken,verificationToken,username,password}));if(!uuid(v.userId)||typeof v.email!=='string'||v.requiresVerification!==false)return fail('unavailable');},
   forgotPassword:(email:string)=>accepted('auth/password/forgot',{email}),
@@ -103,10 +118,11 @@ export type AuthClient=ReturnType<typeof createAuthClient>;
 export function createSessionManager(client:AuthClient,store:CredentialStore,now:()=>number=Date.now){
  let current:TokenPair|null=null,view:SessionView|null=null;
  let google:Readonly<{state:string;clientBinding:string;expiresAt:string;invitationToken?:string}>|null=null;
+ let link:Readonly<{userId:string;sessionId:string;grant:string;state:string;clientBinding:string;expiresAt:number}>|null=null;
  let tail:Promise<unknown>=Promise.resolve();
  function serial<T>(fn:()=>Promise<T>):Promise<T>{const next=tail.then(fn,fn);tail=next.then(()=>{},()=>{});return next;}
  async function storage<T>(fn:()=>Promise<T>):Promise<T>{try{return await fn();}catch{return fail('storage');}}
- async function clear(){current=null;view=null;await storage(()=>store.clear());}
+ async function clear(){link=null;current=null;view=null;await storage(()=>store.clear());}
  async function load():Promise<TokenPair|null>{
   const raw=await storage(()=>store.read());if(raw===null)return null;
   try{
@@ -123,7 +139,7 @@ export function createSessionManager(client:AuthClient,store:CredentialStore,now
   try{
    const info=await client.me(p);
    current=p;view=Object.freeze({userId:p.userId,sessionId:p.sessionId,profile:info,accessExpiresAt:p.accessExpiresAt});return view;
-  }catch(e){current=null;view=null;if(e instanceof AuthClientError&&e.kind==='invalid')await clear();throw e;}
+  }catch(e){link=null;current=null;view=null;if(e instanceof AuthClientError&&e.kind==='invalid')await clear();throw e;}
  }
  async function rotate(p:TokenPair):Promise<SessionView>{
   // Remove old pair durably BEFORE dispatching the one-use refresh token.
@@ -140,6 +156,8 @@ export function createSessionManager(client:AuthClient,store:CredentialStore,now
   return confirm(p);
  }
  async function activePair(expectedUserId?:string):Promise<TokenPair>{
+  if(link&&link.expiresAt<=now())link=null;
+  if(link)return fail('session_exists');
   if(!current||!view)return fail('signed_out');
   if(expectedUserId!==undefined&&current.userId!==expectedUserId)return fail('signed_out');
   if(Date.parse(current.expiresAt)<=now()){await clear();return fail('signed_out');}
@@ -178,6 +196,40 @@ export function createSessionManager(client:AuthClient,store:CredentialStore,now
   }),
   cancelGoogleSignIn:()=>serial(async()=>{google=null;}),
   googlePending:()=>google&&Date.parse(google.expiresAt)>now()?Object.freeze({expiresAt:google.expiresAt}):null,
+  beginGoogleLink:(expectedUserId:string,password:string,secureBytes:()=>Promise<Uint8Array>)=>serial(async()=>{
+   const p=await activePair(expectedUserId);
+   if(view?.profile.providers.length!==1||view.profile.providers[0]!=='EMAIL')return fail('invalid');
+   let bytes:Uint8Array;try{bytes=await secureBytes();}catch{return fail('configuration');}
+   const clientBinding=googleBinding(bytes);
+   const grant=await client.googleLinkReauth(p,password);
+   const grantEnd=Date.parse(grant.expiresAt);
+   if(grantEnd<=now()||grantEnd>now()+6*60*1000)return fail('unavailable');
+   const attempt=await client.googleLinkBegin(p,grant.grant,clientBinding);
+   const end=Math.min(grantEnd,Date.parse(attempt.expiresAt),Date.parse(p.accessExpiresAt),Date.parse(p.expiresAt));
+   if(end<=now()||Date.parse(attempt.expiresAt)>now()+6*60*1000)return fail('invalid');
+   link=Object.freeze({userId:p.userId,sessionId:p.sessionId,grant:grant.grant,state:attempt.state,clientBinding,expiresAt:end});
+   return Object.freeze({authorizationUrl:attempt.authorizationUrl,expiresAt:new Date(end).toISOString()});
+  }),
+  completeGoogleLink:(expectedUserId:string)=>serial(async()=>{
+   const attempt=link;
+   if(!attempt||attempt.userId!==expectedUserId)return fail('invalid');
+   link=null;
+   const p=current;
+   if(!p||!view||p.userId!==attempt.userId||p.sessionId!==attempt.sessionId||attempt.expiresAt<=now())return fail('invalid');
+   try{await client.googleLinkComplete(p,attempt.grant,attempt.state,attempt.clientBinding);}
+   catch(e){
+    if(e instanceof AuthClientError&&e.kind==='pending'){
+     if(attempt.expiresAt>now())link=attempt;
+     throw e;
+    }
+    // The response may have been lost after all server sessions were revoked.
+    // Never automatically retry a mutation or retain a potentially revoked local pair.
+    await clear();throw e;
+   }
+   await clear();
+  }),
+  cancelGoogleLink:()=>serial(async()=>{link=null;}),
+  googleLinkPending:()=>link&&link.expiresAt>now()&&current?.sessionId===link.sessionId?Object.freeze({expiresAt:new Date(link.expiresAt).toISOString()}):null,
   devices:(expectedUserId:string,after:string|null=null)=>serial(async()=>{
    const p=await activePair(expectedUserId);
    return client.devices(p,after);
