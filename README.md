@@ -288,3 +288,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-06b4c1 Mobile 解除 Google 登入方式
 
 [解除 Google 連結預覽](docs/architecture/auth-06b4c1-google-unlink-ui.md)：保留 Email 密碼驗證、明確確認、所有舊 Session 撤銷及重新登入。
+
+## AUTH-06b4c2 Mobile 解除 Email 登入方式
+
+[解除 Email 連結預覽](docs/architecture/auth-06b4c2-email-unlink-ui.md)：保留 Google 身分驗證、專用 OAuth Relay、確認解除及重新登入。

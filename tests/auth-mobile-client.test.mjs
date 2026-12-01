@@ -337,3 +337,66 @@ test('Google unlink uncertain response clears local credentials and cannot repla
   assert.equal(f.calls.filter(c=>c.path==='auth/unlink/google').length,1);
  }
 });
+
+function unlinkEmailFixture(providers=['EMAIL','GOOGLE']){
+ let raw=null,time=start,mode='pending',wrongRedirect=false,calls=[];
+ const issued=tokens();
+ const store={read:async()=>raw,write:async v=>{raw=v;},clear:async()=>{raw=null;}};
+ const json=(v,status=200)=>new Response(JSON.stringify(v),{status});
+ const http=async(url,opts)=>{
+  const path=url.split('/api/v1/')[1],body=opts.body?JSON.parse(opts.body):undefined;calls.push({path,body});
+  if(path==='auth/login')return json(issued);
+  assert.equal(opts.headers.Authorization,'Bearer '+issued.accessToken);assert.equal(opts.credentials,'omit');
+  if(path==='me')return json({data:{userId:owner,username:'fixture',email:'user@example.test',providers}});
+  if(path==='auth/unlink/email/begin'){
+   assert.deepEqual(body,{clientBinding:binding});const u=new URL('https://accounts.google.com/o/oauth2/v2/auth');
+   for(const [k,v] of Object.entries({state,nonce,code_challenge:challenge,code_challenge_method:'S256',response_type:'code',redirect_uri:origin+(wrongRedirect?'/api/v1/auth/link/email/callback':'/api/v1/auth/unlink/email/callback'),client_id:'fixture.apps.googleusercontent.com'}))u.searchParams.set(k,v);
+   return json({authorizationUrl:u.href,expiresAt:new Date(start+300000).toISOString()});
+  }
+  if(path==='auth/unlink/email/complete'){
+   assert.deepEqual(body,{state,clientBinding:binding});
+   if(mode==='pending')return json({},409);
+   if(mode==='invalid')return json({},401);
+   if(mode==='offline')throw Error('offline');
+   return json({userId:mode==='wrong-owner'?randomUUID():owner,provider:'EMAIL',requiresLogin:true});
+  }
+  if(path==='auth/logout')return json({accepted:true});
+  throw Error('unexpected path');
+ };
+ const manager=()=>createSessionManager(createAuthClient(origin,{http}),store,()=>time);
+ return {manager,calls,get raw(){return raw;},set time(v){time=v;},set mode(v){mode=v;},set wrongRedirect(v){wrongRedirect=v;}};
+}
+test('Email unlink requires both providers and the same owner; pending then success clears local pair',async()=>{
+ for(const providers of [['EMAIL'],['GOOGLE']]){
+  const f=unlinkEmailFixture(providers),m=f.manager();await m.signIn('user@example.test','password');
+  await assert.rejects(m.beginEmailUnlink(owner,entropy),/invalid/);assert.equal(f.calls.filter(c=>c.path==='auth/unlink/email/begin').length,0);
+ }
+ const f=unlinkEmailFixture(),m=f.manager();await m.signIn('user@example.test','password');
+ await assert.rejects(m.beginEmailUnlink(randomUUID(),entropy),/signed_out/);
+ await m.beginEmailUnlink(owner,entropy);assert.ok(m.emailUnlinkPending());
+ await assert.rejects(m.credential(),/session_exists/);
+ await assert.rejects(m.unlinkGoogle(owner,'password'),/session_exists/);
+ await assert.rejects(m.completeEmailUnlink(randomUUID()),/invalid/);assert.ok(m.emailUnlinkPending());
+ await assert.rejects(m.completeEmailUnlink(owner),/pending/);assert.ok(m.emailUnlinkPending());assert.ok(f.raw);
+ f.mode='success';await m.completeEmailUnlink(owner);assert.equal(f.raw,null);assert.equal(m.snapshot(),null);assert.equal(m.emailUnlinkPending(),null);
+ await assert.rejects(m.completeEmailUnlink(owner),/invalid/);
+ assert.equal(f.calls.filter(c=>c.path==='auth/unlink/email/complete').length,2);
+});
+test('Email unlink rejects wrong callback, restart, cancellation, expiry and logout',async()=>{
+ const f=unlinkEmailFixture(),m=f.manager();await m.signIn('user@example.test','password');
+ f.wrongRedirect=true;await assert.rejects(m.beginEmailUnlink(owner,entropy),/unavailable/);
+ f.wrongRedirect=false;await m.beginEmailUnlink(owner,entropy);
+ await assert.rejects(f.manager().completeEmailUnlink(owner),/invalid/);
+ await m.cancelEmailUnlink();await assert.rejects(m.completeEmailUnlink(owner),/invalid/);
+ await m.beginEmailUnlink(owner,entropy);f.time=start+300001;await assert.rejects(m.completeEmailUnlink(owner),/invalid/);
+ assert.ok(await m.credential());f.time=start;await m.beginEmailUnlink(owner,entropy);await m.logout();
+ await assert.rejects(m.completeEmailUnlink(owner),/invalid/);
+ assert.equal(f.calls.filter(c=>c.path==='auth/unlink/email/complete').length,0);
+});
+test('Email unlink non-pending rejection or uncertain result clears pair without replay',async()=>{
+ for(const mode of ['invalid','offline','wrong-owner']){
+  const f=unlinkEmailFixture(),m=f.manager();await m.signIn('user@example.test','password');await m.beginEmailUnlink(owner,entropy);f.mode=mode;
+  await assert.rejects(m.completeEmailUnlink(owner),mode==='invalid'?/invalid/:/unavailable/);assert.equal(f.raw,null);assert.equal(m.emailUnlinkPending(),null);
+  await assert.rejects(m.completeEmailUnlink(owner),/invalid/);assert.equal(f.calls.filter(c=>c.path==='auth/unlink/email/complete').length,1);
+ }
+});
