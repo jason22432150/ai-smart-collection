@@ -268,3 +268,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-06b3a Mobile Google 登入核心
 
 [Google Relay Client](docs/architecture/auth-06b3a-google-client.md)：私密短效 OAuth 交易、固定瀏覽器 URL、一次性兌換與 Session 建立；原生安全亂數與瀏覽器介面仍待整合。
+
+## AUTH-06b3b Mobile Google 登入測試介面
+
+[原生 Google 登入預覽](docs/architecture/auth-06b3b-google-ui.md)：系統瀏覽器、Expo Crypto 安全亂數、固定 App 回呼及手動完成授權；私人邀請制，仍待實際 Google 與真機驗收。

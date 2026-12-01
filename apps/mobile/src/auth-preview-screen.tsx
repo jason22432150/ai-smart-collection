@@ -1,10 +1,11 @@
 import {useEffect,useRef,useState} from 'react';
-import {Platform,Pressable,ScrollView,StyleSheet,Text,TextInput,View} from 'react-native';
-import {AuthClientError,createAuthClient,createSessionManager} from './auth-client';
+import {Linking,Platform,Pressable,ScrollView,StyleSheet,Text,TextInput,View} from 'react-native';
+import {getRandomBytesAsync} from 'expo-crypto';
+import {AuthClientError,createAuthClient,createSessionManager,launchGoogleBrowser} from './auth-client';
 import type {SessionView} from './auth-client';
 import {nativeCredentialStore} from './auth-secure-store';
 import {authPreviewOrigin} from './auth-preview';
-type Mode='login'|'invite'|'forgot'|'reset';
+type Mode='login'|'invite'|'forgot'|'reset'|'google';
 type Stage='checking'|'anonymous'|'signedIn'|'recovery';
 type Runtime={client:ReturnType<typeof createAuthClient>;manager:ReturnType<typeof createSessionManager>};
 let runtime:Runtime|undefined;
@@ -18,6 +19,7 @@ function getRuntime():Runtime{
 }
 function safeError(e:unknown){
  if(e instanceof AuthClientError){
+  if(e.kind==='pending')return 'Google 尚未完成授權，請完成瀏覽器操作後再試。';
   if(e.kind==='invalid')return '資料無效、已過期或暫時受限，請確認後再試。';
   if(e.kind==='configuration')return '伺服器設定不符、非 HTTPS 或不支援此平台。請確認原設定，勿直接清除憑證。';
   if(e.kind==='storage')return '無法安全讀寫裝置憑證，請確認裝置已解鎖後重試。';
@@ -29,6 +31,7 @@ export default function AuthPreviewScreen(){
  const [stage,setStage]=useState<Stage>('checking'),[mode,setMode]=useState<Mode>('login');
  const [profile,setProfile]=useState<SessionView|null>(null);
  const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[invite,setInvite]=useState(''),[proof,setProof]=useState(''),[username,setUsername]=useState('');
+ const [googlePending,setGooglePending]=useState(false);
  const [message,setMessage]=useState(''),[busy,setBusy]=useState(false);
  const running=useRef(false);
  const mounted=useRef(false);
@@ -41,6 +44,7 @@ export default function AuthPreviewScreen(){
  function showSession(v:SessionView|null){
   if(!mounted.current)return;
   setProfile(v);setStage(v?'signedIn':'anonymous');
+  if(v){setGooglePending(false);setInvite('');}else{const pending=!!getRuntime().manager.googlePending();setGooglePending(pending);if(pending)setMode('google');}
  }
  const restore=()=>run(async()=>{showSession(await getRuntime().manager.restore());},()=>{setProfile(null);setStage('recovery');});
  useEffect(()=>{mounted.current=true;void restore();return()=>{mounted.current=false;};},[]);
@@ -52,11 +56,25 @@ export default function AuthPreviewScreen(){
   const result=await getRuntime().manager.logout();showSession(null);changeModeAfterLogout();
   if(mounted.current)setMessage(result.remoteRevoked?'已登出。':'本機憑證已清除，無法確認遠端 Session 已撤銷。');
  },()=>{setProfile(null);setStage('recovery');});
- function changeModeAfterLogout(){setMode('login');setEmail('');setPassword('');setInvite('');setProof('');setUsername('');}
+ function changeModeAfterLogout(){setMode('login');setGooglePending(false);setEmail('');setPassword('');setInvite('');setProof('');setUsername('');}
  const signIn=()=>run(async()=>{
   const p=password;setPassword('');
   showSession(await getRuntime().manager.signIn(email.trim(),p));
  },e=>{if(!(e instanceof AuthClientError&&e.kind==='invalid')){setProfile(null);setStage('recovery');}});
+ const startGoogle=()=>run(async()=>{
+  const token=invite.trim()||undefined;setInvite('');setPassword('');
+  await launchGoogleBrowser(getRuntime().manager,()=>getRandomBytesAsync(32),url=>Linking.openURL(url),token);
+  if(mounted.current){setGooglePending(!!getRuntime().manager.googlePending());setMessage('請在系統瀏覽器完成 Google 授權，再返回 App 按「完成 Google 登入」。');}
+ },()=>{setGooglePending(!!runtime?.manager.googlePending());});
+ const completeGoogle=()=>run(async()=>{
+  showSession(await getRuntime().manager.completeGoogleSignIn());
+ },e=>{
+  setGooglePending(!!runtime?.manager.googlePending());
+  if(!(e instanceof AuthClientError&&(e.kind==='invalid'||e.kind==='pending'))){setProfile(null);setStage('recovery');}
+ });
+ const cancelGoogle=()=>run(async()=>{
+  await getRuntime().manager.cancelGoogleSignIn();setGooglePending(false);setInvite('');setMode('login');setMessage('已取消本次 Google 登入。');
+ });
  const requestInvite=()=>run(async()=>{
   await getRuntime().client.requestInvitation(email.trim(),invite.trim());
   if(mounted.current)setMessage('已接受寄送請求，請查看信箱。');
@@ -89,12 +107,17 @@ export default function AuthPreviewScreen(){
   {stage==='recovery'&&<>{action('重新確認登入狀態',restore)}{action('清除本機登入並嘗試遠端登出',logout,false,true)}</>}
   {stage==='signedIn'&&profile&&<><Text style={styles.label}>已登入：{profile.profile.username}</Text><Text>{profile.profile.email??'未設定 Email'}</Text><Text>登入方式：{profile.profile.providers.join(' / ')}</Text>{action('重新確認登入狀態',restore,false,true)}{action('登出',logout)}</>}
   {stage==='anonymous'&&<>
-   {mode!=='reset'&&field('Email',email,setEmail,{mail:true,max:254})}
-   {mode==='login'&&<>{field('密碼',password,setPassword,{secret:true})}{action('登入',signIn,!email.trim()||!password)}{action('持有邀請碼，啟用帳號',()=>changeMode('invite'),false,true)}{action('忘記密碼',()=>changeMode('forgot'),false,true)}{action('已有密碼重設碼',()=>changeMode('reset'),false,true)}</>}
+   {mode!=='reset'&&mode!=='google'&&field('Email',email,setEmail,{mail:true,max:254})}
+   {mode==='login'&&<>{field('密碼',password,setPassword,{secret:true})}{action('登入',signIn,!email.trim()||!password)}{action('使用 Google 登入',()=>changeMode('google'),false,true)}{action('持有邀請碼，啟用帳號',()=>changeMode('invite'),false,true)}{action('忘記密碼',()=>changeMode('forgot'),false,true)}{action('已有密碼重設碼',()=>changeMode('reset'),false,true)}</>}
+   {mode==='google'&&<>
+    <Text style={styles.caption}>已有 Google 帳號可直接登入；首次註冊須持有管理員發出的私人邀請碼。</Text>
+    {!googlePending&&<>{field('私人邀請碼（首次註冊必填）',invite,setInvite,{secret:true,max:43})}{action('開啟 Google 授權',startGoogle)}</>}
+    {googlePending&&<>{action('完成 Google 登入',completeGoogle)}{action('取消 Google 登入',cancelGoogle,false,true)}</>}
+   </>}
    {mode==='invite'&&<>{field('私人邀請碼',invite,setInvite,{secret:true,max:43})}{action('寄送信箱驗證碼',requestInvite,!email.trim()||!invite.trim())}{field('信箱驗證碼',proof,setProof,{secret:true,max:43})}{field('使用者名稱',username,setUsername,{max:40})}{field('設定密碼',password,setPassword,{secret:true})}{action('啟用受邀帳號',activate,!email.trim()||!invite.trim()||!proof.trim()||!username.trim()||!password)}</>}
    {mode==='forgot'&&action('要求寄送重設碼',forgot,!email.trim())}
    {mode==='reset'&&<>{field('密碼重設碼',proof,setProof,{secret:true,max:43})}{field('新密碼',password,setPassword,{secret:true})}{action('重設密碼',reset,!proof.trim()||!password)}</>}
-   {mode!=='login'&&action('返回登入',()=>changeMode('login'),false,true)}
+   {mode!=='login'&&!googlePending&&action('返回登入',()=>changeMode('login'),false,true)}
   </>}
   {busy&&<Text style={styles.caption}>處理中…</Text>}
   {!!message&&<Text accessibilityLiveRegion="polite" style={styles.message}>{message}</Text>}
