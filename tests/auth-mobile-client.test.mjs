@@ -244,3 +244,51 @@ test('Google link ambiguous or invalid success response clears pair and never re
   await assert.rejects(m.completeGoogleLink(owner),/invalid/);assert.equal(f.calls.filter(c=>c.path==='auth/link/google/complete').length,1);
  }
 });
+
+function reverseLinkFixture(){
+ let raw=null,time=start,mode='pending',activation='success',wrongRedirect=false,calls=[];
+ const issued=tokens(),target='new@example.test',proof=googleBinding(new Uint8Array(32).fill(91));
+ const store={read:async()=>raw,write:async v=>{raw=v;},clear:async()=>{raw=null;}};
+ const json=(v,status=200)=>new Response(JSON.stringify(v),{status});
+ const http=async(url,opts)=>{
+  const path=url.split('/api/v1/')[1],body=opts.body?JSON.parse(opts.body):undefined;calls.push({path,body});
+  if(path==='auth/login')return json(issued);
+  assert.equal(opts.headers.Authorization,'Bearer '+issued.accessToken);
+  if(path==='me')return json({data:{userId:owner,username:'fixture',email:null,providers:['GOOGLE']}});
+  if(path==='auth/link/email/begin'){assert.deepEqual(body,{email:target,clientBinding:binding});const u=new URL('https://accounts.google.com/o/oauth2/v2/auth');for(const [k,v] of Object.entries({state,nonce,code_challenge:challenge,code_challenge_method:'S256',response_type:'code',redirect_uri:origin+(wrongRedirect?'/api/v1/auth/link/google/callback':'/api/v1/auth/link/email/callback'),client_id:'fixture.apps.googleusercontent.com'}))u.searchParams.set(k,v);return json({authorizationUrl:u.href,expiresAt:new Date(start+300000).toISOString()});}
+  if(path==='auth/link/email/request'){assert.deepEqual(body,{email:target,state,clientBinding:binding});if(mode==='pending')return json({},409);if(mode==='offline')throw Error('offline');return json({accepted:true},202);}
+  if(path==='auth/link/email/activate'){assert.deepEqual(body,{email:target,verificationToken:proof,password:'fixture password'});if(activation==='invalid')return json({},401);if(activation==='offline')throw Error('offline');return json({userId:owner,provider:'EMAIL',requiresLogin:true});}
+  throw Error('unexpected path');
+ };
+ const manager=()=>createSessionManager(createAuthClient(origin,{http}),store,()=>time);
+ return {manager,calls,target,proof,get raw(){return raw;},set time(v){time=v;},set mode(v){mode=v;},set activation(v){activation=v;},set wrongRedirect(v){wrongRedirect=v;}};
+}
+test('reverse Email link requires same owner, Google proof then mailbox proof; successful activation clears pair',async()=>{
+ const f=reverseLinkFixture(),m=f.manager();await m.signIn('user@example.test','password');
+ await assert.rejects(m.beginEmailLink(randomUUID(),f.target,entropy),/signed_out/);
+ await m.beginEmailLink(owner,f.target,entropy);assert.equal(m.emailLinkPending().phase,'google');
+ await assert.rejects(m.credential(),/session_exists/);
+ await assert.rejects(m.activateEmailLink(owner,f.proof,'fixture password'),/invalid/);
+ await assert.rejects(m.requestEmailLinkProof(owner),/pending/);assert.equal(m.emailLinkPending().phase,'google');
+ f.mode='success';await m.requestEmailLinkProof(owner);assert.equal(m.emailLinkPending().phase,'mail');
+ await assert.rejects(m.requestEmailLinkProof(owner),/invalid/);
+ await assert.rejects(m.activateEmailLink(randomUUID(),f.proof,'fixture password'),/invalid/);
+ f.activation='invalid';await assert.rejects(m.activateEmailLink(owner,f.proof,'fixture password'),/invalid/);assert.equal(m.emailLinkPending().phase,'mail');
+ f.activation='success';await m.activateEmailLink(owner,f.proof,'fixture password');assert.equal(f.raw,null);assert.equal(m.snapshot(),null);assert.equal(m.emailLinkPending(),null);
+});
+test('reverse link rejects callback confusion, restart, cancellation and expiry without sending proof',async()=>{
+ const f=reverseLinkFixture(),m=f.manager();await m.signIn('user@example.test','password');
+ f.wrongRedirect=true;await assert.rejects(m.beginEmailLink(owner,f.target,entropy),/unavailable/);
+ f.wrongRedirect=false;await m.beginEmailLink(owner,f.target,entropy);
+ await assert.rejects(f.manager().requestEmailLinkProof(owner),/invalid/);
+ await m.cancelEmailLink();await assert.rejects(m.requestEmailLinkProof(owner),/invalid/);
+ await m.beginEmailLink(owner,f.target,entropy);f.time=start+300001;await assert.rejects(m.requestEmailLinkProof(owner),/invalid/);
+ assert.ok(await m.credential());assert.equal(f.calls.filter(c=>c.path==='auth/link/email/request').length,0);
+});
+test('reverse link uncertain mail request or activation never automatically replays',async()=>{
+ const f=reverseLinkFixture(),m=f.manager();await m.signIn('user@example.test','password');await m.beginEmailLink(owner,f.target,entropy);
+ f.mode='offline';await assert.rejects(m.requestEmailLinkProof(owner),/unavailable/);await assert.rejects(m.requestEmailLinkProof(owner),/invalid/);assert.ok(f.raw);
+ f.mode='success';await m.beginEmailLink(owner,f.target,entropy);await m.requestEmailLinkProof(owner);
+ f.activation='offline';await assert.rejects(m.activateEmailLink(owner,f.proof,'fixture password'),/unavailable/);assert.equal(f.raw,null);await assert.rejects(m.activateEmailLink(owner,f.proof,'fixture password'),/invalid/);
+ assert.equal(f.calls.filter(c=>c.path==='auth/link/email/activate').length,1);
+});

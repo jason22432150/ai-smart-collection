@@ -280,3 +280,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-06b4b1 Mobile 新增 Google 登入方式
 
 [Google 帳號連結預覽](docs/architecture/auth-06b4b1-google-link-ui.md)：Email 密碼重新驗證、獨立 OAuth Relay、連結後重新登入，正式部署仍關閉。
+
+## AUTH-06b4b2 Mobile 新增 Email 登入方式
+
+[Email 帳號連結預覽](docs/architecture/auth-06b4b2-email-link-ui.md)：原 Google 身分驗證、信箱驗證、設定密碼與重新登入。

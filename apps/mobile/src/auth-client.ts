@@ -95,6 +95,20 @@ export function createAuthClient(baseUrl:string,{http=fetch,allowLoopback=false,
    const v=object(await call('auth/link/google/complete',{grant,state,clientBinding},p.accessToken,true));
    if(v.userId!==p.userId||v.provider!=='GOOGLE'||v.requiresLogin!==true)return fail('unavailable');
   },
+  emailLinkBegin:async(p:TokenPair,email:string,clientBinding:string)=>{
+   if(!email||email.length>254||!opaque32(clientBinding))return fail('invalid');
+   return googleAttempt(await call('auth/link/email/begin',{email,clientBinding},p.accessToken),origin,'/api/v1/auth/link/email/callback');
+  },
+  emailLinkRequest:async(p:TokenPair,email:string,state:string,clientBinding:string)=>{
+   if(!opaque32(state)||!opaque32(clientBinding))return fail('configuration');
+   const v=object(await call('auth/link/email/request',{email,state,clientBinding},p.accessToken,true));
+   if(v.accepted!==true)return fail('unavailable');
+  },
+  emailLinkActivate:async(p:TokenPair,email:string,verificationToken:string,password:string)=>{
+   if(!opaque32(verificationToken)||!password||password.length>512)return fail('invalid');
+   const v=object(await call('auth/link/email/activate',{email,verificationToken,password},p.accessToken));
+   if(v.userId!==p.userId||v.provider!=='EMAIL'||v.requiresLogin!==true)return fail('unavailable');
+  },
   requestInvitation:(email:string,invitationToken:string)=>accepted('auth/invite/email/request',{email,invitationToken}),
   activateInvitation:async(email:string,invitationToken:string,verificationToken:string,username:string,password:string)=>{const v=object(await call('auth/invite/email/activate',{email,invitationToken,verificationToken,username,password}));if(!uuid(v.userId)||typeof v.email!=='string'||v.requiresVerification!==false)return fail('unavailable');},
   forgotPassword:(email:string)=>accepted('auth/password/forgot',{email}),
@@ -119,10 +133,13 @@ export function createSessionManager(client:AuthClient,store:CredentialStore,now
  let current:TokenPair|null=null,view:SessionView|null=null;
  let google:Readonly<{state:string;clientBinding:string;expiresAt:string;invitationToken?:string}>|null=null;
  let link:Readonly<{userId:string;sessionId:string;grant:string;state:string;clientBinding:string;expiresAt:number}>|null=null;
+ type EmailLinkBase={userId:string;sessionId:string;email:string;expiresAt:number};
+ type EmailLink=Readonly<EmailLinkBase&({phase:'google';state:string;clientBinding:string}|{phase:'mail'})>;
+ let emailLink:EmailLink|null=null;
  let tail:Promise<unknown>=Promise.resolve();
  function serial<T>(fn:()=>Promise<T>):Promise<T>{const next=tail.then(fn,fn);tail=next.then(()=>{},()=>{});return next;}
  async function storage<T>(fn:()=>Promise<T>):Promise<T>{try{return await fn();}catch{return fail('storage');}}
- async function clear(){link=null;current=null;view=null;await storage(()=>store.clear());}
+ async function clear(){emailLink=null;link=null;current=null;view=null;await storage(()=>store.clear());}
  async function load():Promise<TokenPair|null>{
   const raw=await storage(()=>store.read());if(raw===null)return null;
   try{
@@ -139,7 +156,7 @@ export function createSessionManager(client:AuthClient,store:CredentialStore,now
   try{
    const info=await client.me(p);
    current=p;view=Object.freeze({userId:p.userId,sessionId:p.sessionId,profile:info,accessExpiresAt:p.accessExpiresAt});return view;
-  }catch(e){link=null;current=null;view=null;if(e instanceof AuthClientError&&e.kind==='invalid')await clear();throw e;}
+  }catch(e){emailLink=null;link=null;current=null;view=null;if(e instanceof AuthClientError&&e.kind==='invalid')await clear();throw e;}
  }
  async function rotate(p:TokenPair):Promise<SessionView>{
   // Remove old pair durably BEFORE dispatching the one-use refresh token.
@@ -157,7 +174,8 @@ export function createSessionManager(client:AuthClient,store:CredentialStore,now
  }
  async function activePair(expectedUserId?:string):Promise<TokenPair>{
   if(link&&link.expiresAt<=now())link=null;
-  if(link)return fail('session_exists');
+  if(emailLink&&emailLink.expiresAt<=now())emailLink=null;
+  if(link||emailLink)return fail('session_exists');
   if(!current||!view)return fail('signed_out');
   if(expectedUserId!==undefined&&current.userId!==expectedUserId)return fail('signed_out');
   if(Date.parse(current.expiresAt)<=now()){await clear();return fail('signed_out');}
@@ -230,6 +248,47 @@ export function createSessionManager(client:AuthClient,store:CredentialStore,now
   }),
   cancelGoogleLink:()=>serial(async()=>{link=null;}),
   googleLinkPending:()=>link&&link.expiresAt>now()&&current?.sessionId===link.sessionId?Object.freeze({expiresAt:new Date(link.expiresAt).toISOString()}):null,
+  beginEmailLink:(expectedUserId:string,email:string,secureBytes:()=>Promise<Uint8Array>)=>serial(async()=>{
+   const p=await activePair(expectedUserId);
+   if(view?.profile.providers.length!==1||view.profile.providers[0]!=='GOOGLE')return fail('invalid');
+   if(!email||email!==email.trim()||email.length>254)return fail('invalid');
+   let bytes:Uint8Array;try{bytes=await secureBytes();}catch{return fail('configuration');}
+   const clientBinding=googleBinding(bytes),a=await client.emailLinkBegin(p,email,clientBinding);
+   const end=Math.min(Date.parse(a.expiresAt),Date.parse(p.accessExpiresAt),Date.parse(p.expiresAt));
+   if(end<=now()||Date.parse(a.expiresAt)>now()+6*60*1000)return fail('invalid');
+   emailLink=Object.freeze({phase:'google',userId:p.userId,sessionId:p.sessionId,email,state:a.state,clientBinding,expiresAt:end});
+   return Object.freeze({authorizationUrl:a.authorizationUrl,expiresAt:new Date(end).toISOString()});
+  }),
+  requestEmailLinkProof:(expectedUserId:string)=>serial(async()=>{
+   const a=emailLink;
+   if(!a||a.phase!=='google'||a.userId!==expectedUserId)return fail('invalid');
+   emailLink=null;
+   const p=current;
+   if(!p||!view||p.userId!==a.userId||p.sessionId!==a.sessionId||a.expiresAt<=now())return fail('invalid');
+   const requestedAt=now();
+   try{await client.emailLinkRequest(p,a.email,a.state,a.clientBinding);}
+   catch(e){if(e instanceof AuthClientError&&e.kind==='pending'&&a.expiresAt>now())emailLink=a;throw e;}
+   const end=Math.min(requestedAt+10*60*1000,Date.parse(p.accessExpiresAt),Date.parse(p.expiresAt));
+   if(end<=now())return fail('invalid');
+   emailLink=Object.freeze({phase:'mail',userId:p.userId,sessionId:p.sessionId,email:a.email,expiresAt:end});
+  }),
+  activateEmailLink:(expectedUserId:string,verificationToken:string,password:string)=>serial(async()=>{
+   const a=emailLink;
+   if(!a||a.phase!=='mail'||a.userId!==expectedUserId)return fail('invalid');
+   const p=current;
+   if(!p||!view||p.userId!==a.userId||p.sessionId!==a.sessionId||a.expiresAt<=now()){emailLink=null;return fail('invalid');}
+   if(!opaque32(verificationToken)||!password||password.length>512)return fail('invalid');
+   emailLink=null;
+   try{await client.emailLinkActivate(p,a.email,verificationToken,password);}
+   catch(e){
+    // Explicit denial may permit a new manual submission; ambiguous delivery must not replay.
+    if(e instanceof AuthClientError&&e.kind==='invalid'&&a.expiresAt>now()){emailLink=a;throw e;}
+    await clear();throw e;
+   }
+   await clear();
+  }),
+  cancelEmailLink:()=>serial(async()=>{emailLink=null;}),
+  emailLinkPending:()=>emailLink&&emailLink.expiresAt>now()&&current?.sessionId===emailLink.sessionId?Object.freeze({phase:emailLink.phase,email:emailLink.email,expiresAt:new Date(emailLink.expiresAt).toISOString()}):null,
   devices:(expectedUserId:string,after:string|null=null)=>serial(async()=>{
    const p=await activePair(expectedUserId);
    return client.devices(p,after);
