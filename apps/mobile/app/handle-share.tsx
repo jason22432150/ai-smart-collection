@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useIncomingShare } from 'expo-sharing';
 import { router } from 'expo-router';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { queueBookmark } from '../src/storage';
 import { extractSharedWebUrls } from '../src/share-utils';
 import {authPreviewEnabled} from '../src/auth-preview';
@@ -22,7 +22,10 @@ function AccountHandleShare(){
  const [busy,setBusy]=useState(false);
  const [savedKey,setSavedKey]=useState<string|null>(null);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
- useEffect(()=>{setReview(null);},[payload.payloadKey]);
+ useEffect(()=>{
+  setReview(null);
+  if(sharedPayloads.length>0){setSavedKey(null);setMessage('');}
+ },[payload.payloadKey]);
  async function run(task:()=>Promise<void>){
   if(running.current)return;
   running.current=true;setBusy(true);setMessage('');
@@ -54,11 +57,11 @@ function AccountHandleShare(){
   setMessage('已保存於原確認帳號的手機佇列，尚未同步。');
  });
  const visibleReview=review&&review.payloadKey===payload.payloadKey?review:null;
- const saved=savedKey===payload.payloadKey;
+ const saved=savedKey!==null&&(savedKey===payload.payloadKey||sharedPayloads.length===0);
  function button(label:string,fn:()=>void,disabled=false){
   return <Pressable accessibilityRole="button" accessibilityState={{disabled:busy||disabled}} disabled={busy||disabled} style={[styles.button,(busy||disabled)&&styles.disabled]} onPress={fn}><Text style={styles.buttonText}>{label}</Text></Pressable>;
  }
- return <View style={styles.container}>
+ return <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
   <Text style={styles.title}>智慧收藏 · 分享保存</Text>
   {isResolving?<ActivityIndicator/>:<>
    {!saved&&<Text style={styles.info}>{payload.urls.length===0?'沒有可保存的 HTTP/HTTPS 網址。圖片及附件尚未支援。':payload.supported?'請先確認保存帳號；不會自動上傳。':'一次最多保存 20 個網址，請分批分享。'}</Text>}
@@ -72,7 +75,7 @@ function AccountHandleShare(){
   </>}
   {!!message&&<Text accessibilityLiveRegion="polite" style={styles.info}>{message}</Text>}
   {button('回到首頁',()=>router.replace('/'))}
- </View>;
+ </ScrollView>;
 }
 function DemoHandleShare() {
  const { sharedPayloads, clearSharedPayloads, isResolving }=useIncomingShare();
