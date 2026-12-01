@@ -284,3 +284,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-06b4b2 Mobile 新增 Email 登入方式
 
 [Email 帳號連結預覽](docs/architecture/auth-06b4b2-email-link-ui.md)：原 Google 身分驗證、信箱驗證、設定密碼與重新登入。
+
+## AUTH-06b4c1 Mobile 解除 Google 登入方式
+
+[解除 Google 連結預覽](docs/architecture/auth-06b4c1-google-unlink-ui.md)：保留 Email 密碼驗證、明確確認、所有舊 Session 撤銷及重新登入。
