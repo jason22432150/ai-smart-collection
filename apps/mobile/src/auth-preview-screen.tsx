@@ -5,15 +5,19 @@ import {AuthClientError,createAuthClient,createSessionManager,launchGoogleBrowse
 import type {DevicePage,DeviceSession,SessionView} from './auth-client';
 import {nativeCredentialStore} from './auth-secure-store';
 import {authPreviewOrigin} from './auth-preview';
+import {createNativeAccountCollection} from './account-collection';
+import AccountCollectionPanel from './account-collection-panel';
+import {sameAccountSession} from './account-view';
 type Mode='login'|'invite'|'forgot'|'reset'|'google';
 type Stage='checking'|'anonymous'|'signedIn'|'recovery';
-type Runtime={client:ReturnType<typeof createAuthClient>;manager:ReturnType<typeof createSessionManager>};
+type Runtime={client:ReturnType<typeof createAuthClient>;manager:ReturnType<typeof createSessionManager>;collection:ReturnType<typeof createNativeAccountCollection>};
 let runtime:Runtime|undefined;
 function getRuntime():Runtime{
  if(Platform.OS!=='ios'&&Platform.OS!=='android')throw new AuthClientError('configuration');
  if(!runtime){
   const client=createAuthClient(authPreviewOrigin);
-  runtime={client,manager:createSessionManager(client,nativeCredentialStore)};
+  const manager=createSessionManager(client,nativeCredentialStore);
+  runtime={client,manager,collection:createNativeAccountCollection(manager)};
  }
  return runtime;
 }
@@ -30,6 +34,7 @@ function safeError(e:unknown){
 export default function AuthPreviewScreen(){
  const [stage,setStage]=useState<Stage>('checking'),[mode,setMode]=useState<Mode>('login');
  const [profile,setProfile]=useState<SessionView|null>(null);
+ const [collectionVisible,setCollectionVisible]=useState(true);
  const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[invite,setInvite]=useState(''),[proof,setProof]=useState(''),[username,setUsername]=useState('');
  const [googlePending,setGooglePending]=useState(false);
  const [linkPending,setLinkPending]=useState(false);
@@ -55,16 +60,17 @@ export default function AuthPreviewScreen(){
  }
  function showSession(v:SessionView|null){
   if(!mounted.current)return;
-  setShowPasswordChange(false);setNewPassword('');setConfirmPassword('');setShowUnlinkGoogle(false);const pendingUnlink=!!v&&!!getRuntime().manager.emailUnlinkPending();setShowUnlinkEmail(pendingUnlink);setEmailUnlinkPending(pendingUnlink);setPassword('');setDevicePage(null);setConfirmDevice(null);setProfile(v);setStage(v?'signedIn':'anonymous');
+  setCollectionVisible(true);setShowPasswordChange(false);setNewPassword('');setConfirmPassword('');setShowUnlinkGoogle(false);const pendingUnlink=!!v&&!!getRuntime().manager.emailUnlinkPending();setShowUnlinkEmail(pendingUnlink);setEmailUnlinkPending(pendingUnlink);setPassword('');setDevicePage(null);setConfirmDevice(null);setProfile(v);setStage(v?'signedIn':'anonymous');
   if(v){setGooglePending(false);setInvite('');const pending=!!getRuntime().manager.googleLinkPending();setLinkPending(pending);setShowLink(pending);const e=getRuntime().manager.emailLinkPending();setShowEmailLink(!!e);setEmailLinkPhase(e?.phase??null);if(e)setEmail(e.email);}else{setShowEmailLink(false);setEmailLinkPhase(null);setLinkPending(false);setShowLink(false);const pending=!!getRuntime().manager.googlePending();setGooglePending(pending);if(pending)setMode('google');}
  }
- const restore=()=>run(async()=>{showSession(await getRuntime().manager.restore());},()=>{setProfile(null);setStage('recovery');});
+ const restore=()=>run(async()=>{setProfile(null);setStage('checking');showSession(await getRuntime().manager.restore());},()=>{setProfile(null);setStage('recovery');});
  useEffect(()=>{mounted.current=true;void restore();return()=>{mounted.current=false;};},[]);
  function changeMode(next:Mode){
   if(running.current)return;
   setPassword('');setInvite('');setProof('');setUsername('');setMessage('');setMode(next);
  }
  const logout=()=>run(async()=>{
+  setProfile(null);setStage('checking');
   const result=await getRuntime().manager.logout();showSession(null);changeModeAfterLogout();
   if(mounted.current)setMessage(result.remoteRevoked?'已登出。':'本機憑證已清除，無法確認遠端 Session 已撤銷。');
  },()=>{setProfile(null);setStage('recovery');});
@@ -216,6 +222,15 @@ export default function AuthPreviewScreen(){
   await getRuntime().client.resetPassword(proof.trim(),p);
   if(mounted.current){setProof('');setMode('login');setMessage('密碼已重設，請重新登入。');}
  });
+ function collectionRecovery(){
+  if(mounted.current){setProfile(null);setStage('recovery');setMessage('請重新確認登入狀態。已保存的本機收藏不會因此刪除。');}
+ }
+ function acceptCollectionSession(expected:SessionView,next:SessionView){
+  if(!mounted.current||next.userId!==expected.userId||!sameAccountSession(next,runtime?.manager.snapshot()))return false;
+  setProfile(previous=>sameAccountSession(previous,expected)?next:previous);
+  return true;
+ }
+ const identityPanelOpen=showLink||showEmailLink||showUnlinkGoogle||showUnlinkEmail||showPasswordChange;
  function action(label:string,fn:()=>void,disabled=false,secondary=false){
   return <Pressable accessibilityRole="button" accessibilityState={{disabled:busy||disabled}} disabled={busy||disabled} onPress={fn} style={[styles.button,secondary&&styles.secondary,(busy||disabled)&&styles.disabled]}><Text style={secondary?styles.secondaryText:styles.buttonText}>{label}</Text></Pressable>;
  }
@@ -224,11 +239,15 @@ export default function AuthPreviewScreen(){
  }
  return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
   <Text style={styles.title}>智慧收藏 · 登入測試</Text>
-  <Text style={styles.caption}>私人邀請制。此模式不讀取或同步 Demo 收藏，尚未啟用正式收藏功能。</Text>
+  <Text style={styles.caption}>私人邀請制。此測試模式使用帳號專屬本機收藏，不讀取或同步 Demo 資料。</Text>
   <Text style={styles.caption}>伺服器：{authPreviewOrigin}</Text>
   {stage==='checking'&&<Text>正在確認登入狀態…</Text>}
   {stage==='recovery'&&<>{action('重新確認登入狀態',restore)}{action('清除本機登入並嘗試遠端登出',logout,false,true)}</>}
   {stage==='signedIn'&&profile&&<><Text style={styles.label}>已登入：{profile.profile.username}</Text><Text>{profile.profile.email??'未設定 Email'}</Text><Text>登入方式：{profile.profile.providers.join(' / ')}</Text>{!linkPending&&!emailLinkPhase&&!showUnlinkGoogle&&!showUnlinkEmail&&!showPasswordChange&&action('重新確認登入狀態',restore,false,true)}
+   {!identityPanelOpen&&<>
+    {action(collectionVisible?'收合本機收藏':'開啟本機收藏',()=>setCollectionVisible(v=>!v),false,true)}
+    {collectionVisible&&runtime&&<AccountCollectionPanel key={profile.userId+':'+profile.sessionId} session={profile} manager={runtime.manager} collection={runtime.collection} busy={busy} run={run} onSession={acceptCollectionSession} onRecovery={collectionRecovery} onMessage={setMessage}/>}
+   </>}
    {!showPasswordChange&&profile.profile.providers.length===1&&profile.profile.providers[0]==='EMAIL'&&<>
     {!showLink&&action('新增 Google 登入方式',()=>{setShowLink(true);setDevicePage(null);setConfirmDevice(null);},false,true)}
     {showLink&&<>
