@@ -117,6 +117,30 @@ async function main(){
  await rejected(await req('me',undefined,other.accessToken),401);
  await rejected(await req('me',undefined,extra.accessToken),401);
  assert.equal((await req('me',undefined,z.accessToken)).status,200);
+ // Authenticated password change: dedicated fixtures avoid consuming login budgets above.
+ const pwAccount=await account('change'),pwOther=await account('change_other'),pw1=await login(pwAccount),pw2=await login(pwAccount),pwZ=await login(pwOther);
+ for(const p of [pw1,pw2,pwZ])assert.equal((await req('me',undefined,p.accessToken)).status,200);
+ const replacement='lantern meadow copper orbit 82';
+ const changeBody={currentPassword:password,newPassword:replacement};
+ const change=(body=changeBody,token=pw1.accessToken)=>req('auth/password/change',body,token);
+ await rejected(await req('auth/password/change',changeBody),401);
+ await rejected(await change({...changeBody,userId:pwOther.userId}),400);
+ await rejected(await req('auth/password/change',changeBody,pw1.accessToken,{Origin:'https://example.test'}),403);
+ await rejected(await change({...changeBody,currentPassword:'wrong password long enough'}),401);
+ await rejected(await change({...changeBody,newPassword:'password password'}),401);
+ await rejected(await change({...changeBody,newPassword:password}),401);
+ assert.equal((await req('me',undefined,pw2.accessToken)).status,200);
+ const changed=await change();assert.equal(changed.status,200);assert.equal(changed.headers.get('cache-control'),'no-store');assert.deepEqual(await changed.json(),{accepted:true,requiresLogin:true});
+ for(const p of [pw1,pw2]){
+  await rejected(await req('me',undefined,p.accessToken),401);
+  await rejected(await req('auth/refresh',{refreshToken:p.refreshToken}),401);
+ }
+ await rejected(await change(),401);
+ await rejected(await req('auth/login',{email:pwAccount.email,password}),401);
+ const newLogin=await req('auth/login',{email:pwAccount.email,password:replacement});assert.equal(newLogin.status,200);assert.equal((await newLogin.json()).userId,pwAccount.userId);
+ assert.equal((await req('me',undefined,pwZ.accessToken)).status,200);
+ assert.equal((await pool.query("SELECT id FROM auth_security_events WHERE user_id=$1 AND event_type='PASSWORD_CHANGED' AND actor_family_id=$2",[pwAccount.userId,pw1.refreshFamilyId])).rowCount,1);
+ const hiddenChange=await fetch('http://127.0.0.1:3000/api/v1/auth/password/change',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(changeBody)});assert.equal(hiddenChange.status,404);
  // Real Redis subject limit; forwarded IP changes cannot bypass it.
  for(let i=0;i<10;i++)await rejected(await req('auth/login',{email:limited.email,password:'wrong password long enough'},undefined,{'X-Forwarded-For':'192.0.2.'+(i+1)}),401);
  await rejected(await req('auth/login',{email:limited.email,password}),401);

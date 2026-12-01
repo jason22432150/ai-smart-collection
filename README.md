@@ -292,3 +292,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-06b4c2 Mobile 解除 Email 登入方式
 
 [解除 Email 連結預覽](docs/architecture/auth-06b4c2-email-unlink-ui.md)：保留 Google 身分驗證、專用 OAuth Relay、確認解除及重新登入。
+
+## AUTH-06b4c3a 密碼變更 HTTP 預覽
+
+[密碼變更 API](docs/architecture/auth-06b4c3a-password-change-http.md)：登入後驗證原密碼、交易式更新、撤銷所有舊 Session，僅測試環境。

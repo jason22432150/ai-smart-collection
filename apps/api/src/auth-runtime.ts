@@ -8,6 +8,7 @@ const {createEmailReauthService}=require('./auth-reauth.cjs');
 const {createGoogleLinkService}=require('./auth-google-link.cjs');
 const {createEmailLinkService}=require('./auth-email-link.cjs');
 const {createUnlinkService}=require('./auth-unlink.cjs');
+const {createPasswordChangeService}=require('./auth-password-change.cjs');
 const {createAuthMailer}=require('./auth-mailer.cjs');
 const {createInvitedEmailService}=require('./auth-invited-email.cjs');
 const {connectAuthRedis}=require('./auth-redis-adapter.cjs');
@@ -55,6 +56,7 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
  private limiter:Limiter={check:async()=>({allowed:false})};
  private tokens:Tokens|null=null;
  private sessions:Sessions|null=null;
+ private passwords:{change:(input:{accessToken:string;clientIp:string;currentPassword:string;newPassword:string})=>Promise<{accepted:true;requiresLogin:true}>}|null=null;
  private ready=false;
  private invites:InviteService|null=null;
  private recovery:ResetPreview|null=null;
@@ -87,7 +89,10 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
     this.reauth=createEmailReauthService({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens});
     this.googleLinkService=createGoogleLinkService({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens,google:this.googleLinkProvider});
    }
-   if(m.http)this.sessions=createSessionManager({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens});
+   if(m.http){
+    this.sessions=createSessionManager({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens});
+    this.passwords=createPasswordChangeService({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens});
+   }
    if(mail){const mailer=createAuthMailer(mail);if(googleConfig?.relay){this.emailLinkProvider=createGooglePreview(this.db.pool,this.limiter,googleConfig,'LINK_EMAIL');this.emailLinkService=createEmailLinkService({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens,google:this.emailLinkProvider,mailer});}this.invites=createInvitedEmailService({pool:this.db.pool,limiter:this.limiter,mailer});if(resetKey){this.recovery=new ResetPreview(this.limiter,mailer,resetKey);this.recovery.start();}}
    this.ready=true;
   }catch{await this.recovery?.stop();this.limiter.close?.();throw Error('auth_preview_initialization_failed');}
@@ -106,6 +111,7 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
  emailLink(){if(!this.emailLinkEnabled||!this.emailLinkService||!this.emailLinkProvider)throw new NotFoundException();return {link:this.emailLinkService,provider:this.emailLinkProvider};}
  get unlinkEnabled(){return this.googleRelayEnabled&&this.unlinkService!==null&&this.unlinkProvider!==null;}
  unlink(){if(!this.unlinkEnabled||!this.unlinkService||!this.unlinkProvider)throw new NotFoundException();return {service:this.unlinkService,provider:this.unlinkProvider};}
+ passwordChange(){if(!this.httpEnabled||!this.passwords)throw new NotFoundException();return this.passwords;}
  verifier(){return this.tokens?.verifyDetailed??null;}
  http(){
   if(!this.httpEnabled||!this.tokens||!this.sessions)throw new NotFoundException();

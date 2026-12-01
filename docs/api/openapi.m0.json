@@ -767,6 +767,41 @@
             "writeOnly": true
           }
         }
+      },
+      "NativeChangePassword": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "currentPassword",
+          "newPassword"
+        ],
+        "properties": {
+          "currentPassword": {
+            "type": "string",
+            "maxLength": 512,
+            "writeOnly": true
+          },
+          "newPassword": {
+            "type": "string",
+            "maxLength": 512,
+            "writeOnly": true
+          }
+        }
+      },
+      "NativePasswordChanged": {
+        "type": "object",
+        "required": [
+          "accepted",
+          "requiresLogin"
+        ],
+        "properties": {
+          "accepted": {
+            "const": true
+          },
+          "requiresLogin": {
+            "const": true
+          }
+        }
       }
     }
   },
@@ -3279,6 +3314,102 @@
           },
           "503": {
             "description": "Service unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/password/change": {
+      "post": {
+        "tags": [
+          "Native auth preview"
+        ],
+        "summary": "Change existing Email password",
+        "description": "Test-only authenticated native HTTP. Requires current Email password and approved account; revokes every session and outstanding credential proof atomically.",
+        "security": [
+          {
+            "previewBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NativeChangePassword"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativePasswordChanged"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid credential or denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Unsupported browser transport",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Preview disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "JSON required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Authentication unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
         }
       }

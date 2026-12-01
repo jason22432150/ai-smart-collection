@@ -3,7 +3,7 @@
 // Closed schema: no raw password, token, IP, email, or arbitrary metadata.
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const valid=value=>typeof value==='string'&&UUID.test(value);
-const single=new Set(['EMAIL_LOGIN','GOOGLE_LOGIN','GOOGLE_LINKED','EMAIL_LINKED','GOOGLE_UNLINKED','EMAIL_UNLINKED','REFRESH_ROTATED','REFRESH_REJECTED','REFRESH_REVOKED','LOGOUT_CURRENT','LOGOUT_ALL']);
+const single=new Set(['EMAIL_LOGIN','GOOGLE_LOGIN','GOOGLE_LINKED','EMAIL_LINKED','GOOGLE_UNLINKED','EMAIL_UNLINKED','PASSWORD_CHANGED','REFRESH_ROTATED','REFRESH_REJECTED','REFRESH_REVOKED','LOGOUT_CURRENT','LOGOUT_ALL']);
 async function recordSecurityEvent(client,type,userId,actorFamilyId=null,targetFamilyId=null){
   if(!valid(userId))throw TypeError('invalid_security_event');
   const shape=(single.has(type)&&valid(actorFamilyId)&&targetFamilyId===null)||

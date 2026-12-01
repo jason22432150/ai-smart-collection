@@ -3,6 +3,7 @@ import {AuthContext} from './auth-context';
 import type {AuthRequest} from './auth-context';
 import {AuthRuntime} from './auth-runtime';
 import {AuthHttpRoute} from './auth-http-policy';
+const {PasswordChangeRejectedError}=require('./auth-password-change.cjs');
 const {UnlinkRejectedError}=require('./auth-unlink.cjs');
 const {EmailLinkRejectedError}=require('./auth-email-link.cjs');
 const {ReauthRejectedError}=require('./auth-reauth.cjs');
@@ -32,7 +33,7 @@ async function safe<T>(fn:()=>Promise<T>):Promise<T>{
  try{return await fn();}catch(e){
   if(e instanceof HttpException)throw e;
   if(e instanceof OidcAttemptPendingError)throw new ConflictException('authorization_pending');
-  if(e instanceof InvalidEmailCredentialsError||e instanceof InvalidRefreshSessionError||e instanceof SessionManagementRejectedError||e instanceof InvitedEmailRejectedError||e instanceof InvalidPasswordResetError||e instanceof OidcAttemptRejectedError||e instanceof GoogleOidcRejectedError||e instanceof OidcLoginRejectedError||e instanceof ReauthRejectedError||e instanceof GoogleLinkRejectedError||e instanceof EmailLinkRejectedError||e instanceof UnlinkRejectedError)throw new UnauthorizedException();
+  if(e instanceof InvalidEmailCredentialsError||e instanceof InvalidRefreshSessionError||e instanceof SessionManagementRejectedError||e instanceof InvitedEmailRejectedError||e instanceof InvalidPasswordResetError||e instanceof OidcAttemptRejectedError||e instanceof GoogleOidcRejectedError||e instanceof OidcLoginRejectedError||e instanceof ReauthRejectedError||e instanceof GoogleLinkRejectedError||e instanceof EmailLinkRejectedError||e instanceof UnlinkRejectedError||e instanceof PasswordChangeRejectedError)throw new UnauthorizedException();
   throw new ServiceUnavailableException();
  }
 }
@@ -68,6 +69,13 @@ export class AuthController {
  async reset(@Req() req:AuthRequest,@Body() raw:unknown){
   const b=bodyFields(raw,['resetToken','password']);
   return safe(()=>this.runtime.resetPreview().reset(field(b.resetToken,256),field(b.password,512),ip(req)));
+ }
+ @Post('password/change')
+ @HttpCode(200)
+ @AuthHttpRoute('authenticated')
+ async changePassword(@Req() req:AuthRequest,@Body() raw:unknown){
+  const b=bodyFields(raw,['currentPassword','newPassword']);
+  return safe(()=>this.runtime.passwordChange().change({currentPassword:field(b.currentPassword,512),newPassword:field(b.newPassword,512),accessToken:req.headers.authorization!.slice(7),clientIp:ip(req)}));
  }
  @Post('google/begin')
  @HttpCode(200)
