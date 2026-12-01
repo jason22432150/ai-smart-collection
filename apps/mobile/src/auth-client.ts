@@ -4,6 +4,9 @@ export type Profile=Readonly<{userId:string;username:string;email:string|null;pr
 export type SessionView=Readonly<{userId:string;sessionId:string;profile:Profile;accessExpiresAt:string}>;
 export type DeviceSession=Readonly<{familyId:string;deviceLabel:string|null;createdAt:string;lastRefreshAt:string;expiresAt:string;current:boolean}>;
 export type DevicePage=Readonly<{items:readonly DeviceSession[];nextCursor:string|null}>;
+export type AccountSessionKey=Readonly<{userId:string;sessionId:string}>;
+export type AccountUploadRow=Readonly<{id:string;originalUrl:string;canonicalUrl:string}>;
+export type AccountUploadResult=Readonly<{ok:true;remoteId:string}|{ok:false;error:'NETWORK'|'UNAUTHORIZED'|'CONFLICT'|'UNAVAILABLE'}>;
 export interface CredentialStore {read():Promise<string|null>;write(value:string):Promise<void>;clear():Promise<void>}
 type ErrorKind='pending'|'invalid'|'unavailable'|'storage'|'configuration'|'signed_out'|'session_exists';
 export class AuthClientError extends Error {
@@ -128,6 +131,24 @@ export function createAuthClient(baseUrl:string,{http=fetch,allowLoopback=false,
    const v=object(await call('auth/password/change',{currentPassword,newPassword},p.accessToken));
    if(v.accepted!==true||v.requiresLogin!==true)return fail('unavailable');
   },
+  uploadAccountBookmark:async(p:TokenPair,row:AccountUploadRow):Promise<AccountUploadResult>=>{
+   if(!origin.startsWith('https://')||p.userId==='00000000-0000-4000-8000-000000000001'||!opaque32(row.id)||typeof row.originalUrl!=='string'||row.originalUrl.length>2048||typeof row.canonicalUrl!=='string'||row.canonicalUrl.length>4096)return fail('configuration');
+   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeoutMs);
+   try{
+    let res:Response;
+    try{res=await http(origin+'/api/v1/bookmarks',{method:'POST',headers:{Accept:'application/json','Content-Type':'application/json',Authorization:'Bearer '+p.accessToken},body:JSON.stringify({url:row.originalUrl,clientRequestId:row.id}),credentials:'omit',redirect:'error',signal:controller.signal});}
+    catch{return {ok:false,error:'NETWORK'};}
+    if(res.redirected||(res.url&&res.url!==origin+'/api/v1/bookmarks'))return {ok:false,error:'UNAVAILABLE'};
+    if(res.status===401)return {ok:false,error:'UNAUTHORIZED'};
+    if(res.status===409)return {ok:false,error:'CONFLICT'};
+    if(res.status!==201)return {ok:false,error:'UNAVAILABLE'};
+    const raw=await res.text();if(raw.length>16384)return {ok:false,error:'UNAVAILABLE'};
+    const v=object(JSON.parse(raw)),data=object(v.data);
+    if(typeof v.alreadySaved!=='boolean'||!uuid(data.id)||data.canonicalUrl!==row.canonicalUrl)return {ok:false,error:'UNAVAILABLE'};
+    return {ok:true,remoteId:data.id};
+   }catch{return {ok:false,error:'UNAVAILABLE'};}
+   finally{clearTimeout(timer);}
+  },
   requestInvitation:(email:string,invitationToken:string)=>accepted('auth/invite/email/request',{email,invitationToken}),
   activateInvitation:async(email:string,invitationToken:string,verificationToken:string,username:string,password:string)=>{const v=object(await call('auth/invite/email/activate',{email,invitationToken,verificationToken,username,password}));if(!uuid(v.userId)||typeof v.email!=='string'||v.requiresVerification!==false)return fail('unavailable');},
   forgotPassword:(email:string)=>accepted('auth/password/forgot',{email}),
@@ -205,7 +226,36 @@ export function createSessionManager(client:AuthClient,store:CredentialStore,now
   if(!p||(expectedUserId!==undefined&&p.userId!==expectedUserId))return fail('signed_out');
   return p;
  }
+ async function accountActor(expected:AccountSessionKey):Promise<SessionView>{
+  if(!current||!view||current.userId!==expected.userId||current.sessionId!==expected.sessionId)return fail('signed_out');
+  if(Date.parse(current.expiresAt)<=now()){await clear();return fail('signed_out');}
+  if(link&&link.expiresAt<=now())link=null;
+  if(emailLink&&emailLink.expiresAt<=now())emailLink=null;
+  if(emailUnlink&&emailUnlink.expiresAt<=now())emailUnlink=null;
+  if(link||emailLink||emailUnlink)return fail('session_exists');
+  if(!client.origin.startsWith('https://')||current.userId==='00000000-0000-4000-8000-000000000001')return fail('configuration');
+  return view;
+ }
  return Object.freeze({
+  /** Local work is scoped to a previously confirmed session, including offline.
+   * Never expose its result after a session switch. No network refresh here. */
+  accountLocal:<T>(expected:AccountSessionKey,work:(origin:string,session:SessionView)=>Promise<T>)=>serial(async()=>{
+   const session=await accountActor(expected);
+   return work(client.origin,session);
+  }),
+  /** One row per serialized step; logout can interleave between steps. */
+  accountUpload:(expected:AccountSessionKey,prepare:(origin:string,session:SessionView)=>Promise<AccountUploadRow|null>,finish:(result:AccountUploadResult)=>Promise<void>):Promise<{session:SessionView|null;result:AccountUploadResult|null}>=>serial(async()=>{
+   await accountActor(expected);
+   const p=await activePair(expected.userId);
+   const session=view;if(!session)return fail('signed_out');
+   const row=await prepare(client.origin,session);
+   if(!row)return {session,result:null};
+   if(Date.parse(p.accessExpiresAt)<=now()||Date.parse(p.expiresAt)<=now())return fail('signed_out');
+   const result=await client.uploadAccountBookmark(p,row);
+   if(!result.ok&&result.error==='UNAUTHORIZED')await clear();
+   await finish(result);
+   return {session:view,result};
+  }),
   restore:()=>serial(restoreInternal),
   signIn:(email:string,password:string,deviceLabel?:string)=>serial(async()=>{
    if(google&&Date.parse(google.expiresAt)<=now())google=null;
