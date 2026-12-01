@@ -109,6 +109,11 @@ export function createAuthClient(baseUrl:string,{http=fetch,allowLoopback=false,
    const v=object(await call('auth/link/email/activate',{email,verificationToken,password},p.accessToken));
    if(v.userId!==p.userId||v.provider!=='EMAIL'||v.requiresLogin!==true)return fail('unavailable');
   },
+  unlinkGoogle:async(p:TokenPair,password:string)=>{
+   if(!password||password.length>512)return fail('invalid');
+   const v=object(await call('auth/unlink/google',{password},p.accessToken));
+   if(v.userId!==p.userId||v.provider!=='GOOGLE'||v.requiresLogin!==true)return fail('unavailable');
+  },
   requestInvitation:(email:string,invitationToken:string)=>accepted('auth/invite/email/request',{email,invitationToken}),
   activateInvitation:async(email:string,invitationToken:string,verificationToken:string,username:string,password:string)=>{const v=object(await call('auth/invite/email/activate',{email,invitationToken,verificationToken,username,password}));if(!uuid(v.userId)||typeof v.email!=='string'||v.requiresVerification!==false)return fail('unavailable');},
   forgotPassword:(email:string)=>accepted('auth/password/forgot',{email}),
@@ -289,6 +294,17 @@ export function createSessionManager(client:AuthClient,store:CredentialStore,now
   }),
   cancelEmailLink:()=>serial(async()=>{emailLink=null;}),
   emailLinkPending:()=>emailLink&&emailLink.expiresAt>now()&&current?.sessionId===emailLink.sessionId?Object.freeze({phase:emailLink.phase,email:emailLink.email,expiresAt:new Date(emailLink.expiresAt).toISOString()}):null,
+  unlinkGoogle:(expectedUserId:string,password:string)=>serial(async()=>{
+   const p=await activePair(expectedUserId);
+   if(!view?.profile.providers.includes('EMAIL')||!view.profile.providers.includes('GOOGLE')||!password||password.length>512)return fail('invalid');
+   try{await client.unlinkGoogle(p,password);}
+   catch(e){
+    // Explicit rejection is not success; unknown mutation outcome requires recovery.
+    if(e instanceof AuthClientError&&e.kind==='invalid')throw e;
+    await clear();throw e;
+   }
+   await clear();
+  }),
   devices:(expectedUserId:string,after:string|null=null)=>serial(async()=>{
    const p=await activePair(expectedUserId);
    return client.devices(p,after);

@@ -292,3 +292,48 @@ test('reverse link uncertain mail request or activation never automatically repl
  f.activation='offline';await assert.rejects(m.activateEmailLink(owner,f.proof,'fixture password'),/unavailable/);assert.equal(f.raw,null);await assert.rejects(m.activateEmailLink(owner,f.proof,'fixture password'),/invalid/);
  assert.equal(f.calls.filter(c=>c.path==='auth/link/email/activate').length,1);
 });
+
+function unlinkGoogleFixture(providers=['EMAIL','GOOGLE']){
+ let raw=null,mode='success',calls=[];
+ const issued=tokens();
+ const store={read:async()=>raw,write:async v=>{raw=v;},clear:async()=>{raw=null;}};
+ const json=(v,status=200)=>new Response(JSON.stringify(v),{status});
+ const http=async(url,opts)=>{
+  const path=url.split('/api/v1/')[1],body=opts.body?JSON.parse(opts.body):undefined;calls.push({path,body});
+  if(path==='auth/login')return json(issued);
+  assert.equal(opts.headers.Authorization,'Bearer '+issued.accessToken);
+  if(path==='me')return json({data:{userId:owner,username:'fixture',email:'user@example.test',providers}});
+  if(path==='auth/unlink/google'){
+   assert.deepEqual(body,{password:'fixture password'});assert.equal(opts.credentials,'omit');
+   if(mode==='invalid')return json({},401);
+   if(mode==='offline')throw Error('offline');
+   return json({userId:mode==='wrong-owner'?randomUUID():owner,provider:'GOOGLE',requiresLogin:true});
+  }
+  throw Error('unexpected path');
+ };
+ const manager=createSessionManager(createAuthClient(origin,{http}),store,()=>start);
+ return {manager,calls,get raw(){return raw;},set mode(v){mode=v;}};
+}
+test('Google unlink requires both login methods, same account and retained Email password',async()=>{
+ for(const providers of [['EMAIL'],['GOOGLE']]){
+  const f=unlinkGoogleFixture(providers),m=f.manager;await m.signIn('user@example.test','password');
+  await assert.rejects(m.unlinkGoogle(owner,'fixture password'),/invalid/);
+  assert.equal(f.calls.filter(c=>c.path==='auth/unlink/google').length,0);assert.ok(f.raw);
+ }
+ const f=unlinkGoogleFixture(),m=f.manager;await m.signIn('user@example.test','password');
+ await assert.rejects(m.unlinkGoogle(randomUUID(),'fixture password'),/signed_out/);
+ await assert.rejects(m.unlinkGoogle(owner,''),/invalid/);
+ assert.equal(f.calls.filter(c=>c.path==='auth/unlink/google').length,0);
+ f.mode='invalid';await assert.rejects(m.unlinkGoogle(owner,'fixture password'),/invalid/);assert.ok(f.raw);
+ f.mode='success';await m.unlinkGoogle(owner,'fixture password');assert.equal(f.raw,null);assert.equal(m.snapshot(),null);
+ await assert.rejects(m.unlinkGoogle(owner,'fixture password'),/signed_out/);
+ assert.equal(f.calls.filter(c=>c.path==='auth/unlink/google').length,2);
+});
+test('Google unlink uncertain response clears local credentials and cannot replay',async()=>{
+ for(const mode of ['offline','wrong-owner']){
+  const f=unlinkGoogleFixture(),m=f.manager;await m.signIn('user@example.test','password');f.mode=mode;
+  await assert.rejects(m.unlinkGoogle(owner,'fixture password'),/unavailable/);assert.equal(f.raw,null);
+  await assert.rejects(m.unlinkGoogle(owner,'fixture password'),/signed_out/);
+  assert.equal(f.calls.filter(c=>c.path==='auth/unlink/google').length,1);
+ }
+});
