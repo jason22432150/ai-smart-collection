@@ -32,6 +32,8 @@ export default function AuthPreviewScreen(){
  const [profile,setProfile]=useState<SessionView|null>(null);
  const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[invite,setInvite]=useState(''),[proof,setProof]=useState(''),[username,setUsername]=useState('');
  const [googlePending,setGooglePending]=useState(false);
+ const [linkPending,setLinkPending]=useState(false);
+ const [showLink,setShowLink]=useState(false);
  const [devicePage,setDevicePage]=useState<DevicePage|null>(null);
  const [confirmDevice,setConfirmDevice]=useState<DeviceSession|null>(null);
  const [message,setMessage]=useState(''),[busy,setBusy]=useState(false);
@@ -46,7 +48,7 @@ export default function AuthPreviewScreen(){
  function showSession(v:SessionView|null){
   if(!mounted.current)return;
   setDevicePage(null);setConfirmDevice(null);setProfile(v);setStage(v?'signedIn':'anonymous');
-  if(v){setGooglePending(false);setInvite('');}else{const pending=!!getRuntime().manager.googlePending();setGooglePending(pending);if(pending)setMode('google');}
+  if(v){setGooglePending(false);setInvite('');const pending=!!getRuntime().manager.googleLinkPending();setLinkPending(pending);setShowLink(pending);}else{setLinkPending(false);setShowLink(false);const pending=!!getRuntime().manager.googlePending();setGooglePending(pending);if(pending)setMode('google');}
  }
  const restore=()=>run(async()=>{showSession(await getRuntime().manager.restore());},()=>{setProfile(null);setStage('recovery');});
  useEffect(()=>{mounted.current=true;void restore();return()=>{mounted.current=false;};},[]);
@@ -58,7 +60,7 @@ export default function AuthPreviewScreen(){
   const result=await getRuntime().manager.logout();showSession(null);changeModeAfterLogout();
   if(mounted.current)setMessage(result.remoteRevoked?'已登出。':'本機憑證已清除，無法確認遠端 Session 已撤銷。');
  },()=>{setProfile(null);setStage('recovery');});
- function changeModeAfterLogout(){setMode('login');setGooglePending(false);setEmail('');setPassword('');setInvite('');setProof('');setUsername('');}
+ function changeModeAfterLogout(){setLinkPending(false);setShowLink(false);setMode('login');setGooglePending(false);setEmail('');setPassword('');setInvite('');setProof('');setUsername('');}
  const signIn=()=>run(async()=>{
   const p=password;setPassword('');
   showSession(await getRuntime().manager.signIn(email.trim(),p));
@@ -76,6 +78,26 @@ export default function AuthPreviewScreen(){
  });
  const cancelGoogle=()=>run(async()=>{
   await getRuntime().manager.cancelGoogleSignIn();setGooglePending(false);setInvite('');setMode('login');setMessage('已取消本次 Google 登入。');
+ });
+ function linkFailure(e:unknown){
+  const pending=!!runtime?.manager.googleLinkPending();setLinkPending(pending);
+  if(!runtime?.manager.snapshot()){setProfile(null);setStage('recovery');setShowLink(false);setMessage('無法確認連結結果。請重新確認登入狀態，不會自動重送。');}
+ }
+ const beginLink=()=>run(async()=>{
+  if(!profile)return;
+  const manager=getRuntime().manager,p=password;setPassword('');setDevicePage(null);setConfirmDevice(null);
+  const a=await manager.beginGoogleLink(profile.userId,p,()=>getRandomBytesAsync(32));
+  try{await Linking.openURL(a.authorizationUrl);}catch{await manager.cancelGoogleLink();throw new AuthClientError('unavailable');}
+  if(mounted.current){setLinkPending(!!manager.googleLinkPending());setMessage('完成瀏覽器的 Google 授權後，返回 App 確認連結。');}
+ },linkFailure);
+ const finishLink=()=>run(async()=>{
+  if(!profile)return;
+  await getRuntime().manager.completeGoogleLink(profile.userId);
+  showSession(null);changeModeAfterLogout();
+  if(mounted.current)setMessage('Google 已連結至原帳號，請重新登入。');
+ },linkFailure);
+ const cancelLink=()=>run(async()=>{
+  await getRuntime().manager.cancelGoogleLink();setLinkPending(false);setShowLink(false);setPassword('');setMessage('已取消本次連結。');
  });
  function deviceFailure(e:unknown){
   setDevicePage(null);setConfirmDevice(null);
@@ -126,8 +148,17 @@ export default function AuthPreviewScreen(){
   <Text style={styles.caption}>伺服器：{authPreviewOrigin}</Text>
   {stage==='checking'&&<Text>正在確認登入狀態…</Text>}
   {stage==='recovery'&&<>{action('重新確認登入狀態',restore)}{action('清除本機登入並嘗試遠端登出',logout,false,true)}</>}
-  {stage==='signedIn'&&profile&&<><Text style={styles.label}>已登入：{profile.profile.username}</Text><Text>{profile.profile.email??'未設定 Email'}</Text><Text>登入方式：{profile.profile.providers.join(' / ')}</Text>{action('重新確認登入狀態',restore,false,true)}
-   <Text style={styles.label}>登入裝置</Text>
+  {stage==='signedIn'&&profile&&<><Text style={styles.label}>已登入：{profile.profile.username}</Text><Text>{profile.profile.email??'未設定 Email'}</Text><Text>登入方式：{profile.profile.providers.join(' / ')}</Text>{!linkPending&&action('重新確認登入狀態',restore,false,true)}
+   {profile.profile.providers.length===1&&profile.profile.providers[0]==='EMAIL'&&<>
+    {!showLink&&action('新增 Google 登入方式',()=>{setShowLink(true);setDevicePage(null);setConfirmDevice(null);},false,true)}
+    {showLink&&<>
+     <Text style={styles.caption}>連結成功會保留原帳號及收藏，並撤銷所有舊登入。請重新登入。不要選擇其他人的 Google 帳號。</Text>
+     {!linkPending&&<>{field('目前 Email 密碼',password,setPassword,{secret:true})}{action('重新驗證並開啟 Google 授權',beginLink,!password)}</>}
+     {linkPending&&action('確認連結 Google 帳號',finishLink)}
+     {action('取消帳號連結',cancelLink,false,true)}
+    </>}
+   </>}
+   {!showLink&&<><Text style={styles.label}>登入裝置</Text>
    {action('重新整理裝置清單',()=>loadDevices(),false,true)}
    {devicePage&&<>
     {devicePage.items.length===0&&<Text>本頁沒有裝置。</Text>}
@@ -144,7 +175,7 @@ export default function AuthPreviewScreen(){
     <Text>確定登出「{confirmDevice.deviceLabel||'未命名裝置'}」？該裝置將需要重新登入。</Text>
     {action('確認遠端登出',revokeDevice)}{action('取消',()=>setConfirmDevice(null),false,true)}
    </View>}
-   {action('登出',logout)}</>}
+   </>}{action('登出',logout)}</>}
   {stage==='anonymous'&&<>
    {mode!=='reset'&&mode!=='google'&&field('Email',email,setEmail,{mail:true,max:254})}
    {mode==='login'&&<>{field('密碼',password,setPassword,{secret:true})}{action('登入',signIn,!email.trim()||!password)}{action('使用 Google 登入',()=>changeMode('google'),false,true)}{action('持有邀請碼，啟用帳號',()=>changeMode('invite'),false,true)}{action('忘記密碼',()=>changeMode('forgot'),false,true)}{action('已有密碼重設碼',()=>changeMode('reset'),false,true)}</>}
