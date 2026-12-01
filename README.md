@@ -296,3 +296,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-06b4c3a 密碼變更 HTTP 預覽
 
 [密碼變更 API](docs/architecture/auth-06b4c3a-password-change-http.md)：登入後驗證原密碼、交易式更新、撤銷所有舊 Session，僅測試環境。
+
+## AUTH-06b4c3b Mobile 密碼管理
+
+[登入後修改密碼預覽](docs/architecture/auth-06b4c3b-password-change-ui.md)：原密碼、新密碼確認、所有舊 Session 撤銷及重新登入。

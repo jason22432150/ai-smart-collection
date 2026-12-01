@@ -39,6 +39,9 @@ export default function AuthPreviewScreen(){
  const [showUnlinkGoogle,setShowUnlinkGoogle]=useState(false);
  const [showUnlinkEmail,setShowUnlinkEmail]=useState(false);
  const [emailUnlinkPending,setEmailUnlinkPending]=useState(false);
+ const [showPasswordChange,setShowPasswordChange]=useState(false);
+ const [newPassword,setNewPassword]=useState('');
+ const [confirmPassword,setConfirmPassword]=useState('');
  const [devicePage,setDevicePage]=useState<DevicePage|null>(null);
  const [confirmDevice,setConfirmDevice]=useState<DeviceSession|null>(null);
  const [message,setMessage]=useState(''),[busy,setBusy]=useState(false);
@@ -52,7 +55,7 @@ export default function AuthPreviewScreen(){
  }
  function showSession(v:SessionView|null){
   if(!mounted.current)return;
-  setShowUnlinkGoogle(false);const pendingUnlink=!!v&&!!getRuntime().manager.emailUnlinkPending();setShowUnlinkEmail(pendingUnlink);setEmailUnlinkPending(pendingUnlink);setPassword('');setDevicePage(null);setConfirmDevice(null);setProfile(v);setStage(v?'signedIn':'anonymous');
+  setShowPasswordChange(false);setNewPassword('');setConfirmPassword('');setShowUnlinkGoogle(false);const pendingUnlink=!!v&&!!getRuntime().manager.emailUnlinkPending();setShowUnlinkEmail(pendingUnlink);setEmailUnlinkPending(pendingUnlink);setPassword('');setDevicePage(null);setConfirmDevice(null);setProfile(v);setStage(v?'signedIn':'anonymous');
   if(v){setGooglePending(false);setInvite('');const pending=!!getRuntime().manager.googleLinkPending();setLinkPending(pending);setShowLink(pending);const e=getRuntime().manager.emailLinkPending();setShowEmailLink(!!e);setEmailLinkPhase(e?.phase??null);if(e)setEmail(e.email);}else{setShowEmailLink(false);setEmailLinkPhase(null);setLinkPending(false);setShowLink(false);const pending=!!getRuntime().manager.googlePending();setGooglePending(pending);if(pending)setMode('google');}
  }
  const restore=()=>run(async()=>{showSession(await getRuntime().manager.restore());},()=>{setProfile(null);setStage('recovery');});
@@ -65,7 +68,7 @@ export default function AuthPreviewScreen(){
   const result=await getRuntime().manager.logout();showSession(null);changeModeAfterLogout();
   if(mounted.current)setMessage(result.remoteRevoked?'已登出。':'本機憑證已清除，無法確認遠端 Session 已撤銷。');
  },()=>{setProfile(null);setStage('recovery');});
- function changeModeAfterLogout(){setShowUnlinkEmail(false);setEmailUnlinkPending(false);setShowUnlinkGoogle(false);setShowEmailLink(false);setEmailLinkPhase(null);setLinkPending(false);setShowLink(false);setMode('login');setGooglePending(false);setEmail('');setPassword('');setInvite('');setProof('');setUsername('');}
+ function changeModeAfterLogout(){setShowPasswordChange(false);setNewPassword('');setConfirmPassword('');setShowUnlinkEmail(false);setEmailUnlinkPending(false);setShowUnlinkGoogle(false);setShowEmailLink(false);setEmailLinkPhase(null);setLinkPending(false);setShowLink(false);setMode('login');setGooglePending(false);setEmail('');setPassword('');setInvite('');setProof('');setUsername('');}
  const signIn=()=>run(async()=>{
   const p=password;setPassword('');
   showSession(await getRuntime().manager.signIn(email.trim(),p));
@@ -163,6 +166,19 @@ export default function AuthPreviewScreen(){
  const cancelEmailUnlink=()=>run(async()=>{
   await getRuntime().manager.cancelEmailUnlink();setShowUnlinkEmail(false);setEmailUnlinkPending(false);setMessage('已取消解除 Email 登入方式。');
  });
+ function clearPasswordFields(){setPassword('');setNewPassword('');setConfirmPassword('');}
+ const passwordReady=!!password&&!!newPassword&&newPassword===confirmPassword&&newPassword!==password&&[...newPassword].length>=15&&[...newPassword].length<=128;
+ const changePassword=()=>run(async()=>{
+  if(!profile||!showPasswordChange||!passwordReady)return;
+  const old=password,next=newPassword;clearPasswordFields();
+  await getRuntime().manager.changePassword(profile.userId,old,next);
+  showSession(null);changeModeAfterLogout();
+  if(mounted.current)setMessage('密碼已變更，所有舊登入已失效。請使用新密碼重新登入。');
+ },e=>{
+  if(!runtime?.manager.snapshot()||(e instanceof AuthClientError&&e.kind==='signed_out')){
+   setShowPasswordChange(false);setProfile(null);setStage('recovery');setMessage('無法確認密碼變更結果，請重新確認登入狀態，不會自動重送。');
+  }
+ });
  function deviceFailure(e:unknown){
   setDevicePage(null);setConfirmDevice(null);
   if(e instanceof AuthClientError&&(e.kind==='signed_out'||e.kind==='invalid'||e.kind==='storage')||!runtime?.manager.snapshot()){
@@ -212,8 +228,8 @@ export default function AuthPreviewScreen(){
   <Text style={styles.caption}>伺服器：{authPreviewOrigin}</Text>
   {stage==='checking'&&<Text>正在確認登入狀態…</Text>}
   {stage==='recovery'&&<>{action('重新確認登入狀態',restore)}{action('清除本機登入並嘗試遠端登出',logout,false,true)}</>}
-  {stage==='signedIn'&&profile&&<><Text style={styles.label}>已登入：{profile.profile.username}</Text><Text>{profile.profile.email??'未設定 Email'}</Text><Text>登入方式：{profile.profile.providers.join(' / ')}</Text>{!linkPending&&!emailLinkPhase&&!showUnlinkGoogle&&!showUnlinkEmail&&action('重新確認登入狀態',restore,false,true)}
-   {profile.profile.providers.length===1&&profile.profile.providers[0]==='EMAIL'&&<>
+  {stage==='signedIn'&&profile&&<><Text style={styles.label}>已登入：{profile.profile.username}</Text><Text>{profile.profile.email??'未設定 Email'}</Text><Text>登入方式：{profile.profile.providers.join(' / ')}</Text>{!linkPending&&!emailLinkPhase&&!showUnlinkGoogle&&!showUnlinkEmail&&!showPasswordChange&&action('重新確認登入狀態',restore,false,true)}
+   {!showPasswordChange&&profile.profile.providers.length===1&&profile.profile.providers[0]==='EMAIL'&&<>
     {!showLink&&action('新增 Google 登入方式',()=>{setShowLink(true);setDevicePage(null);setConfirmDevice(null);},false,true)}
     {showLink&&<>
      <Text style={styles.caption}>連結成功會保留原帳號及收藏，並撤銷所有舊登入。請重新登入。不要選擇其他人的 Google 帳號。</Text>
@@ -222,7 +238,7 @@ export default function AuthPreviewScreen(){
      {action('取消帳號連結',cancelLink,false,true)}
     </>}
    </>}
-   {profile.profile.providers.length===1&&profile.profile.providers[0]==='GOOGLE'&&<>
+   {!showPasswordChange&&profile.profile.providers.length===1&&profile.profile.providers[0]==='GOOGLE'&&<>
     {!showEmailLink&&action('新增 Email 登入方式',()=>{setEmail('');setProof('');setPassword('');setShowEmailLink(true);setDevicePage(null);setConfirmDevice(null);},false,true)}
     {showEmailLink&&<>
      <Text style={styles.caption}>請先驗證原 Google 身分及新信箱。成功後保留原帳號和收藏，所有舊登入會被撤銷。</Text>
@@ -232,7 +248,7 @@ export default function AuthPreviewScreen(){
      {action('取消 Email 帳號連結',cancelEmailLink,false,true)}
     </>}
    </>}
-   {profile.profile.providers.includes('EMAIL')&&profile.profile.providers.includes('GOOGLE')&&<>
+   {!showPasswordChange&&profile.profile.providers.includes('EMAIL')&&profile.profile.providers.includes('GOOGLE')&&<>
     {!showUnlinkGoogle&&!showUnlinkEmail&&action('解除 Google 登入方式',()=>{setPassword('');setShowUnlinkGoogle(true);setDevicePage(null);setConfirmDevice(null);},false,true)}
     {showUnlinkGoogle&&<>
      <Text style={styles.caption}>移除 Google 後，只能使用 Email 登入。原帳號及收藏不變，所有舊登入會被撤銷。請確認你仍可使用 Email 和密碼。</Text>
@@ -241,7 +257,7 @@ export default function AuthPreviewScreen(){
      {action('取消解除連結',()=>{setShowUnlinkGoogle(false);setPassword('');},false,true)}
     </>}
    </>}
-   {profile.profile.providers.includes('EMAIL')&&profile.profile.providers.includes('GOOGLE')&&!showUnlinkGoogle&&<>
+   {!showPasswordChange&&profile.profile.providers.includes('EMAIL')&&profile.profile.providers.includes('GOOGLE')&&!showUnlinkGoogle&&<>
     {!showUnlinkEmail&&action('解除 Email 登入方式',()=>{setShowUnlinkEmail(true);setPassword('');setDevicePage(null);setConfirmDevice(null);},false,true)}
     {showUnlinkEmail&&<>
      <Text style={styles.caption}>移除 Email 後，原 Email 登入及密碼將失效。請確認你仍可使用原 Google 帳號；原帳號及收藏不變，所有舊登入將被撤銷。</Text>
@@ -250,7 +266,19 @@ export default function AuthPreviewScreen(){
      {action('取消解除 Email 連結',cancelEmailUnlink,false,true)}
     </>}
    </>}
-   {!showLink&&!showEmailLink&&!showUnlinkGoogle&&!showUnlinkEmail&&<><Text style={styles.label}>登入裝置</Text>
+   {profile.profile.providers.includes('EMAIL')&&!showLink&&!showEmailLink&&!showUnlinkGoogle&&!showUnlinkEmail&&<>
+    {!showPasswordChange&&action('修改 Email 密碼',()=>{clearPasswordFields();setShowPasswordChange(true);setDevicePage(null);setConfirmDevice(null);},false,true)}
+    {showPasswordChange&&<>
+     <Text style={styles.caption}>新密碼須為 15–128 個 Unicode 字元，最多 512 UTF-8 bytes，不得使用常見弱密碼或與原密碼相同。變更成功後所有裝置都必須重新登入。</Text>
+     {field('目前 Email 密碼',password,setPassword,{secret:true,max:256})}
+     {field('新密碼',newPassword,setNewPassword,{secret:true,max:256})}
+     {field('確認新密碼',confirmPassword,setConfirmPassword,{secret:true,max:256})}
+     {!!confirmPassword&&newPassword!==confirmPassword&&<Text style={styles.caption}>兩次新密碼不一致。</Text>}
+     {action('確認修改密碼並登出所有裝置',changePassword,!passwordReady)}
+     {action('取消修改密碼',()=>{clearPasswordFields();setShowPasswordChange(false);},false,true)}
+    </>}
+   </>}
+   {!showPasswordChange&&!showLink&&!showEmailLink&&!showUnlinkGoogle&&!showUnlinkEmail&&<><Text style={styles.label}>登入裝置</Text>
    {action('重新整理裝置清單',()=>loadDevices(),false,true)}
    {devicePage&&<>
     {devicePage.items.length===0&&<Text>本頁沒有裝置。</Text>}
