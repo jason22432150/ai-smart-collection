@@ -5,7 +5,7 @@ import {authOrigin,createAuthClient,createSessionManager,googleBinding,launchGoo
 const origin='https://example.test',start=Date.parse('2026-01-01T00:00:00Z'),owner=randomUUID(),family=randomUUID();
 function tokens(n=1){return {userId:owner,sessionId:randomUUID(),refreshFamilyId:family,accessToken:'eyJ.test.sig'+n,refreshToken:String(n).repeat(43),expiresAt:new Date(start+86400000).toISOString(),accessExpiresAt:new Date(start+900000*n).toISOString(),confirmBy:new Date(start+300000).toISOString()};}
 function fixture(){
- let raw=null,time=start,first=tokens(),second=tokens(2),events=[],failRefresh=false,failWrite=false,failClear=false,failMe=false,wrongOwner=false,failLogout=false;
+ let raw=null,time=start,first=tokens(),second=tokens(2),events=[],deviceResponse=null,revoked=[],failRefresh=false,failWrite=false,failClear=false,failMe=false,wrongOwner=false,failLogout=false;
  const store={read:async()=>raw,write:async v=>{events.push('write');if(failWrite)throw Error('native keychain error');raw=v;},clear:async()=>{events.push('clear');if(failClear)throw Error('native keychain error');raw=null;}};
  const json=(v,status=200)=>new Response(JSON.stringify(v),{status});
  const http=async(url,opts)=>{
@@ -13,11 +13,13 @@ function fixture(){
   if(path==='auth/login')return json(first);
   if(path==='auth/refresh'){assert.equal(raw,null);assert.equal(JSON.parse(opts.body).refreshToken,first.refreshToken);if(failRefresh)throw Error('secret network error');return json(wrongOwner?{...second,userId:randomUUID()}:second);}
   if(path==='me'){assert.ok(raw,'persist before confirmation');if(failMe)throw Error('private error');return json({data:{userId:owner,username:'fixture',email:null,providers:['GOOGLE']}});}
+  if(path.startsWith('auth/sessions?')){assert.ok(opts.headers.Authorization);assert.equal(opts.method,'GET');return json(deviceResponse??{items:[],nextCursor:null});}
+  if(path==='auth/sessions/revoke'){assert.ok(opts.headers.Authorization);revoked.push(JSON.parse(opts.body));return json({accepted:true});}
   if(path==='auth/logout'){assert.equal(raw,null);if(failLogout)throw Error('offline');return json({accepted:true});}
   throw Error('unexpected route');
  };
  const client=createAuthClient(origin,{http}),manager=()=>createSessionManager(client,store,()=>time);
- return {store,manager,first,second,events,get raw(){return raw;},set raw(v){raw=v;},set time(v){time=v;},set failRefresh(v){failRefresh=v;},set failWrite(v){failWrite=v;},set failClear(v){failClear=v;},set failMe(v){failMe=v;},set wrongOwner(v){wrongOwner=v;},set failLogout(v){failLogout=v;}};
+ return {store,manager,first,second,events,revoked,set deviceResponse(v){deviceResponse=v;},get raw(){return raw;},set raw(v){raw=v;},set time(v){time=v;},set failRefresh(v){failRefresh=v;},set failWrite(v){failWrite=v;},set failClear(v){failClear=v;},set failMe(v){failMe=v;},set wrongOwner(v){wrongOwner=v;},set failLogout(v){failLogout=v;}};
 }
 test('HTTPS origin only, explicit loopback, no credentials or paths',()=>{
  assert.equal(authOrigin('https://example.test/'),origin);
@@ -161,4 +163,33 @@ test('system browser launch failure cancels pending attempt and never redeems',a
 test('expired Google attempt does not block later Email login',async()=>{
  const f=googleFixture(),m=f.manager();await m.beginGoogleSignIn(entropy);f.time=start+300001;
  await assert.rejects(m.signIn('user@example.test','fixture password'),/unavailable/);assert.ok(f.calls.some(x=>x.route==='auth/login'));assert.equal(m.googlePending(),null);
+});
+
+function device(familyId,current=false){return {familyId,deviceLabel:'CI device',createdAt:new Date(start).toISOString(),lastRefreshAt:new Date(start).toISOString(),expiresAt:new Date(start+86400000).toISOString(),current};}
+test('devices are owner scoped, validated, and current family cannot be revoked',async()=>{
+ const f=fixture(),m=f.manager();await m.signIn('user@example.test','password');const other=randomUUID();
+ f.deviceResponse={items:[device(family,true),device(other)],nextCursor:null};
+ const page=await m.devices(owner);assert.equal(page.items.length,2);assert.equal(page.items[0].current,true);assert.equal(page.items[0].accessToken,undefined);
+ await assert.rejects(m.devices(randomUUID()),/signed_out/);
+ await assert.rejects(m.revokeDevice(owner,family),/invalid/);assert.equal(f.revoked.length,0);
+ await m.revokeDevice(owner,other);assert.deepEqual(f.revoked,[{familyId:other}]);assert.ok(f.raw);
+ await m.logout();await assert.rejects(m.revokeDevice(owner,other),/signed_out/);assert.equal(f.revoked.length,1);
+});
+test('device list rejects wrong current flag, duplicate IDs, invalid cursors and malformed rows',async()=>{
+ const f=fixture(),m=f.manager();await m.signIn('user@example.test','password');const other=randomUUID();
+ for(const response of [
+  {items:[device(family,false)],nextCursor:null},
+  {items:[device(other),device(other)],nextCursor:null},
+  {items:[device(other)],nextCursor:other},
+  {items:[{...device(other),lastRefreshAt:'not a date'}],nextCursor:null},
+  {items:[device(other,true)],nextCursor:null}
+ ]){f.deviceResponse=response;await assert.rejects(m.devices(owner),/unavailable/);}
+ await assert.rejects(m.devices(owner,'invalid'),/configuration/);
+});
+test('device pagination and refresh preserve family scope',async()=>{
+ const f=fixture(),m=f.manager();await m.signIn('user@example.test','password');const items=Array.from({length:20},()=>device(randomUUID()));const cursor=items[19].familyId;
+ f.deviceResponse={items,nextCursor:cursor};assert.equal((await m.devices(owner)).nextCursor,cursor);
+ f.time=start+890000;f.deviceResponse={items:[device(family,true)],nextCursor:null};
+ assert.equal((await m.devices(owner,cursor)).items[0].current,true);
+ assert.ok(f.events.includes('auth/sessions?limit=20&after='+cursor));assert.equal(f.events.filter(x=>x==='auth/refresh').length,1);
 });
