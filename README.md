@@ -344,3 +344,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-07b1 Nuxt Web 預覽
 
 [Nuxt 登入預覽與鎖檔建置](docs/architecture/auth-07b1-nuxt-preview.md)：獨立 Web npm 套件、固定登入路由及 Email 介面；待 CI 產生並提交鎖檔，正式部署尚未開放。
+
+## AUTH-07b2 Nuxt 固定依賴建置
+
+Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後提交；僅使用 `npm ci` 安裝，保留 API/Mobile 根鎖檔不變。Nuxt 4.7.1 需要 Node 22.22.3 以上的 22.x 或其支援的較新版本。HTTP smoke 驗證仍待本次 CI。

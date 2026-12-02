@@ -15,45 +15,30 @@ concurrency:
 
 jobs:
   web-preview:
-    name: Nuxt Web preview / lockfile bootstrap
+    name: Nuxt Web / locked build and HTTP smoke
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: apps/web
+    env:
+      NUXT_TELEMETRY_DISABLED: '1'
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
-      - name: Generate candidate Web lockfile only if missing
-        if: hashFiles('apps/web/package-lock.json') == ''
-        run: npm install --package-lock-only --ignore-scripts --workspaces=false --no-audit --no-fund
-      - name: Upload Web dependency lockfile
-        uses: actions/upload-artifact@v4
-        with:
-          name: web-package-lock
-          path: apps/web/package-lock.json
-          retention-days: 2
-      - name: Export public lockfile metadata for reviewed commit
-        if: hashFiles('apps/web/package-lock.json') != ''
-        run: node ../../scripts/ci/export-web-lock.mjs
+      - name: Require committed Web lockfile
+        run: git ls-files --error-unmatch package-lock.json
       - name: Install locked Web dependencies
         run: npm ci --workspaces=false --no-audit --no-fund
       - name: Build Nuxt
         run: npm run build --workspaces=false
       - name: Smoke test disabled preview
         run: |
-          NITRO_HOST=127.0.0.1 NITRO_PORT=3099 node .output/server/index.mjs > /tmp/web-preview.log 2>&1 &
+          WEB_AUTH_PREVIEW=false NITRO_HOST=127.0.0.1 NITRO_PORT=3099 node .output/server/index.mjs > /tmp/web-preview.log 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
-          for attempt in $(seq 1 40); do
-            if curl --silent --fail http://127.0.0.1:3099/ > /tmp/web-index.html; then break; fi
-            sleep 1
-          done
-          grep -q 'AI 智慧收藏' /tmp/web-index.html
-          test "$(curl --silent --output /tmp/web-response.json --write-out '%{http_code}' -H 'X-Smart-Collection-Web: 1' http://127.0.0.1:3099/api/web/session)" = 404
-      - name: Require committed lockfile before merge
-        run: git ls-files --error-unmatch package-lock.json
+          node ../../scripts/ci/web-preview-smoke.mjs || { cat /tmp/web-preview.log; exit 1; }
   baseline:
     name: Baseline / dependency-free tests
     runs-on: ubuntu-latest
