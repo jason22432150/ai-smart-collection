@@ -6,7 +6,8 @@ import type {DevicePage,DeviceSession,SessionView} from './auth-client';
 import {authPreviewOrigin} from './auth-preview';
 import {getRuntime,runtime} from './auth-runtime';
 import AccountCollectionPanel from './account-collection-panel';
-import {canAdoptSession,sameAccountSession} from './account-view';
+import {canAdoptSession,currentDownloadContinuation,sameAccountSession} from './account-view';
+import type {DownloadContinuation} from './account-sync';
 import {useFocusEffect} from 'expo-router';
 type Mode='login'|'invite'|'forgot'|'reset'|'google';
 type Stage='checking'|'anonymous'|'signedIn'|'recovery';
@@ -24,7 +25,11 @@ export default function AuthPreviewScreen(){
  const [stage,setStage]=useState<Stage>('checking'),[mode,setMode]=useState<Mode>('login');
  const [profile,setProfileState]=useState<SessionView|null>(null);
  const profileRef=useRef<SessionView|null>(null);
- function setProfile(v:SessionView|null){profileRef.current=v;setProfileState(v);}
+ const [downloadCursor,setDownloadCursor]=useState<DownloadContinuation|null>(null);
+ function setProfile(v:SessionView|null){
+  if(!sameAccountSession(profileRef.current,v))setDownloadCursor(null);
+  profileRef.current=v;setProfileState(v);
+ }
  const [foreground,setForeground]=useState(AppState.currentState!=='background'&&AppState.currentState!=='inactive');
  const [focused,setFocused]=useState(true);
  const [collectionVisible,setCollectionVisible]=useState(true);
@@ -53,7 +58,7 @@ export default function AuthPreviewScreen(){
  }
  function showSession(v:SessionView|null){
   if(!mounted.current)return;
-  setCollectionVisible(true);setShowPasswordChange(false);setNewPassword('');setConfirmPassword('');setShowUnlinkGoogle(false);const pendingUnlink=!!v&&!!getRuntime().manager.emailUnlinkPending();setShowUnlinkEmail(pendingUnlink);setEmailUnlinkPending(pendingUnlink);setPassword('');setDevicePage(null);setConfirmDevice(null);setProfile(v);setStage(v?'signedIn':'anonymous');
+  setDownloadCursor(null);setCollectionVisible(true);setShowPasswordChange(false);setNewPassword('');setConfirmPassword('');setShowUnlinkGoogle(false);const pendingUnlink=!!v&&!!getRuntime().manager.emailUnlinkPending();setShowUnlinkEmail(pendingUnlink);setEmailUnlinkPending(pendingUnlink);setPassword('');setDevicePage(null);setConfirmDevice(null);setProfile(v);setStage(v?'signedIn':'anonymous');
   if(v){setGooglePending(false);setInvite('');const pending=!!getRuntime().manager.googleLinkPending();setLinkPending(pending);setShowLink(pending);const e=getRuntime().manager.emailLinkPending();setShowEmailLink(!!e);setEmailLinkPhase(e?.phase??null);if(e)setEmail(e.email);}else{setShowEmailLink(false);setEmailLinkPhase(null);setLinkPending(false);setShowLink(false);const pending=!!getRuntime().manager.googlePending();setGooglePending(pending);if(pending)setMode('google');}
  }
  const restore=()=>run(async()=>{setProfile(null);setStage('checking');showSession(await getRuntime().manager.restore());},()=>{setProfile(null);setStage('recovery');});
@@ -244,6 +249,11 @@ export default function AuthPreviewScreen(){
   if(!sameAccountSession(expected,next)){setDevicePage(null);setConfirmDevice(null);}
   setProfile(next);return true;
  }
+ function acceptDownload(expected:SessionView,next:SessionView,continuation:DownloadContinuation|null){
+  if(!acceptCollectionSession(expected,next))return false;
+  setDownloadCursor(currentDownloadContinuation(next,continuation));
+  return true;
+ }
  const identityPanelOpen=showLink||showEmailLink||showUnlinkGoogle||showUnlinkEmail||showPasswordChange;
  function action(label:string,fn:()=>void,disabled=false,secondary=false){
   return <Pressable accessibilityRole="button" accessibilityState={{disabled:busy||disabled}} disabled={busy||disabled} onPress={fn} style={[styles.button,secondary&&styles.secondary,(busy||disabled)&&styles.disabled]}><Text style={secondary?styles.secondaryText:styles.buttonText}>{label}</Text></Pressable>;
@@ -260,7 +270,7 @@ export default function AuthPreviewScreen(){
   {stage==='signedIn'&&profile&&foreground&&focused&&<><Text style={styles.label}>已登入：{profile.profile.username}</Text><Text>{profile.profile.email??'未設定 Email'}</Text><Text>登入方式：{profile.profile.providers.join(' / ')}</Text>{!linkPending&&!emailLinkPhase&&!showUnlinkGoogle&&!showUnlinkEmail&&!showPasswordChange&&action('重新確認登入狀態',restore,false,true)}
    {!identityPanelOpen&&<>
     {action(collectionVisible?'收合本機收藏':'開啟本機收藏',()=>setCollectionVisible(v=>!v),false,true)}
-    {collectionVisible&&runtime&&<AccountCollectionPanel key={profile.userId+':'+profile.sessionId} session={profile} manager={runtime.manager} collection={runtime.collection} busy={busy} run={run} onSession={acceptCollectionSession} onRecovery={()=>collectionRecovery(profile)} onMessage={setMessage}/>}
+    {collectionVisible&&runtime&&<AccountCollectionPanel key={profile.userId+':'+profile.sessionId} session={profile} manager={runtime.manager} collection={runtime.collection} busy={busy} run={run} onSession={acceptCollectionSession} continuation={currentDownloadContinuation(profile,downloadCursor)} onDownload={acceptDownload} onRecovery={()=>collectionRecovery(profile)} onMessage={setMessage}/>}
    </>}
    {!showPasswordChange&&profile.profile.providers.length===1&&profile.profile.providers[0]==='EMAIL'&&<>
     {!showLink&&action('新增 Google 登入方式',()=>{setShowLink(true);setDevicePage(null);setConfirmDevice(null);},false,true)}

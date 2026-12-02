@@ -5,7 +5,8 @@ import type {SessionView,createSessionManager} from './auth-client';
 import type {AccountBookmark} from './account-store';
 import type {createNativeAccountCollection} from './account-collection';
 import {normalizeSharedUrl} from './share-utils';
-import {bookmarkStatus,createCollectionReadGate,sameAccountSession} from './account-view';
+import {bookmarkStatus,createCollectionReadGate,currentDownloadContinuation,downloadMessage,sameAccountSession} from './account-view';
+import type {DownloadContinuation} from './account-sync';
 type Props={
  session:SessionView;
  manager:ReturnType<typeof createSessionManager>;
@@ -13,13 +14,16 @@ type Props={
  busy:boolean;
  run:(task:()=>Promise<void>,onError?:(e:unknown)=>void)=>Promise<void>;
  onSession:(expected:SessionView,next:SessionView)=>boolean;
+ continuation:DownloadContinuation|null;
+ onDownload:(expected:SessionView,next:SessionView,continuation:DownloadContinuation|null)=>boolean;
  onRecovery:()=>void;
  onMessage:(message:string)=>void;
 };
-export default function AccountCollectionPanel({session,manager,collection,busy,run,onSession,onRecovery,onMessage}:Props){
+export default function AccountCollectionPanel({session,manager,collection,busy,run,onSession,continuation,onDownload,onRecovery,onMessage}:Props){
  const [url,setUrl]=useState(''),[items,setItems]=useState<AccountBookmark[]>([]);
  const [loading,setLoading]=useState(true),[loaded,setLoaded]=useState(false);
  const [limit,setLimit]=useState(20);
+ const [transfer,setTransfer]=useState<'upload'|'download'|null>(null);
  const gate=useRef(createCollectionReadGate()).current;
  const mounted=useRef(false);
  const active=()=>mounted.current&&sameAccountSession(session,manager.snapshot());
@@ -35,7 +39,7 @@ export default function AccountCollectionPanel({session,manager,collection,busy,
   }finally{if(mounted.current&&gate.accepts(ticket,session,manager.snapshot()))setLoading(false);}
  }
  useFocusEffect(useCallback(()=>{
-  mounted.current=true;setUrl('');setItems([]);setLoaded(false);void reload();
+  mounted.current=true;setTransfer(null);setUrl('');setItems([]);setLoaded(false);void reload();
   return()=>{mounted.current=false;gate.cancel();};
  },[session.userId,session.sessionId,manager,collection]));
  function failed(){
@@ -55,7 +59,8 @@ export default function AccountCollectionPanel({session,manager,collection,busy,
  const sync=()=>void run(async()=>{
   if(!active()){failed();return;}
   const ticket=gate.begin();
-  const result=await collection.sync(session);
+  setTransfer('upload');
+  const result=await collection.sync(session).finally(()=>{if(mounted.current&&gate.current(ticket))setTransfer(null);});
   if(!mounted.current||!gate.current(ticket))return;
   if(!result.session||result.session.userId!==session.userId||!sameAccountSession(result.session,manager.snapshot())){failed();return;}
   const text='本批同步：成功 '+result.done+' 筆，失敗 '+result.failed+' 筆。'+(result.stopped?'同步已暫停，未完成收藏仍保留於手機。':'每批最多 20 筆。');
@@ -65,6 +70,27 @@ export default function AccountCollectionPanel({session,manager,collection,busy,
    onMessage(text);return;
   }
   onMessage(text);await reload();
+ },failed);
+ const download=(resume:boolean)=>void run(async()=>{
+  if(!active()){failed();return;}
+  const cursor=resume?currentDownloadContinuation(session,continuation):null;
+  if(resume&&!cursor){onMessage('續接已失效，請從第一頁重新下載。');return;}
+  const ticket=gate.begin();
+  setTransfer('download');
+  try{
+   const result=await collection.download(session,cursor);
+   if(!mounted.current||!gate.current(ticket))return;
+   if(!result.session||!sameAccountSession(result.session,manager.snapshot())||result.session.userId!==session.userId){failed();return;}
+   if(!onDownload(session,result.session,result.continuation)){onRecovery();return;}
+   onMessage(downloadMessage(result));
+   if(!sameAccountSession(session,result.session)){gate.cancel();setItems([]);setUrl('');return;}
+   await reload();
+  }catch{
+   if(!mounted.current||!gate.current(ticket))return;
+   if(!active()){failed();return;}
+   onMessage('下載未完成；已寫入的收藏仍保留。請重新下載或重試原續接。');
+   await reload();
+  }finally{if(mounted.current)setTransfer(null);}
  },failed);
  const open=(item:AccountBookmark)=>void run(async()=>{
   if(!active()){failed();return;}
@@ -80,11 +106,15 @@ export default function AccountCollectionPanel({session,manager,collection,busy,
  const queued=items.filter(r=>r.state==='QUEUED').length;
  return <View style={styles.panel}>
   <Text style={styles.heading}>我的本機收藏</Text>
-  <Text style={styles.caption}>僅顯示此帳號在本裝置保存的收藏；其他裝置的收藏尚未下載。</Text>
+  <Text style={styles.caption}>此帳號在本機保存及已下載的收藏。上傳、下載需手動操作；不會刪除尚未上傳的收藏。</Text>
   <TextInput accessibilityLabel="手動新增網址" placeholder="https://example.com/article" autoCapitalize="none" autoCorrect={false} keyboardType="url" maxLength={2048} editable={!busy&&!loading} value={url} onChangeText={setUrl} style={styles.input}/>
   {button('保存到手機',save,!url.trim())}
   {button('重新整理本機收藏',()=>void run(reload,failed),false,true)}
-  {button('同步待傳收藏（最多 20 筆）',sync,!loaded||queued===0)}
+  {button('上傳待同步收藏（最多 20 筆）',sync,!loaded||queued===0)}
+  {button('從伺服器下載收藏（每批最多 500 筆）',()=>download(false))}
+  {currentDownloadContinuation(session,continuation)&&button('繼續下載較舊收藏',()=>download(true),false,true)}
+  {currentDownloadContinuation(session,continuation)&&<Text style={styles.caption}>尚有可續接的收藏；也可從第一頁重新下載，不會重複保存。</Text>}
+  {transfer&&<Text accessibilityLiveRegion="polite" style={styles.caption}>{transfer==='upload'?'正在上傳收藏…':'正在下載並合併收藏…'}</Text>}
   {loading?<Text style={styles.caption}>讀取中…</Text>:loaded?<Text style={styles.caption}>共 {items.length} 筆，待同步 {queued} 筆</Text>:<Text style={styles.caption}>尚未成功讀取收藏。</Text>}
   {loaded&&!loading&&items.length===0&&<Text style={styles.caption}>此裝置尚無本機收藏。</Text>}
   {loaded&&!loading&&items.slice(0,limit).map(item=><View key={item.id} style={styles.item}>
