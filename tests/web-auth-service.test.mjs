@@ -280,6 +280,7 @@ test('Google pending callback cannot replace an existing Web login at finish',as
  const finish=await f.service.googleFinish(headers({cookie:h.cookie+'; '+cookie}),{});
  assert.equal(finish.status,409);assert.equal(finish.headers['Set-Cookie'],undefined);assert.equal(f.calls.length,count);
  const still=await f.service.session(headers(h));assert.equal(still.status,200);assert.equal(still.body.profile.userId,f.pair.userId);
+ assert.equal((await f.service.googleFinish(headers({cookie}),{})).status,401);
 });
 test('cancelled Google callback is consumed once without provider exchange',async()=>{
  const f=fixture('fixture.apps.googleusercontent.com');
@@ -550,4 +551,32 @@ test('Email unlink rejected or ambiguous completion invalidates local session wi
   assert.equal((await f.service.session(headers(h))).status,401);
   assert.equal(f.calls.filter(v=>v.endsWith('/unlink/email/complete')).length,1);
  }
+});
+
+test('Email login supersedes captured Google login proof even on bad password',async()=>{
+ for(const mode of ['normal','invalidLogin']){
+  const f=fixture('fixture.apps.googleusercontent.com');
+  const begun=await f.service.googleBegin(headers(),{}),cookie=begun.headers['Set-Cookie'].split(';')[0],state=new URL(begun.body.authorizationUrl).searchParams.get('state');
+  assert.equal(f.service.googleCallback(new Headers({cookie}),'/api/web/google/callback?state='+state+'&code=fixture-code').headers.Location,'/?google=return');
+  f.mode=mode;
+  const result=await f.service.login(headers({cookie}),credentials);
+  assert.equal(result.status,mode==='normal'?200:401);
+  if(mode==='normal')assert.match(result.headers['Set-Cookie'][1],/Max-Age=0/);
+  assert.equal((await f.service.googleFinish(headers({cookie}),{})).status,401);
+  assert.equal(f.calls.filter(v=>v.endsWith('/web/google/complete')).length,0);
+ }
+});
+test('logout invalidates pending Google attempt even when it was not sent during Email login',async()=>{
+ const f=fixture('fixture.apps.googleusercontent.com'),begun=await f.service.googleBegin(headers(),{}),cookie=begun.headers['Set-Cookie'].split(';')[0],state=new URL(begun.body.authorizationUrl).searchParams.get('state');
+ const h=await login(f);
+ const result=await f.service.logout(headers({...h,cookie:h.cookie+'; '+cookie}),{});
+ assert.equal(result.status,200);assert.match(result.headers['Set-Cookie'][1],/Max-Age=0/);
+ assert.equal(f.service.googleCallback(new Headers({cookie}),'/api/web/google/callback?state='+state+'&code=fixture-code').headers.Location,'/?google=failed');
+});
+test('simultaneous Email login and Google finish with same attempt cookie reject competing operation',async()=>{
+ const f=fixture('fixture.apps.googleusercontent.com'),begun=await f.service.googleBegin(headers(),{}),cookie=begun.headers['Set-Cookie'].split(';')[0],state=new URL(begun.body.authorizationUrl).searchParams.get('state');
+ f.service.googleCallback(new Headers({cookie}),'/api/web/google/callback?state='+state+'&code=fixture-code');
+ const [first,second]=await Promise.all([f.service.login(headers({cookie}),credentials),f.service.googleFinish(headers({cookie}),{})]);
+ assert.equal(first.status,200);assert.equal(second.status,409);
+ assert.equal(f.calls.filter(v=>v.endsWith('/web/google/complete')).length,0);
 });

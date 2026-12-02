@@ -98,3 +98,41 @@ test('Web Google attempt is browser-bound, bounded, expires and consumes once',(
  assert.throws(()=>store.consume(b.handle,state),e=>e.status===401);
  assert.match(clearGoogleWebAttempt(),/Max-Age=0/);
 });
+
+import {parseGoogleCallback} from '../apps/web/server/lib/web-google-attempt.mjs';
+import {createBrowserSessionCoordinator} from '../apps/web/app/lib/browser-session-coordinator.mjs';
+test('callback rejects malformed percent and UTF-8 sequences for every purpose',()=>{
+ for(const [purpose,path] of [['LOGIN','/api/web/google/callback'],['LINK_GOOGLE','/api/web/security/link-google/callback'],['LINK_EMAIL','/api/web/security/link-email/callback'],['UNLINK_EMAIL','/api/web/security/unlink-email/callback']]){
+  const state=newHandle();
+  for(const code of ['%','%zz','%ff','%c0%af'])assert.throws(()=>parseGoogleCallback(path+'?state='+state+'&code='+code,purpose),e=>e.status===400);
+  assert.deepEqual(parseGoogleCallback(path+'?state='+state+'&code=abc%2Bdef',purpose),{state,code:'abc+def'});
+ }
+});
+test('browser peer change invalidates in-flight response and queued operations, broadcasts no secrets',async()=>{
+ let listener,changes=0,release;
+ const posted=[],channel={addEventListener:(type,cb)=>{listener=cb;},removeEventListener:()=>{},close:()=>{},postMessage:v=>posted.push(v)};
+ const gate=new Promise(resolve=>{release=resolve;});
+ const coordinator=createBrowserSessionCoordinator({channel,onChange:()=>changes++});
+ const pending=coordinator.execute('bookmarks/list',async()=>{await gate;return {status:200,data:{private:'fixture'}};});
+ listener({data:{secret:'ignored'}});assert.equal(changes,0);
+ listener({data:'session-changed'});assert.equal(changes,1);
+ release();await assert.rejects(pending,/session_changed/);
+ await coordinator.execute('login',async()=>({status:200,data:{csrfToken:'never broadcast'}}));
+ assert.deepEqual(posted,['session-changed']);
+ coordinator.close();
+ await assert.rejects(coordinator.execute('login',()=>assert.fail()),/session_changed/);
+});
+test('browser auth mutations serialize through Web Locks and reject stale queued mutation',async()=>{
+ let listener,release;const gate=new Promise(r=>{release=r;});
+ let tail=Promise.resolve(),calls=0;
+ const locks={request:(name,options,work)=>{assert.equal(name,'smart-collection-session-v1');assert.equal(options.mode,'exclusive');const task=tail.then(work);tail=task.catch(()=>{});return task;}};
+ const channel={addEventListener:(type,cb)=>{listener=cb;},removeEventListener:()=>{},close:()=>{},postMessage:()=>{}};
+ const coordinator=createBrowserSessionCoordinator({locks,channel});
+ const first=coordinator.execute('login',async()=>{calls++;await gate;return {status:200,data:{}};});
+ await Promise.resolve();
+ const second=coordinator.execute('google/finish',()=>{calls++;return {status:200,data:{}};});
+ listener({data:'session-changed'});release();
+ await assert.rejects(first,/session_changed/);await assert.rejects(second,/session_changed/);
+ assert.equal(calls,1);
+ coordinator.close();
+});
