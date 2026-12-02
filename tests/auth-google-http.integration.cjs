@@ -198,7 +198,14 @@ async function main(){
  await status(await req('auth/unlink/google',{password:'wrong password long enough'},freshEmail.accessToken),401);
  const saved=await req('bookmarks',{url:'https://example.test/'+prefix},freshEmail.accessToken);
  assert.equal(saved.status,201);const savedId=(await saved.json()).data.id;
- const unlinked=await status(await req('auth/unlink/google',{password},freshEmail.accessToken),200);
+ // Web unlink is independent of native relay, and uses the same retained proof.
+ await status(await req('auth/web/unlink/google',{password},freshEmail.accessToken),404);
+ await stop();await start(false,true);
+ await status(await req('auth/unlink/google',{password},freshEmail.accessToken),404);
+ await status(await req('auth/web/unlink/google',{password}),401);
+ await status(await req('auth/web/unlink/google',{password},freshEmail.accessToken,{Origin:'https://web.example.test'}),403);
+ await status(await req('auth/web/unlink/google',{password,userId:relayed.userId},freshEmail.accessToken),400);
+ const unlinked=await status(await req('auth/web/unlink/google',{password},freshEmail.accessToken),200);
  assert.deepEqual(unlinked,{userId:a.userId,provider:'GOOGLE',requiresLogin:true});
  await status(await req('me',undefined,freshEmail.accessToken),401);
  await status(await req('me',undefined,freshGoogle.accessToken),401);
@@ -206,6 +213,8 @@ async function main(){
  assert.equal(retained.userId,a.userId);
  assert.deepEqual((await status(await req('me',undefined,retained.accessToken),200)).data.providers,['EMAIL']);
  assert.equal((await (await req('bookmarks',undefined,retained.accessToken)).json()).data[0].id,savedId);
+ await status(await req('auth/web/unlink/google',{password},retained.accessToken),401);
+ await stop();await start(true); 
  await status(await req('auth/unlink/google',{password},retained.accessToken),401);
  await status(await req('auth/unlink/email/begin',{clientBinding:randomBytes(32).toString('base64url')},retained.accessToken),401);
  const oldGoogleAttempt=await begin(),oldGoogle=callback(oldGoogleAttempt,linkSubject);

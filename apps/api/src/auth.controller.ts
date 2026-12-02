@@ -201,6 +201,13 @@ export class AuthController {
   const email=field(b.email,254),verificationToken=field(b.verificationToken,43),password=field(b.password,512);
   return safe(()=>this.runtime.emailLink().link.activate({email,verificationToken,password,accessToken:req.headers.authorization!.slice(7),clientIp:ip(req)}));
  }
+ @Post('web/unlink/google')
+ @HttpCode(200)
+ @AuthHttpRoute('web-unlink')
+ async webUnlinkGoogle(@Req() req:AuthRequest,@Body() raw:unknown){
+  const b=bodyFields(raw,['password']);
+  return safe(()=>this.runtime.webUnlink().unlinkGoogle({password:field(b.password,512),accessToken:req.headers.authorization!.slice(7),clientIp:ip(req)}));
+ }
  @Post('unlink/google')
  @HttpCode(200)
  @AuthHttpRoute('unlink')

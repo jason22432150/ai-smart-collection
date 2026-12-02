@@ -52,6 +52,11 @@ export function createWebUpstream({apiOrigin,http=fetch,now=Date.now,timeoutMs=1
   if((await call(path,body,undefined,status)).accepted!==true)throw new WebAuthError(503);
  }
  return Object.freeze({
+  async unlinkGoogle(pair,password){
+   if(!text(password,512))throw new WebAuthError(400);
+   const result=await call('auth/web/unlink/google',{password},pair.accessToken);
+   if(result.userId!==pair.userId||result.provider!=='GOOGLE'||result.requiresLogin!==true)throw new WebAuthError(503);
+  },
   async listDevices(pair,after){
    if(after!==null&&!validFamilyId(after))throw new WebAuthError(400);
    const path='auth/sessions?limit='+DEVICE_PAGE_SIZE+(after===null?'':'&after='+encodeURIComponent(after));

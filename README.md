@@ -368,3 +368,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## AUTH-07f1 Web 帳號安全
 
 [登入裝置與密碼管理](docs/architecture/auth-07f1-web-security.md)：裝置分頁、撤銷、全部登出、密碼變更；帳號連結管理與正式驗收待完成。
+
+## AUTH-07f2a Web 解除 Google 連結
+
+[保留 Email 密碼驗證](docs/architecture/auth-07f2a-web-unlink-google.md)：獨立 Web 端點與 Session 撤銷；其餘 OAuth 連結流程待開發。

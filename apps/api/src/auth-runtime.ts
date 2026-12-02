@@ -70,6 +70,7 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
  private googleService:ReturnType<typeof createGooglePreview>|null=null;
  private webGoogleService:ReturnType<typeof createGooglePreview>|null=null;
  private webGoogleTokens:Tokens|null=null;
+ private webUnlinkService:Pick<Unlink,'unlinkGoogle'>|null=null;
  constructor(private readonly db:DbService){}
  async onModuleInit(){
   const mail=readMailPreview(process.env,this.mode.kind==='jwt-preview'&&this.mode.http);
@@ -86,6 +87,7 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
    if(googleConfig)this.googleService=createGooglePreview(this.db.pool,this.limiter,googleConfig);
    this.tokens=createAccessTokenService({pool:this.db.pool,limiter:this.limiter,issuer:PREVIEW_ISSUER,audience:PREVIEW_AUDIENCE,activeKid:PREVIEW_KID,privateKey:m.privateKey,publicKeys:{[PREVIEW_KID]:m.publicKey},oidcProviders:this.googleService?{GOOGLE:this.googleService}:null});
    if(webGoogleConfig){
+    this.webUnlinkService=createUnlinkService({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens,passwordOnly:true});
     this.webGoogleService=createGooglePreview(this.db.pool,this.limiter,webGoogleConfig);
     this.webGoogleTokens=createAccessTokenService({pool:this.db.pool,limiter:this.limiter,issuer:PREVIEW_ISSUER,audience:PREVIEW_AUDIENCE,activeKid:PREVIEW_KID,privateKey:m.privateKey,publicKeys:{[PREVIEW_KID]:m.publicKey},oidcProviders:{GOOGLE:this.webGoogleService}});
    }
@@ -118,6 +120,8 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
  googleLink(){if(!this.googleLinkEnabled||!this.googleLinkService||!this.reauth||!this.googleLinkProvider)throw new NotFoundException();return {link:this.googleLinkService,reauth:this.reauth,provider:this.googleLinkProvider};}
  get emailLinkEnabled(){return this.googleRelayEnabled&&this.emailLinkService!==null&&this.emailLinkProvider!==null;}
  emailLink(){if(!this.emailLinkEnabled||!this.emailLinkService||!this.emailLinkProvider)throw new NotFoundException();return {link:this.emailLinkService,provider:this.emailLinkProvider};}
+ get webUnlinkEnabled(){return this.webGoogleEnabled&&this.webUnlinkService!==null;}
+ webUnlink(){if(!this.webUnlinkEnabled||!this.webUnlinkService)throw new NotFoundException();return this.webUnlinkService;}
  get unlinkEnabled(){return this.googleRelayEnabled&&this.unlinkService!==null&&this.unlinkProvider!==null;}
  unlink(){if(!this.unlinkEnabled||!this.unlinkService||!this.unlinkProvider)throw new NotFoundException();return {service:this.unlinkService,provider:this.unlinkProvider};}
  passwordChange(){if(!this.httpEnabled||!this.passwords)throw new NotFoundException();return this.passwords;}
