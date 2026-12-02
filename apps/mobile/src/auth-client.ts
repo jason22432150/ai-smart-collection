@@ -411,6 +411,20 @@ export function createSessionManager(client:AuthClient,store:CredentialStore,now
    }
    await clear();
   }),
+  devicesForSession:(expected:AccountSessionKey,after:string|null=null)=>serial(async()=>{
+   await accountActor(expected);
+   const p=await activePair(expected.userId),session=view;
+   if(!session)return fail('signed_out');
+   const page=await client.devices(p,after);
+   return {session,page};
+  }),
+  revokeDeviceForSession:(expected:AccountSessionKey,familyId:string)=>serial(async()=>{
+   await accountActor(expected);
+   const p=await activePair(expected.userId),session=view;
+   if(!session)return fail('signed_out');
+   await client.revokeDevice(p,familyId);
+   return session;
+  }),
   devices:(expectedUserId:string,after:string|null=null)=>serial(async()=>{
    const p=await activePair(expectedUserId);
    return client.devices(p,after);
@@ -431,7 +445,7 @@ export function createSessionManager(client:AuthClient,store:CredentialStore,now
   invalidate:(sessionId:string)=>serial(async()=>{
    const p=current??await load();if(p?.sessionId===sessionId)await clear();
   }),
-  snapshot:()=>view
+  snapshot:()=>current&&Date.parse(current.expiresAt)>now()?view:null
  });
 }
 

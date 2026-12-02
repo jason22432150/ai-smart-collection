@@ -10,6 +10,7 @@ export function createCollectionReadGate(){
  return Object.freeze({
   begin:()=>++generation,
   cancel:()=>{generation++;},
+  current:(ticket:number)=>ticket===generation,
   accepts:(ticket:number,expected:AccountSessionKey,current:AccountSessionKey|null|undefined)=>ticket===generation&&sameAccountSession(expected,current)
  });
 }
@@ -22,4 +23,9 @@ export function bookmarkStatus(item:Pick<AccountBookmark,'state'|'errorMessage'>
   case 'UNAVAILABLE':return '待同步 · 伺服器暫不可用';
   default:return '已保存於手機 · 待同步';
  }
+}
+
+/** A stale callback cannot change another screen, even for the same owner. */
+export function canAdoptSession(expected:AccountSessionKey,current:AccountSessionKey|null,next:AccountSessionKey,confirmed:AccountSessionKey|null|undefined):boolean{
+ return sameAccountSession(expected,current)&&next.userId===expected.userId&&sameAccountSession(next,confirmed);
 }

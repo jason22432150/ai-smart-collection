@@ -316,3 +316,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-06c4 帳號專屬系統分享
 
 [系統分享保存](docs/architecture/auth-06c4-account-share.md)：明確確認帳號後寫入本機佇列，不自動同步；真機驗收待完成。
+
+## AUTH-06c5a 帳號切換與畫面競態防護
+
+[帳號生命週期防護](docs/architecture/auth-06c5a-account-lifecycle.md)：過期 Session、畫面焦點、裝置操作與分享部分寫入測試。
