@@ -7,7 +7,7 @@ const origin='https://web.example.test',api='https://api.example.test';
 const start=Date.parse('2026-01-01T00:00:00Z');
 function fixture(googleClientId=null){
  let now=start,mode='normal',pair,refreshes=0;
- const userId=randomUUID(),family=randomUUID(),calls=[];
+ const userId=randomUUID(),family=randomUUID(),calls=[],bookmarkRows=Array.from({length:21},(_,i)=>({id:randomUUID(),originalUrl:'https://example.test/'+i+'?utm_source=fixture',canonicalUrl:'https://example.test/'+i,intent:null,status:'UNREAD',createdAt:new Date(start-i*1000).toISOString()}));
  const mint=()=>({userId,sessionId:randomUUID(),refreshFamilyId:family,accessToken:'eyJ.fixture.'+newHandle(),refreshToken:newHandle(),expiresAt:new Date(now+86400000).toISOString(),accessExpiresAt:new Date(now+900000).toISOString(),confirmBy:new Date(now+300000).toISOString()});
  const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json'}});
  const http=async(url,options)=>{
@@ -40,6 +40,17 @@ function fixture(googleClientId=null){
    pair=mint();if(mode==='wrongFamily')pair={...pair,refreshFamilyId:randomUUID()};return json(pair);
   }
   assert.equal(options.headers.Authorization,'Bearer '+pair.accessToken);
+  if(path.startsWith('/api/v1/bookmarks?')){
+   if(mode==='bookmarkRevoked')return json({},401);
+   const q=new URL(url).searchParams;assert.equal(q.get('limit'),'20');
+   const after=q.get('after'),offset=after===null?0:bookmarkRows.findIndex(v=>v.id===after)+1;
+   const data=bookmarkRows.slice(offset,offset+20);
+   return json({data:mode==='badBookmark'?[{...data[0],canonicalUrl:'javascript:alert(1)'}]:data.map(v=>({...v,ownerId:userId,token:pair.accessToken})),nextCursor:offset+20<bookmarkRows.length?data.at(-1).id:null});
+  }
+  if(path==='/api/v1/bookmarks'){
+   if(mode==='bookmarkConflict')return json({secret:'private'},409);
+   assert.ok(body.clientRequestId);return json({data:{...bookmarkRows[0],originalUrl:body.url,canonicalUrl:'https://example.test/new',intent:body.intent??null},alreadySaved:false},201);
+  }
   if(path==='/api/v1/me'){
    if(mode==='revoked')return json({},401);
    return json({data:{userId:mode==='wrongOwner'?randomUUID():userId,username:'fixture',email:null,providers:['EMAIL'],accessToken:pair.accessToken}});
@@ -51,7 +62,7 @@ function fixture(googleClientId=null){
   assert.fail('unexpected endpoint');
  };
  const service=createWebAuthService({publicOrigin:origin,apiOrigin:api,http,now:()=>now,googleClientId});
- return {service,calls,get pair(){return pair;},get refreshes(){return refreshes;},set time(v){now=v;},set mode(v){mode=v;}};
+ return {service,calls,bookmarkRows,get pair(){return pair;},get refreshes(){return refreshes;},set time(v){now=v;},set mode(v){mode=v;}};
 }
 function headers(extra={}){return new Headers({'x-smart-collection-web':'1',origin,'sec-fetch-site':'same-origin','content-type':'application/json',...extra});}
 const credentials={email:'a@example.test',password:'fixture password'};
@@ -212,4 +223,40 @@ test('cancelled Google callback is consumed once without provider exchange',asyn
  assert.equal(result.status,401);assert.match(result.headers['Set-Cookie'],/Max-Age=0/);
  assert.equal((await f.service.googleFinish(headers({cookie}),{})).status,401);
  assert.deepEqual(f.calls,['/api/v1/auth/web/google/begin']);
+});
+
+test('bookmark list binds exact cookie and CSRF, validates fixed cursor, strips extra upstream fields',async()=>{
+ const f=fixture(),h=await login(f),count=f.calls.length;
+ assert.equal((await f.service.listBookmarks(headers({cookie:h.cookie}),{})).status,403);
+ assert.equal((await f.service.listBookmarks(headers({...h,'x-csrf-token':newHandle()}),{})).status,403);
+ assert.equal((await f.service.listBookmarks(headers(h),{ownerId:randomUUID()})).status,400);
+ assert.equal((await f.service.listBookmarks(headers(h),{after:'https://evil.test'})).status,400);
+ assert.equal(f.calls.length,count);
+ const first=await f.service.listBookmarks(headers(h),{after:null});
+ assert.equal(first.status,200);assert.equal(first.body.data.length,20);
+ assert.equal(first.body.nextCursor,f.bookmarkRows[19].id);
+ assert.deepEqual(first.body.data[0],f.bookmarkRows[0]);
+ const last=await f.service.listBookmarks(headers(h),{after:first.body.nextCursor});
+ assert.deepEqual(last.body,{data:[f.bookmarkRows[20]],nextCursor:null});
+ f.mode='badBookmark';assert.equal((await f.service.listBookmarks(headers(h),{})).status,503);
+});
+test('bookmark create requires same-origin CSRF, valid URL and idempotency key; upstream errors sanitized',async()=>{
+ const f=fixture(),h=await login(f),body={url:'https://example.test/new?utm_source=fixture',intent:'read later',clientRequestId:newHandle()};
+ const count=f.calls.length;
+ assert.equal((await f.service.createBookmark(headers({...h,origin:'https://evil.test'}),body)).status,403);
+ for(const invalid of [{...body,url:'javascript:alert(1)'},{...body,clientRequestId:'bad'},{...body,ownerId:randomUUID()}])assert.equal((await f.service.createBookmark(headers(h),invalid)).status,400);
+ assert.equal(f.calls.length,count);
+ const result=await f.service.createBookmark(headers(h),body);
+ assert.equal(result.status,200);assert.equal(result.body.data.canonicalUrl,'https://example.test/new');assert.equal(result.body.alreadySaved,false);
+ f.mode='bookmarkConflict';assert.equal((await f.service.createBookmark(headers(h),body)).status,409);
+ f.mode='bookmarkRevoked';assert.equal((await f.service.listBookmarks(headers(h),{})).status,401);
+ f.mode='normal';assert.equal((await f.service.listBookmarks(headers(h),{})).status,401);
+});
+test('bookmark reads refresh once and reject a stale tab CSRF paired with another login cookie',async()=>{
+ const f=fixture(),h=await login(f);f.time=start+890000;
+ assert.equal((await f.service.listBookmarks(headers(h),{})).status,200);assert.equal(f.refreshes,1);
+ const other=await login(f);
+ const count=f.calls.length;
+ assert.equal((await f.service.listBookmarks(headers({...other,'x-csrf-token':h['x-csrf-token']}),{})).status,403);
+ assert.equal(f.calls.length,count);
 });

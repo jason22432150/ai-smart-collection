@@ -60,10 +60,21 @@ export function createWebAuthService({publicOrigin,apiOrigin,http=fetch,now=Date
    return {profile,csrfToken:policy.csrfFor(issued.handle),cookie:sessionCookie(issued.handle,issued.maxAge)};
   }catch(e){try{await upstream.logout(pair);}catch{}throw e;}
  }
+ // POST even for list: a stale tab's CSRF must not authorize a new cookie.
+ async function collection(headers,body,allowed,work){
+  const handle=authorized('POST',headers);fields(body,allowed);
+  return vault.operate(handle,async session=>{
+   const pair=await current(session);
+   try{return response(200,await work(pair));}
+   catch(e){if(e instanceof WebAuthError&&e.status===401)session.discard();throw e;}
+  });
+ }
  function callbackResponse(success){
   return {status:303,headers:{...privateResponseHeaders,Location:success?'/?google=return':'/?google=failed','Content-Type':'application/json; charset=utf-8','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'"},body:{accepted:success}};
  }
  return Object.freeze({
+  listBookmarks:(headers,body)=>safe(()=>collection(headers,body,['after'],pair=>upstream.listBookmarks(pair,body.after===undefined?null:body.after))),
+  createBookmark:(headers,body)=>safe(()=>collection(headers,body,['url','intent','clientRequestId'],pair=>upstream.createBookmark(pair,body))),
   googleBegin:(headers,body)=>safe(async()=>{
    requireGoogle();await anonymous(headers,body,['invitationToken']);
    if(body.invitationToken!==undefined&&!isOpaqueHandle(body.invitationToken))throw new WebAuthError(400);

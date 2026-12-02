@@ -36,7 +36,7 @@ export function createWebHttpAdapter({env=process.env,makeService=createWebAuthS
    const google=['googleBegin','googleCallback','googleFinish'].includes(action);
    if(google&&env.WEB_GOOGLE_PREVIEW!=='true')return error(404);
    const method=action==='session'||action==='googleCallback'?'GET':'POST';
-   if(!['login','session','logout','inviteRequest','inviteActivate','forgotPassword','resetPassword','googleBegin','googleCallback','googleFinish'].includes(action)||req.method!==method)return error(405);
+   if(!['login','session','logout','inviteRequest','inviteActivate','forgotPassword','resetPassword','googleBegin','googleCallback','googleFinish','listBookmarks','createBookmark'].includes(action)||req.method!==method)return error(405);
    const headers=browserHeaders(req.rawHeaders);
    if(!service)service=makeService({publicOrigin:env.WEB_PUBLIC_ORIGIN,apiOrigin:env.WEB_API_ORIGIN,googleClientId:env.WEB_GOOGLE_PREVIEW==='true'?(env.WEB_GOOGLE_CLIENT_ID??''):null});
    if(method==='GET'){

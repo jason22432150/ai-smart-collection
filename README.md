@@ -360,3 +360,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## AUTH-07d3 Web Google 登入預覽
 
 [Web Google Callback 與 BFF](docs/architecture/auth-07d3-web-google-ui.md)：兩段式同源登入完成、獨立暫存 Cookie；真實 Google/HTTPS 驗收尚未完成。
+
+## AUTH-07e Web 收藏管理預覽
+
+[Web 收藏列表與新增](docs/architecture/auth-07e-web-bookmarks.md)：固定 BFF 路由、帳號綁定 CSRF、手動分頁及去重；正式部署待驗收。

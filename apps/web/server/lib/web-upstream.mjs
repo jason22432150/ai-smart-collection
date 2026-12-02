@@ -1,5 +1,6 @@
 import {configuredOrigin,isOpaqueHandle,WebAuthError} from './web-auth-policy.mjs';
 import {validatedPair} from './web-session-vault.mjs';
+import {BOOKMARK_PAGE_SIZE,validBookmarkId,bookmarkPage,bookmarkInput,bookmarkCreated} from './web-bookmark-model.mjs';
 
 const MAX_JSON_BYTES=16384;
 function object(value){
@@ -7,10 +8,10 @@ function object(value){
  return value;
 }
 function text(value,max){return typeof value==='string'&&value.length>0&&value.length<=max&&!value.includes('\0');}
-async function boundedJson(response){
+async function boundedJson(response,maxBytes=MAX_JSON_BYTES){
  if(!/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type')??''))throw new WebAuthError(503);
  const length=response.headers.get('content-length');
- if(length!==null&&(!/^[0-9]+$/.test(length)||Number(length)>MAX_JSON_BYTES))throw new WebAuthError(503);
+ if(length!==null&&(!/^[0-9]+$/.test(length)||Number(length)>maxBytes))throw new WebAuthError(503);
  if(!response.body)throw new WebAuthError(503);
  const reader=response.body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true});
  let size=0,raw='';
@@ -18,7 +19,7 @@ async function boundedJson(response){
   for(;;){
    const {done,value}=await reader.read();
    if(done)break;
-   size+=value.byteLength;if(size>MAX_JSON_BYTES)throw new WebAuthError(503);
+   size+=value.byteLength;if(size>maxBytes)throw new WebAuthError(503);
    raw+=decoder.decode(value,{stream:true});
   }
   return object(JSON.parse(raw+decoder.decode()));
@@ -28,7 +29,7 @@ async function boundedJson(response){
 export function createWebUpstream({apiOrigin,http=fetch,now=Date.now,timeoutMs=15000}){
  const origin=configuredOrigin(apiOrigin);
  if(!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>30000)throw new WebAuthError(503);
- async function call(path,body,token,expected=200){
+ async function call(path,body,token,expected=200,maxBytes=MAX_JSON_BYTES,bookmark=false){
   const url=origin+'/api/v1/'+path;
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeoutMs);
   try{
@@ -39,8 +40,9 @@ export function createWebUpstream({apiOrigin,http=fetch,now=Date.now,timeoutMs=1
    });
    if(response.redirected||(response.url&&response.url!==url))throw new WebAuthError(503);
    if(response.status===401)throw new WebAuthError(401);
+   if(bookmark&&[400,409].includes(response.status))throw new WebAuthError(response.status);
    if(response.status!==expected)throw new WebAuthError(503);
-   return await boundedJson(response);
+   return await boundedJson(response,maxBytes);
   }catch(e){if(e instanceof WebAuthError)throw e;throw new WebAuthError(503);}
   finally{clearTimeout(timer);}
  }
@@ -48,6 +50,15 @@ export function createWebUpstream({apiOrigin,http=fetch,now=Date.now,timeoutMs=1
   if((await call(path,body,undefined,status)).accepted!==true)throw new WebAuthError(503);
  }
  return Object.freeze({
+  async listBookmarks(pair,after){
+   if(after!==null&&!validBookmarkId(after))throw new WebAuthError(400);
+   const path='bookmarks?limit='+BOOKMARK_PAGE_SIZE+(after===null?'':'&after='+encodeURIComponent(after));
+   return bookmarkPage(await call(path,undefined,pair.accessToken,200,1048576,true),after);
+  },
+  async createBookmark(pair,input){
+   const {canonical,body}=bookmarkInput(input);
+   return bookmarkCreated(await call('bookmarks',body,pair.accessToken,201,65536,true),canonical);
+  },
   async googleBegin(clientBinding){
    if(!isOpaqueHandle(clientBinding))throw new WebAuthError(400);
    return call('auth/web/google/begin',{clientBinding});
