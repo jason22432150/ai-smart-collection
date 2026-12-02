@@ -44,7 +44,7 @@ type UnlinkResult={userId:string;provider:'EMAIL'|'GOOGLE';requiresLogin:true};
 type Unlink={
  unlinkGoogle:(input:UnlinkInput&{password:string})=>Promise<UnlinkResult>;
  beginUnlinkEmail:(input:UnlinkInput&{clientBinding:string})=>Promise<{authorizationUrl:string;expiresAt:string}>;
- completeUnlinkEmail:(input:UnlinkInput&{state:string;clientBinding:string})=>Promise<UnlinkResult>;
+ completeUnlinkEmail:(input:UnlinkInput&{state:string;clientBinding:string;code?:string})=>Promise<UnlinkResult>;
 };
 type InviteService={
  requestVerification:(input:{email:string;invitationToken:string;clientIp:string})=>Promise<{accepted:boolean}>;
@@ -70,7 +70,7 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
  private googleService:ReturnType<typeof createGooglePreview>|null=null;
  private webGoogleService:ReturnType<typeof createGooglePreview>|null=null;
  private webGoogleTokens:Tokens|null=null;
- private webUnlinkService:Pick<Unlink,'unlinkGoogle'>|null=null;
+ private webUnlinkService:Unlink|null=null;
  private webGoogleLinkService:GoogleLink|null=null;
  private webGoogleReauth:Reauth|null=null;
  private webEmailLinkService:EmailLink|null=null;
@@ -93,7 +93,8 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
     const webLinkProvider=createGooglePreview(this.db.pool,this.limiter,webGoogleConfig,'LINK_GOOGLE');
     this.webGoogleReauth=createEmailReauthService({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens});
     this.webGoogleLinkService=createGoogleLinkService({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens,google:webLinkProvider});
-    this.webUnlinkService=createUnlinkService({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens,passwordOnly:true});
+    const webUnlinkProvider=createGooglePreview(this.db.pool,this.limiter,webGoogleConfig,'UNLINK_EMAIL');
+    this.webUnlinkService=createUnlinkService({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens,google:webUnlinkProvider});
     this.webGoogleService=createGooglePreview(this.db.pool,this.limiter,webGoogleConfig);
     this.webGoogleTokens=createAccessTokenService({pool:this.db.pool,limiter:this.limiter,issuer:PREVIEW_ISSUER,audience:PREVIEW_AUDIENCE,activeKid:PREVIEW_KID,privateKey:m.privateKey,publicKeys:{[PREVIEW_KID]:m.publicKey},oidcProviders:{GOOGLE:this.webGoogleService}});
    }
