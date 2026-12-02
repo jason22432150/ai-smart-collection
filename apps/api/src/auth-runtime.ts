@@ -31,7 +31,7 @@ type Sessions={
  logoutAll:(input:{accessToken:string;clientIp:string})=>Promise<{accepted:boolean}>;
 };
 type GoogleLinkInput={accessToken:string;clientIp:string;grant:string;clientBinding:string};
-type GoogleLink={begin:(input:GoogleLinkInput)=>Promise<{authorizationUrl:string;expiresAt:string}>;complete:(input:GoogleLinkInput&{state:string})=>Promise<{userId:string;provider:'GOOGLE';requiresLogin:true}>};
+type GoogleLink={begin:(input:GoogleLinkInput)=>Promise<{authorizationUrl:string;expiresAt:string}>;complete:(input:GoogleLinkInput&{state:string;code?:string})=>Promise<{userId:string;provider:'GOOGLE';requiresLogin:true}>};
 type Reauth={issueLinkGoogle:(input:{accessToken:string;clientIp:string;password:string})=>Promise<{grant:string;expiresAt:string}>};
 type EmailLinkInput={accessToken:string;clientIp:string;email:string;clientBinding:string};
 type EmailLink={
@@ -71,6 +71,8 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
  private webGoogleService:ReturnType<typeof createGooglePreview>|null=null;
  private webGoogleTokens:Tokens|null=null;
  private webUnlinkService:Pick<Unlink,'unlinkGoogle'>|null=null;
+ private webGoogleLinkService:GoogleLink|null=null;
+ private webGoogleReauth:Reauth|null=null;
  constructor(private readonly db:DbService){}
  async onModuleInit(){
   const mail=readMailPreview(process.env,this.mode.kind==='jwt-preview'&&this.mode.http);
@@ -87,6 +89,9 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
    if(googleConfig)this.googleService=createGooglePreview(this.db.pool,this.limiter,googleConfig);
    this.tokens=createAccessTokenService({pool:this.db.pool,limiter:this.limiter,issuer:PREVIEW_ISSUER,audience:PREVIEW_AUDIENCE,activeKid:PREVIEW_KID,privateKey:m.privateKey,publicKeys:{[PREVIEW_KID]:m.publicKey},oidcProviders:this.googleService?{GOOGLE:this.googleService}:null});
    if(webGoogleConfig){
+    const webLinkProvider=createGooglePreview(this.db.pool,this.limiter,webGoogleConfig,'LINK_GOOGLE');
+    this.webGoogleReauth=createEmailReauthService({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens});
+    this.webGoogleLinkService=createGoogleLinkService({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens,google:webLinkProvider});
     this.webUnlinkService=createUnlinkService({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens,passwordOnly:true});
     this.webGoogleService=createGooglePreview(this.db.pool,this.limiter,webGoogleConfig);
     this.webGoogleTokens=createAccessTokenService({pool:this.db.pool,limiter:this.limiter,issuer:PREVIEW_ISSUER,audience:PREVIEW_AUDIENCE,activeKid:PREVIEW_KID,privateKey:m.privateKey,publicKeys:{[PREVIEW_KID]:m.publicKey},oidcProviders:{GOOGLE:this.webGoogleService}});
@@ -120,6 +125,8 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
  googleLink(){if(!this.googleLinkEnabled||!this.googleLinkService||!this.reauth||!this.googleLinkProvider)throw new NotFoundException();return {link:this.googleLinkService,reauth:this.reauth,provider:this.googleLinkProvider};}
  get emailLinkEnabled(){return this.googleRelayEnabled&&this.emailLinkService!==null&&this.emailLinkProvider!==null;}
  emailLink(){if(!this.emailLinkEnabled||!this.emailLinkService||!this.emailLinkProvider)throw new NotFoundException();return {link:this.emailLinkService,provider:this.emailLinkProvider};}
+ get webGoogleLinkEnabled(){return this.webGoogleEnabled&&this.webGoogleLinkService!==null&&this.webGoogleReauth!==null;}
+ webGoogleLink(){if(!this.webGoogleLinkEnabled||!this.webGoogleLinkService||!this.webGoogleReauth)throw new NotFoundException();return {link:this.webGoogleLinkService,reauth:this.webGoogleReauth};}
  get webUnlinkEnabled(){return this.webGoogleEnabled&&this.webUnlinkService!==null;}
  webUnlink(){if(!this.webUnlinkEnabled||!this.webUnlinkService)throw new NotFoundException();return this.webUnlinkService;}
  get unlinkEnabled(){return this.googleRelayEnabled&&this.unlinkService!==null&&this.unlinkProvider!==null;}
