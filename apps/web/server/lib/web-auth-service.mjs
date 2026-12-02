@@ -1,13 +1,17 @@
-import {createWebRequestPolicy,sessionCookie,clearSessionCookie,privateResponseHeaders,WebAuthError} from './web-auth-policy.mjs';
+import {createWebRequestPolicy,sessionCookie,clearSessionCookie,privateResponseHeaders,WebAuthError,isOpaqueHandle,newHandle} from './web-auth-policy.mjs';
 import {createWebSessionVault} from './web-session-vault.mjs';
 import {createWebUpstream} from './web-upstream.mjs';
+import {createGoogleWebAttempts,validateGoogleAuthorization,readGoogleAttempt,parseGoogleCallback,clearGoogleWebAttempt} from './web-google-attempt.mjs';
 
 function fields(body,allowed){
  if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!allowed.includes(k)))throw new WebAuthError(400);
 }
 /** Framework-independent handlers. Route adapter must enforce request size and exact methods. */
-export function createWebAuthService({publicOrigin,apiOrigin,http=fetch,now=Date.now,maxSessions=100,timeoutMs=15000}){
+export function createWebAuthService({publicOrigin,apiOrigin,http=fetch,now=Date.now,maxSessions=100,timeoutMs=15000,googleClientId=null}){
  const policy=createWebRequestPolicy(publicOrigin),vault=createWebSessionVault({now,maxSessions}),upstream=createWebUpstream({apiOrigin,http,now,timeoutMs});
+ if(googleClientId!==null&&(typeof googleClientId!=='string'||! /^[A-Za-z0-9._-]{1,230}\.apps\.googleusercontent\.com$/.test(googleClientId)))throw new WebAuthError(503);
+ const attempts=createGoogleWebAttempts({now});
+ function requireGoogle(){if(!googleClientId)throw new WebAuthError(503);}
  function response(status,body,cookie){
   return {status,headers:{...privateResponseHeaders,'Content-Type':'application/json; charset=utf-8',...(cookie?{'Set-Cookie':cookie}:{})},body};
  }
@@ -35,8 +39,7 @@ export function createWebAuthService({publicOrigin,apiOrigin,http=fetch,now=Date
    session.replace(next);return next;
   }catch(e){session.discard();throw e;}
  }
- async function anonymous(headers,body,allowed){
-  policy.verify('POST',headers);fields(body,allowed);
+ async function noExistingSession(headers){
   const previous=policy.readHandle(headers);
   if(previous){
    let exists=false;
@@ -45,7 +48,57 @@ export function createWebAuthService({publicOrigin,apiOrigin,http=fetch,now=Date
    if(exists)throw new WebAuthError(409);
   }
  }
+ async function anonymous(headers,body,allowed){
+  policy.verify('POST',headers);fields(body,allowed);
+  await noExistingSession(headers);
+ }
+ async function issue(pair,requireGoogleIdentity=false){
+  try{
+   const profile=await upstream.me(pair);
+   if(requireGoogleIdentity&&!profile.providers.includes('GOOGLE'))throw new WebAuthError(503);
+   const issued=vault.issue(pair);
+   return {profile,csrfToken:policy.csrfFor(issued.handle),cookie:sessionCookie(issued.handle,issued.maxAge)};
+  }catch(e){try{await upstream.logout(pair);}catch{}throw e;}
+ }
+ function callbackResponse(success){
+  return {status:303,headers:{...privateResponseHeaders,Location:success?'/?google=return':'/?google=failed','Content-Type':'application/json; charset=utf-8','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'"},body:{accepted:success}};
+ }
  return Object.freeze({
+  googleBegin:(headers,body)=>safe(async()=>{
+   requireGoogle();await anonymous(headers,body,['invitationToken']);
+   if(body.invitationToken!==undefined&&!isOpaqueHandle(body.invitationToken))throw new WebAuthError(400);
+   const previous=readGoogleAttempt(headers),clientBinding=newHandle();
+   const result=await upstream.googleBegin(clientBinding);
+   const parsed=validateGoogleAuthorization(result.authorizationUrl,{publicOrigin,clientId:googleClientId});
+   const expiresAt=Date.parse(result.expiresAt);
+   if(previous)attempts.discard(previous);
+   const issued=attempts.issue({state:parsed.state,clientBinding,invitationToken:body.invitationToken,expiresAt});
+   return response(200,{authorizationUrl:parsed.url},issued.cookie);
+  }),
+  googleCallback:(headers,url)=>{
+   try{
+    requireGoogle();
+    if(headers.has('authorization'))throw new WebAuthError(403);
+    const {state,code}=parseGoogleCallback(url);
+    attempts.capture(readGoogleAttempt(headers),state,code);
+    return callbackResponse(true);
+   }catch{return callbackResponse(false);}
+  },
+  googleFinish:(headers,body)=>safe(async()=>{
+   requireGoogle();
+   // Same-origin POST occurs after the callback navigation; Strict cookies
+   // are visible here even if omitted on the cross-site callback itself.
+   await anonymous(headers,body,[]);
+   const pending=attempts.redeem(readGoogleAttempt(headers));
+   try{
+    if(pending.code===null)return response(401,{error:'signed_out'},clearGoogleWebAttempt());
+    const pair=await upstream.googleComplete(pending),issued=await issue(pair,true);
+    return response(200,{profile:issued.profile,csrfToken:issued.csrfToken},[issued.cookie,clearGoogleWebAttempt()]);
+   }catch(e){
+    const status=e instanceof WebAuthError&&e.status===401?401:503;
+    return response(status,{error:status===401?'signed_out':'unavailable'},clearGoogleWebAttempt());
+   }
+  }),
   inviteRequest:(headers,body)=>safe(async()=>{
    await anonymous(headers,body,['email','invitationToken']);
    await upstream.inviteRequest(body);
@@ -68,15 +121,8 @@ export function createWebAuthService({publicOrigin,apiOrigin,http=fetch,now=Date
   }),
   login:(headers,body)=>safe(async()=>{
    await anonymous(headers,body,['email','password']);
-   const pair=await upstream.login(body.email,body.password);
-   try{
-    const profile=await upstream.me(pair),issued=vault.issue(pair);
-    return response(200,{profile,csrfToken:policy.csrfFor(issued.handle)},sessionCookie(issued.handle,issued.maxAge));
-   }catch(e){
-    // Best effort only; do not issue an unconfirmed browser session.
-    try{await upstream.logout(pair);}catch{}
-    throw e;
-   }
+   const pair=await upstream.login(body.email,body.password),issued=await issue(pair);
+   return response(200,{profile:issued.profile,csrfToken:issued.csrfToken},issued.cookie);
   }),
   session:headers=>safe(async()=>{
    const handle=authorized('GET',headers);

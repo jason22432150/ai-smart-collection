@@ -64,6 +64,30 @@ const reset=()=>run(async()=>{
  password.value='';confirmPassword.value='';proof.value='';
  await enrollment('password-reset',body,'密碼已重設，舊登入已撤銷。請重新登入。',200);
 });
+const googleBegin=()=>run(async()=>{
+ const token=invite.value.trim();clearEnrollment();
+ const result=await call('google/begin',token?{invitationToken:token}:{});
+ if(!mounted)return;
+ if(result.status===200&&typeof result.data.authorizationUrl==='string'){
+  const url=new URL(result.data.authorizationUrl);
+  if(url.origin!=='https://accounts.google.com'||url.pathname!=='/o/oauth2/v2/auth'||url.username||url.password||url.hash)throw Error('invalid_google_url');
+  window.location.assign(url.href);return;
+ }
+ if(result.status===409){phase.value='recovery';message.value='瀏覽器已有登入，請重新確認。';}
+ else message.value=result.status===404?'Google 登入預覽尚未啟用。':'無法開始 Google 登入，請稍後重試。';
+});
+const googleFinish=()=>run(async()=>{
+ const result=await call('google/finish',{});
+ if(!mounted)return;
+ if(result.status===200){accept(result.data);return;}
+ // Reconcile the current cookie after failure or an existing-account collision.
+ const current=await call('session');
+ if(!mounted)return;
+ if(current.status===200)accept(current.data);
+ else if(current.status===401)signedOut();
+ else phase.value='recovery';
+ message.value='Google 登入未完成，請確認邀請資格或重新開始。';
+});
 const logout=()=>run(async()=>{
  const result=await call('logout',{},csrf.value);
  if(!mounted)return;
@@ -72,7 +96,16 @@ const logout=()=>run(async()=>{
  }else if(result.status===401)signedOut();
  else{phase.value='recovery';profile.value=null;csrf.value='';message.value='無法確認登出結果，請重新檢查。';}
 });
-onMounted(()=>{mounted=true;void check();});
+onMounted(()=>{
+ mounted=true;
+ const url=new URL(window.location.href),returned=url.searchParams.get('google');
+ if(returned==='return'||returned==='failed'){
+  // Only a fixed non-secret result marker is removed, never OAuth code/state.
+  window.history.replaceState(window.history.state,'',url.pathname);
+  if(returned==='return'){void googleFinish();return;}
+ }
+ void check();
+});
 onBeforeUnmount(()=>{mounted=false;clearEnrollment();csrf.value='';profile.value=null;});
 </script>
 
@@ -86,8 +119,16 @@ onBeforeUnmount(()=>{mounted=false;clearEnrollment();csrf.value='';profile.value
     <label for="password">密碼</label><input id="password" v-model="password" type="password" autocomplete="current-password" required maxlength="512" :disabled="busy">
     <button type="submit" :disabled="busy || !email.trim() || !password">{{ busy?'登入中…':'登入' }}</button>
     <p class="muted">僅已獲邀並啟用的帳號可登入；沒有公開註冊。</p>
+    <button type="button" class="secondary" :disabled="busy" @click="chooseMode('google')">使用 Google 登入</button>
     <button type="button" class="secondary" :disabled="busy" @click="chooseMode('invite')">使用私人邀請</button>
     <button type="button" class="secondary" :disabled="busy" @click="chooseMode('forgot')">忘記密碼</button>
+   </form>
+   <form v-if="phase==='anonymous' && mode==='google'" @submit.prevent="googleBegin">
+    <h2>Google 登入</h2>
+    <p class="muted">首次使用須持有 Google 專用私人邀請碼；已連結的帳號可留空。</p>
+    <label for="google-invite">私人邀請碼（選填）</label><input id="google-invite" v-model="invite" type="password" autocomplete="off" maxlength="43" :disabled="busy">
+    <button type="submit" :disabled="busy">前往 Google</button>
+    <button type="button" class="secondary" :disabled="busy" @click="chooseMode('login')">返回登入</button>
    </form>
    <form v-if="phase==='anonymous' && mode==='invite'" @submit.prevent="activate">
     <h2>受邀啟用帳號</h2>

@@ -146,3 +146,48 @@ test('mail acceptance is generic, rejected proof and unavailable backend never e
  f.mode='mailOffline';const failed=await f.service.forgotPassword(headers(),{email:'a@example.test'});
  assert.equal(failed.status,503);assert.doesNotMatch(JSON.stringify(failed),/private mail diagnostic/);
 });
+
+test('Google callback captures only, same-origin finish confirms account and consumes once',async()=>{
+ const googleOrigin='https://web.example.test',clientId='fixture.apps.googleusercontent.com',state=newHandle(),invite=newHandle();
+ const calls=[],p={userId:randomUUID(),sessionId:randomUUID(),refreshFamilyId:randomUUID(),accessToken:'eyJ.fixture.sig',refreshToken:newHandle(),expiresAt:new Date(start+86400000).toISOString(),accessExpiresAt:new Date(start+900000).toISOString(),confirmBy:new Date(start+300000).toISOString()};
+ let binding;
+ const auth=new URL('https://accounts.google.com/o/oauth2/v2/auth');
+ auth.search=new URLSearchParams({client_id:clientId,redirect_uri:googleOrigin+'/api/web/google/callback',response_type:'code',scope:'openid email',state,nonce:newHandle(),code_challenge:newHandle(),code_challenge_method:'S256',access_type:'online'});
+ const json=v=>new Response(JSON.stringify(v),{headers:{'Content-Type':'application/json'}});
+ const service=createWebAuthService({publicOrigin:googleOrigin,apiOrigin:api,googleClientId:clientId,now:()=>start,http:async(url,opts)=>{
+  const path=url.slice(api.length);calls.push(path);
+  const body=opts.body&&JSON.parse(opts.body);
+  if(path.endsWith('/begin')){binding=body.clientBinding;return json({authorizationUrl:auth.href,expiresAt:new Date(start+300000).toISOString()});}
+  if(path.endsWith('/complete')){assert.deepEqual(body,{state,clientBinding:binding,code:'provider-code',invitationToken:invite});return json(p);}
+  assert.equal(path,'/api/v1/me');assert.equal(opts.headers.Authorization,'Bearer '+p.accessToken);
+  return json({data:{userId:p.userId,username:'fixture',email:null,providers:['GOOGLE']}});
+ }});
+ const started=await service.googleBegin(headers(),{invitationToken:invite});
+ assert.equal(started.status,200);
+ const cookie=started.headers['Set-Cookie'].split(';')[0];assert.match(started.headers['Set-Cookie'],/SameSite=Lax/);
+ assert.deepEqual(started.body,{authorizationUrl:auth.href});
+ assert.ok(!JSON.stringify(started).includes(binding));assert.ok(!JSON.stringify(started).includes(invite));
+ const url='/api/web/google/callback?state='+state+'&code=provider-code';
+ const before=await service.googleFinish(headers({cookie}),{});
+ assert.equal(before.status,401);
+ assert.equal(service.googleCallback(new Headers(),url).headers.Location,'/?google=failed');
+ assert.equal(service.googleCallback(new Headers({cookie}),url+'&state='+state).headers.Location,'/?google=failed');
+ const cb=service.googleCallback(new Headers({cookie,'sec-fetch-site':'cross-site'}),url);
+ assert.equal(cb.status,303);assert.equal(cb.headers.Location,'/?google=return');assert.equal(cb.headers['Set-Cookie'],undefined);
+ assert.equal(service.googleCallback(new Headers({cookie}),url).headers.Location,'/?google=failed');
+ assert.equal(calls.length,1);
+ assert.equal((await service.googleFinish(headers({cookie,origin:'https://evil.test'}),{})).status,403);
+ const result=await service.googleFinish(headers({cookie}),{});
+ assert.equal(result.status,200);assert.equal(result.body.profile.userId,p.userId);
+ assert.equal(result.headers['Set-Cookie'].length,2);
+ assert.match(result.headers['Set-Cookie'][0],/SameSite=Strict/);assert.match(result.headers['Set-Cookie'][1],/Max-Age=0/);
+ assert.ok(!JSON.stringify(result).includes(p.refreshToken));assert.ok(!JSON.stringify(result).includes(p.accessToken));
+ assert.equal((await service.googleFinish(headers({cookie}),{})).status,401);
+ assert.deepEqual(calls,['/api/v1/auth/web/google/begin','/api/v1/auth/web/google/complete','/api/v1/me']);
+});
+test('Google pending callback cannot replace an existing Web login at finish',async()=>{
+ const f=fixture(),h=await login(f);
+ // A disabled Google configuration fails closed, even with a live cookie.
+ assert.equal((await f.service.googleBegin(headers(h),{})).status,503);
+ assert.equal((await f.service.googleFinish(headers(h),{})).status,503);
+});

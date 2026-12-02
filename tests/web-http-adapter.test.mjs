@@ -39,3 +39,14 @@ test('all four enrollment routes are hidden by default and POST-only when enable
   assert.equal((await enabled(req('POST','{}'),action)).status,202);
  }
 });
+
+test('Google routes require independent opt-in and exact method',async()=>{
+ const off=createWebHttpAdapter({env:{WEB_AUTH_PREVIEW:'true'},makeService:()=>assert.fail()});
+ for(const action of ['googleBegin','googleCallback','googleFinish'])assert.equal((await off(req('POST','{}'),action)).status,404);
+ const on=createWebHttpAdapter({env:{WEB_AUTH_PREVIEW:'true',WEB_GOOGLE_PREVIEW:'true',WEB_GOOGLE_CLIENT_ID:'fixture.apps.googleusercontent.com'},makeService:()=>({googleCallback:async(h,u)=>({status:303,url:u}),googleBegin:async()=>({status:200}),googleFinish:async()=>({status:200})})});
+ const callback=req('GET');callback.url='/api/web/google/callback?state=fixture';
+ assert.equal((await on(callback,'googleCallback')).url,callback.url);
+ assert.equal((await on(req('POST','{}'),'googleCallback')).status,405);
+ assert.equal((await on(req('POST','{}'),'googleBegin')).status,200);
+ assert.equal((await on(req('POST','{}'),'googleFinish')).status,200);
+});
