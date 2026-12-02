@@ -7,3 +7,7 @@ SPA shell with no private SSR payload, Email login/check/logout via fixed same-o
 ## Lockfile bootstrap completion
 
 Candidate generated in CI run 46827315543, with all 104 chunks recovered and SHA-256 95b6f498e7781701b80e5b6e052a2bf6e19e9bfee64a3f22e17317af29952e6c verified against the CI log before formatting. The 541 dependency entries are locked, registry integrity checked (bundled dependency exception). The bootstrap/export steps are removed. CI now requires the committed lockfile before npm ci. Nuxt 4.7.1 requires Node ^22.22.3 / ^24.15.0 / >=26.0.0; use a current supported Node 22 patch. SPA HTML need not include rendered page text; smoke verifies mount, actual client JS, no-store and exact JSON 404 on all disabled auth endpoints. Browser execution and authenticated HTTPS still require integration tests.
+
+## HTTP route runtime correction
+
+CI run 46840415407 confirmed SPA and client asset HTTP 200 but session HTTP 500 due to ReferenceError: defineEventHandler is not defined in the emitted .mjs route. Export plain event handler functions (supported by Nitro/H3) rather than relying on implicit auto-import in these three .mjs routes. No dependency changes, no relaxed HTTP smoke assertions. Pending rerun.

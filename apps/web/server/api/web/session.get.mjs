@@ -1,2 +1,2 @@
 import {handleWebAuth} from '../../lib/web-http-adapter.mjs';
-export default defineEventHandler(event=>handleWebAuth(event,'session'));
+export default event=>handleWebAuth(event,'session');
