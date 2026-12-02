@@ -1,4 +1,5 @@
 <script setup>
+import {createBrowserSessionCoordinator} from './lib/browser-session-coordinator.mjs';
 const phase=ref('checking'),profile=ref(null),csrf=ref(''),email=ref(''),password=ref(''),message=ref(''),busy=ref(false);
 const mode=ref('login'),invite=ref(''),proof=ref(''),username=ref(''),confirmPassword=ref('');
 function clearEnrollment(){invite.value='';proof.value='';username.value='';password.value='';confirmPassword.value='';}
@@ -9,8 +10,9 @@ function clearMailLink(){linkEmailTarget.value='';emailReturned.value=false;mail
 function clearSecurity(){unlinkEmailReturned.value=false;clearMailLink();linkPassword.value='';linkReturned.value=false;unlinkPassword.value='';devices.value=[];deviceCursor.value=null;devicesLoaded.value=false;currentPassword.value='';newPassword.value='';confirmNewPassword.value='';}
 let pendingSave=null;
 function clearBookmarks(){clearSecurity();bookmarks.value=[];nextCursor.value=null;bookmarkUrl.value='';bookmarkIntent.value='';bookmarkLoaded.value=false;pendingSave=null;}
-let mounted=false;
+let mounted=false,coordinator=null,needsRecheck=false,needsVisibleRecheck=false;
 async function call(path,body,token=''){
+ const send=async()=>{
  const response=await fetch('/api/web/'+path,{
   method:body===undefined?'GET':'POST',credentials:'same-origin',cache:'no-store',redirect:'error',
   headers:{'X-Smart-Collection-Web':'1',...(body===undefined?{}:{'Content-Type':'application/json'}),...(token?{'X-CSRF-Token':token}:{})},
@@ -18,6 +20,8 @@ async function call(path,body,token=''){
  });
  const data=await response.json();
  return {status:response.status,data};
+ };
+ return coordinator?coordinator.execute(path,send):send();
 }
 function signedOut(){clearBookmarks();profile.value=null;csrf.value='';clearEnrollment();mode.value='login';phase.value='anonymous';}
 function accept(data){
@@ -29,7 +33,7 @@ async function run(task){
  busy.value=true;message.value='';
  try{await task();}
  catch{if(mounted){clearBookmarks();clearEnrollment();profile.value=null;csrf.value='';phase.value='recovery';message.value='目前無法確認登入狀態，請重新檢查。';}}
- finally{if(mounted)busy.value=false;}
+ finally{if(mounted){busy.value=false;if(needsRecheck){needsRecheck=false;needsVisibleRecheck=false;void check();}else if(needsVisibleRecheck){needsVisibleRecheck=false;recheckVisible();}}}
 }
 const check=()=>run(async()=>{
  clearBookmarks();phase.value='checking';profile.value=null;csrf.value='';
@@ -39,6 +43,27 @@ const check=()=>run(async()=>{
  else if(result.status===401)signedOut();
  else{phase.value='recovery';message.value=result.status===404?'Web 登入預覽尚未啟用。':'目前無法確認登入狀態。';}
 });
+function peerChanged(){
+ if(!mounted)return;
+ clearBookmarks();clearEnrollment();profile.value=null;csrf.value='';phase.value='checking';
+ if(busy.value)needsRecheck=true;else void check();
+}
+function recheckVisible(){
+ if(!mounted||document.visibilityState!=='visible'||phase.value!=='signedIn')return;
+ if(busy.value){needsVisibleRecheck=true;return;}
+ void run(async()=>{
+  const previous=profile.value?.userId,token=csrf.value;
+  phase.value='checking';
+  const result=await call('session');
+  if(!mounted)return;
+  if(result.status===200){
+   if(result.data?.profile?.userId===previous&&result.data.csrfToken===token){profile.value=result.data.profile;phase.value='signedIn';}
+   else accept(result.data);
+  }else if(result.status===401)signedOut();
+  else{clearBookmarks();clearEnrollment();profile.value=null;csrf.value='';phase.value='recovery';message.value='無法確認目前登入狀態。';}
+ });
+}
+function onPageShow(event){if(event.persisted)recheckVisible();}
 const login=()=>run(async()=>{
  const secret=password.value;password.value='';
  const result=await call('login',{email:email.value.trim(),password:secret});
@@ -297,6 +322,9 @@ const logout=()=>run(async()=>{
 });
 onMounted(()=>{
  mounted=true;
+ let channel;try{if(typeof BroadcastChannel==='function')channel=new BroadcastChannel('smart-collection-session-v1');}catch{}
+ coordinator=createBrowserSessionCoordinator({locks:navigator.locks,channel,onChange:peerChanged});
+ window.addEventListener('focus',recheckVisible);window.addEventListener('pageshow',onPageShow);document.addEventListener('visibilitychange',recheckVisible);
  const url=new URL(window.location.href),returned=url.searchParams.get('google'),link=url.searchParams.get('linkGoogle'),mail=url.searchParams.get('linkEmail'),unlink=url.searchParams.get('unlinkEmail');
  if(unlink==='return'||unlink==='failed'){
   window.history.replaceState(window.history.state,'',url.pathname);
@@ -335,7 +363,7 @@ onMounted(()=>{
  }
  void check();
 });
-onBeforeUnmount(()=>{mounted=false;clearBookmarks();clearEnrollment();csrf.value='';profile.value=null;});
+onBeforeUnmount(()=>{mounted=false;coordinator?.close();window.removeEventListener('focus',recheckVisible);window.removeEventListener('pageshow',onPageShow);document.removeEventListener('visibilitychange',recheckVisible);clearBookmarks();clearEnrollment();csrf.value='';profile.value=null;});
 </script>
 
 <template>

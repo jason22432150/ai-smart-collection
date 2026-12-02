@@ -396,3 +396,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## AUTH-07f2d2 Web 解除 Email 連結介面
 
 [原 Google 身分重新驗證](docs/architecture/auth-07f2d2-web-unlink-email-ui.md)：獨立 Callback、精確 Session 綁定與手動解除；完整整合驗收尚待完成。
+
+## AUTH-07g1 Web Session 整合防護
+
+[跨分頁與授權生命週期](docs/architecture/auth-07g1-web-session-lifecycle.md)：舊授權失效、分頁通知及 Web Locks；實際 HTTPS 瀏覽器驗收待完成。

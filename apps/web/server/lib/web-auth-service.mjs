@@ -16,6 +16,15 @@ export function createWebAuthService({publicOrigin,apiOrigin,http=fetch,now=Date
  const linkPurpose='LINK_GOOGLE',emailPurpose='LINK_EMAIL',emailAttempts=createGoogleWebAttempts({now,purpose:'LINK_EMAIL'}),mailboxes=createMailboxContinuations({now,max:maxSessions});
  const unlinkPurpose='UNLINK_EMAIL',unlinkAttempts=createGoogleWebAttempts({now,purpose:unlinkPurpose});
  const actorFor=(handle,pair)=>({sessionKey:handleKey(handle),userId:pair.userId,sessionId:pair.sessionId});
+ const loginInFlight=new Set();
+ async function withLoginAttempt(headers,work){
+  const handle=readGoogleAttempt(headers);
+  if(handle===null)return work(null);
+  if(loginInFlight.has(handle))throw new WebAuthError(409);
+  if(loginInFlight.size>=1000)throw new WebAuthError(503);
+  loginInFlight.add(handle);
+  try{return await work(handle);}finally{loginInFlight.delete(handle);}
+ }
  function requireGoogle(){if(!googleClientId)throw new WebAuthError(503);}
  function response(status,body,cookie){
   return {status,headers:{...privateResponseHeaders,'Content-Type':'application/json; charset=utf-8',...(cookie?{'Set-Cookie':cookie}:{})},body};
@@ -82,14 +91,16 @@ export function createWebAuthService({publicOrigin,apiOrigin,http=fetch,now=Date
  async function endSessions(headers,body,allowed,work,validate){
   const handle=authorized('POST',headers);fields(body,allowed);
   if(validate)validate(body);
+  const previous=readGoogleAttempt(headers);
   return vault.operate(handle,async session=>{
+   if(previous)attempts.discard(previous);
    let confirmed=false,status=503;
    try{
     const pair=await current(session);
     await work(pair);confirmed=true;status=200;
    }catch(e){if(e instanceof WebAuthError&&e.status===401)status=401;}
    finally{session.discard();}
-   return response(status,{signedOut:true,remoteConfirmed:confirmed,requiresLogin:true},clearSessionCookie());
+   return response(status,{signedOut:true,remoteConfirmed:confirmed,requiresLogin:true},previous?[clearSessionCookie(),clearGoogleWebAttempt()]:clearSessionCookie());
   });
  }
  return Object.freeze({
@@ -261,13 +272,14 @@ export function createWebAuthService({publicOrigin,apiOrigin,http=fetch,now=Date
   googleBegin:(headers,body)=>safe(async()=>{
    requireGoogle();await anonymous(headers,body,['invitationToken']);
    if(body.invitationToken!==undefined&&!isOpaqueHandle(body.invitationToken))throw new WebAuthError(400);
-   const previous=readGoogleAttempt(headers),clientBinding=newHandle();
-   const result=await upstream.googleBegin(clientBinding);
-   const parsed=validateGoogleAuthorization(result.authorizationUrl,{publicOrigin,clientId:googleClientId});
-   const expiresAt=Date.parse(result.expiresAt);
-   if(previous)attempts.discard(previous);
-   const issued=attempts.issue({state:parsed.state,clientBinding,invitationToken:body.invitationToken,expiresAt});
-   return response(200,{authorizationUrl:parsed.url},issued.cookie);
+   return withLoginAttempt(headers,async previous=>{
+    if(previous)attempts.discard(previous);
+    const clientBinding=newHandle(),result=await upstream.googleBegin(clientBinding);
+    const parsed=validateGoogleAuthorization(result.authorizationUrl,{publicOrigin,clientId:googleClientId});
+    const expiresAt=Date.parse(result.expiresAt);
+    const issued=attempts.issue({state:parsed.state,clientBinding,invitationToken:body.invitationToken,expiresAt});
+    return response(200,{authorizationUrl:parsed.url},issued.cookie);
+   });
   }),
   googleCallback:(headers,url)=>{
    try{
@@ -282,16 +294,20 @@ export function createWebAuthService({publicOrigin,apiOrigin,http=fetch,now=Date
    requireGoogle();
    // Same-origin POST occurs after the callback navigation; Strict cookies
    // are visible here even if omitted on the cross-site callback itself.
-   await anonymous(headers,body,[]);
-   const pending=attempts.redeem(readGoogleAttempt(headers));
-   try{
-    if(pending.code===null)return response(401,{error:'signed_out'},clearGoogleWebAttempt());
-    const pair=await upstream.googleComplete(pending),issued=await issue(pair,true);
-    return response(200,{profile:issued.profile,csrfToken:issued.csrfToken},[issued.cookie,clearGoogleWebAttempt()]);
-   }catch(e){
-    const status=e instanceof WebAuthError&&e.status===401?401:503;
-    return response(status,{error:status===401?'signed_out':'unavailable'},clearGoogleWebAttempt());
-   }
+   policy.verify('POST',headers);fields(body,[]);
+   return withLoginAttempt(headers,async previous=>{
+    try{await noExistingSession(headers);}
+    catch(e){if(e instanceof WebAuthError&&e.status===409&&previous)attempts.discard(previous);throw e;}
+    const pending=attempts.redeem(previous);
+    try{
+     if(pending.code===null)return response(401,{error:'signed_out'},clearGoogleWebAttempt());
+     const pair=await upstream.googleComplete(pending),issued=await issue(pair,true);
+     return response(200,{profile:issued.profile,csrfToken:issued.csrfToken},[issued.cookie,clearGoogleWebAttempt()]);
+    }catch(e){
+     const status=e instanceof WebAuthError&&e.status===401?401:503;
+     return response(status,{error:status===401?'signed_out':'unavailable'},clearGoogleWebAttempt());
+    }
+   });
   }),
   inviteRequest:(headers,body)=>safe(async()=>{
    await anonymous(headers,body,['email','invitationToken']);
@@ -314,9 +330,15 @@ export function createWebAuthService({publicOrigin,apiOrigin,http=fetch,now=Date
    return response(200,{accepted:true,requiresLogin:true});
   }),
   login:(headers,body)=>safe(async()=>{
-   await anonymous(headers,body,['email','password']);
-   const pair=await upstream.login(body.email,body.password),issued=await issue(pair);
-   return response(200,{profile:issued.profile,csrfToken:issued.csrfToken},issued.cookie);
+   policy.verify('POST',headers);fields(body,['email','password']);
+   return withLoginAttempt(headers,async previous=>{
+    await noExistingSession(headers);
+    // Explicit Email sign-in supersedes the browser's pending Google proof,
+    // even if password verification fails. Never redeem the older proof later.
+    if(previous)attempts.discard(previous);
+    const pair=await upstream.login(body.email,body.password),issued=await issue(pair);
+    return response(200,{profile:issued.profile,csrfToken:issued.csrfToken},previous?[issued.cookie,clearGoogleWebAttempt()]:issued.cookie);
+   });
   }),
   session:headers=>safe(async()=>{
    const handle=authorized('GET',headers);
@@ -330,7 +352,9 @@ export function createWebAuthService({publicOrigin,apiOrigin,http=fetch,now=Date
   }),
   logout:(headers,body)=>safe(async()=>{
    const handle=authorized('POST',headers);fields(body,[]);
+   const previous=readGoogleAttempt(headers);
    return vault.operate(handle,async session=>{
+    if(previous)attempts.discard(previous);
     let remoteRevoked=false;
     try{
      // Avoid rotating solely to log out unless the access token has expired.
@@ -338,7 +362,7 @@ export function createWebAuthService({publicOrigin,apiOrigin,http=fetch,now=Date
      await upstream.logout(pair);remoteRevoked=true;
     }catch{/* Ambiguous remote outcome: always invalidate local handle. */}
     finally{session.discard();}
-    return response(200,{signedOut:true,remoteRevoked},clearSessionCookie());
+    return response(200,{signedOut:true,remoteRevoked},previous?[clearSessionCookie(),clearGoogleWebAttempt()]:clearSessionCookie());
    });
   })
  });

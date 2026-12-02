@@ -90,7 +90,9 @@ export function readGoogleAttempt(headers,purpose='LOGIN'){
 export function parseGoogleCallback(raw,purpose='LOGIN'){
  const {callback}=profile(purpose);
  if(typeof raw!=='string'||raw.length>8192||!raw.startsWith(callback+'?')||raw.includes('#'))throw new WebAuthError(400);
- const query=new URLSearchParams(raw.slice(callback.length+1));
+ const encoded=raw.slice(callback.length+1);
+ try{decodeURIComponent(encoded.replace(/\+/g,' '));}catch{throw new WebAuthError(400);}
+ const query=new URLSearchParams(encoded);
  const allowed=['state','code','error','error_description','scope','authuser','prompt','hd','iss'];
  for(const [k,v] of query)if(!allowed.includes(k)||query.getAll(k).length!==1||v.length>4096)throw new WebAuthError(400);
  const state=query.get('state'),code=query.get('code'),error=query.get('error');
