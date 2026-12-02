@@ -250,6 +250,20 @@ export class AuthController {
   const b=bodyFields(raw,['password']);
   return safe(()=>this.runtime.webUnlink().unlinkGoogle({password:field(b.password,512),accessToken:req.headers.authorization!.slice(7),clientIp:ip(req)}));
  }
+ @Post('web/unlink/email/begin')
+ @HttpCode(200)
+ @AuthHttpRoute('web-unlink')
+ async webBeginUnlinkEmail(@Req() req:AuthRequest,@Body() raw:unknown){
+  const b=bodyFields(raw,['clientBinding']);
+  return safe(()=>this.runtime.webUnlink().beginUnlinkEmail({clientBinding:field(b.clientBinding,43),accessToken:req.headers.authorization!.slice(7),clientIp:ip(req)}));
+ }
+ @Post('web/unlink/email/complete')
+ @HttpCode(200)
+ @AuthHttpRoute('web-unlink')
+ async webCompleteUnlinkEmail(@Req() req:AuthRequest,@Body() raw:unknown){
+  const b=bodyFields(raw,['state','clientBinding','code']);
+  return safe(()=>this.runtime.webUnlink().completeUnlinkEmail({state:field(b.state,43),clientBinding:field(b.clientBinding,43),code:field(b.code,4096),accessToken:req.headers.authorization!.slice(7),clientIp:ip(req)}));
+ }
  @Post('unlink/google')
  @HttpCode(200)
  @AuthHttpRoute('unlink')

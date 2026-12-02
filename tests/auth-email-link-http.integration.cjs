@@ -76,7 +76,7 @@ const clientId='ci-http.apps.googleusercontent.com',clientSecret='ci-only-google
 let redirectUri='https://example.test/api/v1/auth/google/callback';
 const env={NODE_ENV:'test',AUTH_MODE:'jwt-preview',ALLOW_DEMO_AUTH:'false',AUTH_PREVIEW_PRIVATE_KEY_B64:Buffer.from(key.privateKey).toString('base64'),AUTH_PREVIEW_HTTP:'true',AUTH_PREVIEW_REDIS_URL:'redis://redis:6379',AUTH_PREVIEW_RATE_SECRET_B64:randomBytes(32).toString('base64')};
 const googleEnv={AUTH_PREVIEW_GOOGLE:'true',AUTH_PREVIEW_GOOGLE_RELAY:'true',AUTH_PREVIEW_GOOGLE_CLIENT_ID:clientId,AUTH_PREVIEW_GOOGLE_CLIENT_SECRET:clientSecret,AUTH_PREVIEW_GOOGLE_REDIRECT_URI:redirectUri,AUTH_PREVIEW_GOOGLE_STATE_KEY_B64:randomBytes(32).toString('base64')};
-const webClientId='ci-web-email.apps.googleusercontent.com',webSecret='ci-only-web-email-secret',webUri='https://web.example.test/api/web/google/callback',webLinkUri='https://web.example.test/api/web/security/link-email/callback';
+const webClientId='ci-web-email.apps.googleusercontent.com',webSecret='ci-only-web-email-secret',webUri='https://web.example.test/api/web/google/callback',webLinkUri='https://web.example.test/api/web/security/link-email/callback',webUnlinkUri='https://web.example.test/api/web/security/unlink-email/callback';
 const webEnv={AUTH_PREVIEW_WEB_GOOGLE:'true',AUTH_PREVIEW_WEB_GOOGLE_CLIENT_ID:webClientId,AUTH_PREVIEW_WEB_GOOGLE_CLIENT_SECRET:webSecret,AUTH_PREVIEW_WEB_GOOGLE_REDIRECT_URI:webUri,AUTH_PREVIEW_WEB_GOOGLE_STATE_KEY_B64:randomBytes(32).toString('base64')};
 const originalFetch=globalThis.fetch,codes=new Map();
 let app,origin,calls=0,server;
@@ -114,7 +114,7 @@ async function main(){
   if(url==='https://www.googleapis.com/oauth2/v3/certs')return new Response(JSON.stringify({keys:[{...rsa.publicKey.export({format:'jwk'}),kid:'ci-http',alg:'RS256',use:'sig'}]}),{headers:{'content-type':'application/json'}});
   if(url!=='https://oauth2.googleapis.com/token')throw Error('unexpected outbound request');
   calls++;assert.equal(options.redirect,'error');const form=new URLSearchParams(options.body);
-  const web=[webUri,webLinkUri].includes(form.get('redirect_uri'));assert.equal(form.get('client_secret'),web?webSecret:clientSecret);assert.equal(form.get('client_id'),web?webClientId:clientId);assert.ok([webUri,webLinkUri,redirectUri,new URL('/api/v1/auth/link/email/callback',redirectUri).href,new URL('/api/v1/auth/unlink/email/callback',redirectUri).href].includes(form.get('redirect_uri')));
+  const web=[webUri,webLinkUri,webUnlinkUri].includes(form.get('redirect_uri'));assert.equal(form.get('client_secret'),web?webSecret:clientSecret);assert.equal(form.get('client_id'),web?webClientId:clientId);assert.ok([webUri,webLinkUri,webUnlinkUri,redirectUri,new URL('/api/v1/auth/link/email/callback',redirectUri).href,new URL('/api/v1/auth/unlink/email/callback',redirectUri).href].includes(form.get('redirect_uri')));
   const proof=codes.get(form.get('code'));codes.delete(form.get('code'));
   if(!proof)return new Response('{}',{status:400});
   assert.equal(form.get('redirect_uri'),proof.attempt.redirectUri??redirectUri);
@@ -263,6 +263,42 @@ async function main(){
  assert.deepEqual((await status(await req('me',undefined,wf.accessToken),200)).data.providers,['EMAIL','GOOGLE']);
  await status(await req('auth/web/link/email/activate',wactivation,wf.accessToken),401);
  assert.equal((await (await req('bookmarks',undefined,wf.accessToken)).json()).data[0].id,wsaveId);
+ // Web unlink does not require native relay or SMTP, and retains the exact Google subject.
+ const wother=await webLogin();
+ await status(await req('auth/unlink/email/begin',{clientBinding:randomBytes(32).toString('base64url')},wf.accessToken),404);
+ await status(await req('auth/web/unlink/email/begin',{clientBinding:randomBytes(32).toString('base64url')}),401);
+ await status(await req('auth/web/unlink/email/begin',{clientBinding:randomBytes(32).toString('base64url')},wf.accessToken,{Origin:'https://web.example.test'}),403);
+ async function webUnlinkAttempt(proofSubject){
+  const clientBinding=randomBytes(32).toString('base64url');
+  const begun=await status(await req('auth/web/unlink/email/begin',{clientBinding},wf.accessToken),200);
+  const url=new URL(begun.authorizationUrl);
+  assert.equal(url.searchParams.get('redirect_uri'),webUnlinkUri);
+  assert.equal(url.searchParams.get('client_id'),webClientId);
+  assert.equal(url.searchParams.get('prompt'),'select_account');
+  const attempt={state:url.searchParams.get('state'),nonce:url.searchParams.get('nonce'),challenge:url.searchParams.get('code_challenge'),clientBinding,redirectUri:webUnlinkUri};states.push(hash(attempt.state));
+  return callback(attempt,proofSubject);
+ }
+ const wrong=await webUnlinkAttempt(ws+'-wrong');
+ await status(await req('auth/web/unlink/email/complete',wrong,wf.accessToken),401);
+ assert.deepEqual((await status(await req('me',undefined,wf.accessToken),200)).data.providers,['EMAIL','GOOGLE']);
+ const correct=await webUnlinkAttempt(ws),beforeUnlink=calls;
+ await status(await req('auth/web/unlink/email/complete',{...correct,userId:u},wf.accessToken),400);
+ await status(await req('auth/web/unlink/email/complete',{...correct,clientBinding:randomBytes(32).toString('base64url')},wf.accessToken),401);
+ await status(await req('auth/web/unlink/email/complete',correct,wother.accessToken),401);
+ await status(await req('auth/web/google/complete',correct),401);
+ assert.equal(calls,beforeUnlink);
+ assert.deepEqual(await status(await req('auth/web/unlink/email/complete',correct,wf.accessToken),200),{userId:wu,provider:'EMAIL',requiresLogin:true});
+ await status(await req('me',undefined,wf.accessToken),401);
+ await status(await req('me',undefined,wother.accessToken),401);
+ await status(await req('auth/login',{email:wt,password}),401);
+ const wretained=await webLogin();
+ const wprofile=(await status(await req('me',undefined,wretained.accessToken),200)).data;
+ assert.deepEqual(wprofile.providers,['GOOGLE']);assert.equal(wprofile.email,null);
+ assert.equal((await (await req('bookmarks',undefined,wretained.accessToken)).json()).data[0].id,wsaveId);
+ await status(await req('auth/web/unlink/email/complete',correct,wretained.accessToken),401);
+ await status(await req('auth/web/unlink/email/begin',{clientBinding:randomBytes(32).toString('base64url')},wretained.accessToken),401);
+ assert.equal((await pool.query("SELECT id FROM auth_security_events WHERE user_id=$1 AND event_type='EMAIL_UNLINKED'",[wu])).rowCount,1);
+ console.log('AUTH-07f2d1 PASS: isolated Web Email unlink, exact retained Google proof, session revocation and preserved owner.');
  console.log('AUTH-07f2c1 PASS: Web-only direct Google proof, TLS mailbox verification, exact session and retained owner.');
  console.log('AUTH-06a4b2/b3 PASS: signed Google relay, real TLS mailbox proof, session isolation and retained account.');
 }
