@@ -18,17 +18,17 @@ export class AuthContext implements CanActivate {
  async canActivate(context:ExecutionContext):Promise<boolean>{
   const req=context.switchToHttp().getRequest<AuthRequest>();
   if(context.getClass()===HealthController&&req.method==='GET'&&req.path==='/health')return true;
-  const route=Reflect.getMetadata(AUTH_HTTP_ROUTE,context.getHandler()) as 'anonymous'|'authenticated'|'invitation'|'recovery'|'google'|'google-callback'|'google-link'|'google-link-callback'|'email-link'|'email-link-callback'|'unlink'|'unlink-callback'|undefined;
+  const route=Reflect.getMetadata(AUTH_HTTP_ROUTE,context.getHandler()) as 'anonymous'|'authenticated'|'invitation'|'recovery'|'google'|'web-google'|'google-callback'|'google-link'|'google-link-callback'|'email-link'|'email-link-callback'|'unlink'|'unlink-callback'|undefined;
   if(route){
    const res=context.switchToHttp().getResponse<Response>();
    res.setHeader('Cache-Control','no-store');res.setHeader('Pragma','no-cache');
-   if(!this.runtime.httpEnabled||(route==='invitation'&&!this.runtime.invitationEnabled)||(route==='recovery'&&!this.runtime.recoveryEnabled)||(route==='google'&&!this.runtime.googleEnabled)||(route==='google-callback'&&!this.runtime.googleRelayEnabled)||((route==='google-link'||route==='google-link-callback')&&!this.runtime.googleLinkEnabled)||((route==='email-link'||route==='email-link-callback')&&!this.runtime.emailLinkEnabled)||((route==='unlink'||route==='unlink-callback')&&!this.runtime.unlinkEnabled))throw new NotFoundException();
+   if(!this.runtime.httpEnabled||(route==='invitation'&&!this.runtime.invitationEnabled)||(route==='recovery'&&!this.runtime.recoveryEnabled)||(route==='web-google'&&!this.runtime.webGoogleEnabled)||(route==='google'&&!this.runtime.googleEnabled)||(route==='google-callback'&&!this.runtime.googleRelayEnabled)||((route==='google-link'||route==='google-link-callback')&&!this.runtime.googleLinkEnabled)||((route==='email-link'||route==='email-link-callback')&&!this.runtime.emailLinkEnabled)||((route==='unlink'||route==='unlink-callback')&&!this.runtime.unlinkEnabled))throw new NotFoundException();
    if(route==='google-callback'||route==='google-link-callback'||route==='email-link-callback'||route==='unlink-callback')return true; // Browser GET only; no ambient authentication.
    // Native bearer transport only. Browser cookies and Origin requests are
    // unsupported until the separate Web CSRF design.
    if(req.headers.origin!==undefined||req.headers.cookie!==undefined)throw new ForbiddenException();
    if(req.method==='POST'&&!req.is('application/json'))throw new UnsupportedMediaTypeException();
-   if(route==='anonymous'||route==='invitation'||route==='recovery'||route==='google')return true;
+   if(route==='anonymous'||route==='invitation'||route==='recovery'||route==='google'||route==='web-google')return true;
   }
   const header=req.headers.authorization;
   if(typeof header!=='string'||!header.startsWith('Bearer ')||header.length>4103)throw new UnauthorizedException();

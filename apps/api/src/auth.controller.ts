@@ -77,6 +77,22 @@ export class AuthController {
   const b=bodyFields(raw,['currentPassword','newPassword']);
   return safe(()=>this.runtime.passwordChange().change({currentPassword:field(b.currentPassword,512),newPassword:field(b.newPassword,512),accessToken:req.headers.authorization!.slice(7),clientIp:ip(req)}));
  }
+ @Post('web/google/begin')
+ @HttpCode(200)
+ @AuthHttpRoute('web-google')
+ async webGoogleBegin(@Req() req:AuthRequest,@Body() raw:unknown){
+  const b=bodyFields(raw,['clientBinding']);
+  return safe(()=>this.runtime.webGoogle().provider.begin({clientBinding:field(b.clientBinding,43),clientIp:ip(req)}));
+ }
+ @Post('web/google/complete')
+ @HttpCode(200)
+ @AuthHttpRoute('web-google')
+ async webGoogleComplete(@Req() req:AuthRequest,@Body() raw:unknown){
+  const b=bodyFields(raw,['code','state','clientBinding','invitationToken']);
+  const code=field(b.code,4096),state=field(b.state,43),clientBinding=field(b.clientBinding,43);
+  const invitationToken=b.invitationToken===undefined?undefined:field(b.invitationToken,256);
+  return safe(()=>this.runtime.webGoogle().tokens.loginOidc('GOOGLE',{code,state,clientBinding,invitationToken,clientIp:ip(req)},{deviceLabel:'Web browser'}));
+ }
  @Post('google/begin')
  @HttpCode(200)
  @AuthHttpRoute('google')

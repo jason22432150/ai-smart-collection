@@ -5,7 +5,7 @@ const {generateKeyPairSync,randomBytes,createHash}=require('node:crypto');
 const {Pool}=require('pg');
 const {NestFactory}=require('@nestjs/core');
 const {AppModule}=require('./apps/api/dist/app.module.js');
-const {readGooglePreview}=require('./apps/api/dist/auth-google-preview.js');
+const {readGooglePreview,readWebGooglePreview}=require('./apps/api/dist/auth-google-preview.js');
 const {issueInvitation,checkInvitation}=require('./apps/api/dist/auth-invitations.cjs');
 const {registerEmailAccount}=require('./apps/api/dist/auth-email-password.cjs');
 const {issueEmailVerificationToken,activateEmailAccount}=require('./apps/api/dist/auth-email-verification.cjs');
@@ -18,12 +18,15 @@ const clientId='ci-http.apps.googleusercontent.com',clientSecret='ci-only-google
 let redirectUri='https://example.test/google/callback';
 const env={NODE_ENV:'test',AUTH_MODE:'jwt-preview',ALLOW_DEMO_AUTH:'false',AUTH_PREVIEW_PRIVATE_KEY_B64:Buffer.from(key.privateKey).toString('base64'),AUTH_PREVIEW_HTTP:'true',AUTH_PREVIEW_REDIS_URL:'redis://redis:6379',AUTH_PREVIEW_RATE_SECRET_B64:randomBytes(32).toString('base64')};
 const googleEnv={AUTH_PREVIEW_GOOGLE:'true',AUTH_PREVIEW_GOOGLE_CLIENT_ID:clientId,AUTH_PREVIEW_GOOGLE_CLIENT_SECRET:clientSecret,AUTH_PREVIEW_GOOGLE_REDIRECT_URI:redirectUri,AUTH_PREVIEW_GOOGLE_STATE_KEY_B64:randomBytes(32).toString('base64')};
+const webClientId='ci-web.apps.googleusercontent.com',webSecret='ci-only-web-google-secret',webUri='https://web.example.test/api/web/google/callback';
+const webEnv={AUTH_PREVIEW_WEB_GOOGLE:'true',AUTH_PREVIEW_WEB_GOOGLE_CLIENT_ID:webClientId,AUTH_PREVIEW_WEB_GOOGLE_CLIENT_SECRET:webSecret,AUTH_PREVIEW_WEB_GOOGLE_REDIRECT_URI:webUri,AUTH_PREVIEW_WEB_GOOGLE_STATE_KEY_B64:randomBytes(32).toString('base64')};
 const originalFetch=globalThis.fetch,codes=new Map();
 let app,origin,calls=0;
 const hash=x=>createHash('sha256').update(x,'ascii').digest('hex');
-async function start(enabled){
+async function start(enabled,webEnabled=false){
  Object.assign(process.env,env);delete process.env.DEMO_BEARER_TOKEN;
  if(enabled)Object.assign(process.env,googleEnv);else for(const k of Object.keys(googleEnv))delete process.env[k];
+ if(webEnabled)Object.assign(process.env,webEnv);else for(const k of Object.keys(webEnv))delete process.env[k];
  app=await NestFactory.create(AppModule,{logger:false,abortOnError:false});
  app.setGlobalPrefix('api/v1',{exclude:['health']});
  await app.listen(0,'127.0.0.1');origin=await app.getUrl();
@@ -33,14 +36,14 @@ async function req(route,body,token,headers={}){
  return originalFetch(origin+'/api/v1/'+route,{method:body===undefined?'GET':'POST',headers:{...(body===undefined?{}:{'Content-Type':'application/json'}),...(token?{Authorization:'Bearer '+token}:{}),...headers},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(15000)});
 }
 async function status(res,expected){assert.equal(res.status,expected);assert.equal(res.headers.get('cache-control'),'no-store');return res.json();}
-async function begin(){
+async function begin(web=false){
  const clientBinding=randomBytes(32).toString('base64url');
- const result=await status(await req('auth/google/begin',{clientBinding}),200);
+ const result=await status(await req(web?'auth/web/google/begin':'auth/google/begin',{clientBinding}),200);
  assert.ok(!JSON.stringify(result).includes(clientSecret));
- const url=new URL(result.authorizationUrl);assert.equal(url.origin,'https://accounts.google.com');assert.equal(url.searchParams.get('redirect_uri'),redirectUri);
+ const url=new URL(result.authorizationUrl);assert.equal(url.origin,'https://accounts.google.com');assert.equal(url.searchParams.get('redirect_uri'),web?webUri:redirectUri);
  assert.equal(url.searchParams.get('code_challenge_method'),'S256');
  const state=url.searchParams.get('state');states.push(hash(state));
- return {clientBinding,state,nonce:url.searchParams.get('nonce'),challenge:url.searchParams.get('code_challenge')};
+ return {clientBinding,state,nonce:url.searchParams.get('nonce'),challenge:url.searchParams.get('code_challenge'),redirectUri:web?webUri:redirectUri};
 }
 function callback(attempt,subject,claims={}){
  const code=randomBytes(24).toString('base64url');codes.set(code,{attempt,subject,claims});
@@ -52,13 +55,14 @@ async function main(){
   if(url==='https://www.googleapis.com/oauth2/v3/certs')return new Response(JSON.stringify({keys:[{...rsa.publicKey.export({format:'jwk'}),kid:'ci-http',alg:'RS256',use:'sig'}]}),{headers:{'content-type':'application/json'}});
   if(url!=='https://oauth2.googleapis.com/token')throw Error('unexpected outbound request');
   calls++;assert.equal(options.redirect,'error');const form=new URLSearchParams(options.body);
-  assert.equal(form.get('client_secret'),clientSecret);assert.equal(form.get('client_id'),clientId);assert.ok([redirectUri,new URL('/api/v1/auth/link/google/callback',redirectUri).href].includes(form.get('redirect_uri')));
+  const web=form.get('redirect_uri')===webUri;
+  assert.equal(form.get('client_secret'),web?webSecret:clientSecret);assert.equal(form.get('client_id'),web?webClientId:clientId);assert.ok([webUri,redirectUri,new URL('/api/v1/auth/link/google/callback',redirectUri).href].includes(form.get('redirect_uri')));
   const proof=codes.get(form.get('code'));codes.delete(form.get('code'));
   if(!proof)return new Response('{}',{status:400});
   assert.equal(form.get('redirect_uri'),proof.attempt.redirectUri??redirectUri);
   assert.equal(createHash('sha256').update(form.get('code_verifier'),'ascii').digest('base64url'),proof.attempt.challenge);
   const access='ci-http-access',now=Math.floor(Date.now()/1000),at_hash=createHash('sha256').update(access,'ascii').digest().subarray(0,16).toString('base64url');
-  const id_token=await new SignJWT({iss:'https://accounts.google.com',aud:clientId,sub:proof.subject,iat:now,exp:now+3600,nonce:proof.attempt.nonce,at_hash,email,email_verified:true,...proof.claims}).setProtectedHeader({alg:'RS256',kid:'ci-http',typ:'JWT'}).sign(rsa.privateKey);
+  const id_token=await new SignJWT({iss:'https://accounts.google.com',aud:web?webClientId:clientId,sub:proof.subject,iat:now,exp:now+3600,nonce:proof.attempt.nonce,at_hash,email,email_verified:true,...proof.claims}).setProtectedHeader({alg:'RS256',kid:'ci-http',typ:'JWT'}).sign(rsa.privateKey);
   return new Response(JSON.stringify({id_token,access_token:access,token_type:'Bearer'}),{headers:{'content-type':'application/json'}});
  };
  assert.equal(readGooglePreview({},false),null);
@@ -66,7 +70,12 @@ async function main(){
  assert.throws(()=>readGooglePreview({...env,...googleEnv,AUTH_PREVIEW_GOOGLE_STATE_KEY_B64:env.AUTH_PREVIEW_RATE_SECRET_B64},true));
  await start(false);
  await status(await req('auth/google/begin',{clientBinding:randomBytes(32).toString('base64url')}),404);
- await stop();await start(true);
+ await status(await req('auth/web/google/begin',{clientBinding:randomBytes(32).toString('base64url')}),404);
+ assert.equal(readWebGooglePreview({},false,null),null);
+ assert.throws(()=>readWebGooglePreview({...env,...webEnv,NODE_ENV:'production'},true,null));
+ assert.throws(()=>readWebGooglePreview({...env,...webEnv,AUTH_PREVIEW_WEB_GOOGLE_REDIRECT_URI:redirectUri},true,null));
+ assert.throws(()=>readWebGooglePreview({...env,...webEnv,AUTH_PREVIEW_WEB_GOOGLE_STATE_KEY_B64:googleEnv.AUTH_PREVIEW_GOOGLE_STATE_KEY_B64},true,readGooglePreview({...env,...googleEnv},true)));
+ await stop();await start(true,true);
  await status(await req('auth/link/google/reauth',{password:'invalid'}),404);
  await status(await req('auth/unlink/google',{password:'invalid'}),404);
  const a=await registerEmailAccount(pool,{username:prefix,email,password:'violet comet orchard 47'});ids.push(a.userId);
@@ -92,6 +101,21 @@ async function main(){
  const returning=await status(await req('auth/google/complete',callback(await begin(),subject,{email_verified:false})),200);assert.equal(returning.userId,pair.userId);
  await status(await req('auth/google/complete',{...callback(await begin(),prefix+'-new'),invitationToken:invite.token}),401);
  await status(await req('auth/google/complete',callback(await begin(),subject,{nonce:'wrong'})),401);
+ // Separate Web profile, same authoritative Google subject and private admission.
+ const webAttempt=await begin(true),webBody=callback(webAttempt,subject),nativeAttempt=await begin(),nativeBody=callback(nativeAttempt,subject);
+ const crossCalls=calls;
+ await status(await req('auth/google/complete',webBody),401);
+ await status(await req('auth/web/google/complete',nativeBody),401);
+ await status(await req('auth/web/google/complete',{...webBody,clientBinding:randomBytes(32).toString('base64url')}),401);
+ await status(await req('auth/web/google/complete',{...webBody,userId:a.userId}),400);
+ await status(await req('auth/web/google/begin',{clientBinding:webAttempt.clientBinding},undefined,{Origin:'https://web.example.test'}),403);
+ assert.equal(calls,crossCalls);
+ const webPair=await status(await req('auth/web/google/complete',webBody),200);
+ assert.equal(webPair.userId,pair.userId);
+ assert.equal((await status(await req('me',undefined,webPair.accessToken),200)).data.userId,pair.userId);
+ await status(await req('auth/web/google/complete',webBody),401);
+ const stillNative=await status(await req('auth/google/complete',nativeBody),200);assert.equal(stillNative.userId,pair.userId);
+ await status(await req('auth/web/google/complete',callback(await begin(true),prefix+'-uninvited-web')),401);
  await suspendAccount(pool,pair.userId);
  await status(await req('auth/google/complete',callback(await begin(),subject)),401);
  await status(await req('me',undefined,returning.accessToken),401);
