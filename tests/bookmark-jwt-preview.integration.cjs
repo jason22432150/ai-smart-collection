@@ -143,7 +143,11 @@ async function main(){
  assert.equal((await request(a.accessToken)).status,401);assert.equal((await request(a.accessToken,{url:url+'/blocked'})).status,401);
  assert.equal((await request(safe.accessToken)).status,200);
  const rows=await pool.query('SELECT owner_id,id FROM bookmarks WHERE owner_id=ANY($1::uuid[])',[ids]);
- assert.equal(rows.rowCount,4);assert.ok(rows.rows.some(v=>v.owner_id===a.userId&&v.id===x.data.id));assert.ok(rows.rows.some(v=>v.owner_id===b.userId&&v.id===y.data.id));
+ // Verify exact owner/ID pairs, including every pagination fixture, and no writes from denied operations.
+ const expectedPairs=[...expected.map(id=>a.userId+':'+id),b.userId+':'+y.data.id,b.userId+':'+payloads[1].data.id].sort();
+ assert.equal(expected.length,107);
+ assert.equal(rows.rowCount,109);
+ assert.deepEqual(rows.rows.map(v=>v.owner_id+':'+v.id).sort(),expectedPairs);
  console.log('AUTH-05c PASS: JWT preview, owner isolation, parallel retries, signed invalid claims, rotation, logout, locked revocation race, timeout and suspension.');
 }
 (async()=>{try{await main();}catch(e){console.error('AUTH-05c FAIL:',e.name,e.message);process.exitCode=1;}finally{
