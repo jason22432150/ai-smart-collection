@@ -55,3 +55,24 @@ test('a colliding generated request ID for a different URL is not silently dropp
  try{const same=await id(),a=store(db,origin,owner,async()=>same);await a.queue('https://example.org/one');await assert.rejects(a.queue('https://example.org/two'));assert.equal((await a.list()).length,1);}
  finally{db.close();}
 });
+
+test('remote imports preserve queued request, deduplicate and isolate every scope',async()=>{
+ const db=new DatabaseSync(':memory:');
+ try{
+  const a=store(db),b=store(db,origin,other),c=store(db,otherOrigin,owner);
+  await a.queue('https://example.org/local?utm_source=phone');
+  const before=(await a.list())[0];await a.markFailed(before.id,'NETWORK');
+  const local={id:randomUUID(),canonicalUrl:'https://example.org/local',originalUrl:'https://example.org/local',createdAt:'2026-01-01T00:00:00.000Z'};
+  const remote={...local,id:randomUUID(),originalUrl:'https://example.org/remote',canonicalUrl:'https://example.org/remote'};
+  assert.deepEqual(await a.importRemote([local,remote]),{inserted:1,retained:1});
+  assert.deepEqual(await a.importRemote([local,remote]),{inserted:0,retained:2});
+  const list=await a.list(),queued=list.find(r=>r.id===before.id);
+  assert.deepEqual(queued,{...before,errorMessage:'NETWORK'});
+  assert.equal(list.find(r=>r.canonicalUrl===remote.canonicalUrl).remoteId,remote.id);
+  assert.equal((await a.listQueued()).length,1);
+  assert.equal((await b.list()).length,0);assert.equal((await c.list()).length,0);
+  await assert.rejects(a.importRemote([{...remote,id:randomUUID(),canonicalUrl:'https://wrong.test/'}]),/invalid_remote_batch/);
+  await assert.rejects(a.importRemote([local,{...remote,id:local.id}]),/invalid_remote_batch/);
+  assert.equal((await a.list()).length,2);
+ }finally{db.close();}
+});
