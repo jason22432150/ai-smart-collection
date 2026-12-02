@@ -75,7 +75,7 @@ async function main(){
  assert.deepEqual(denied.result,{ok:false,error:'UNAUTHORIZED'});assert.equal(await sa.read(),null);assert.equal(ma.snapshot(),null);
  assert.equal((await web.session(headers(ah))).status,200);
  const anew=await ma.signIn(a.email,password,'Android fixture');
- const stored=JSON.parse(await sa.read());
+ const stored=JSON.parse(await sa.read()).pair;
  // Use the native client to revoke the other family (Web); preserve native and Bob.
  await native.revokeDevice(stored,browser.familyId);
  assert.equal((await web.session(headers(ah))).status,401);
