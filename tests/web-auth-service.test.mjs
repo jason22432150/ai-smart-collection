@@ -6,7 +6,7 @@ import {createWebAuthService} from '../apps/web/server/lib/web-auth-service.mjs'
 const origin='https://web.example.test',api='https://api.example.test';
 const start=Date.parse('2026-01-01T00:00:00Z');
 function fixture(googleClientId=null){
- let now=start,mode='normal',pair,refreshes=0,linkGrant,linkBinding,linkState;
+ let now=start,mode='normal',pair,refreshes=0,linkGrant,linkBinding,linkState,mailBinding,mailState,mailEmail;
  const userId=randomUUID(),family=randomUUID(),calls=[],bookmarkRows=Array.from({length:21},(_,i)=>({id:randomUUID(),originalUrl:'https://example.test/'+i+'?utm_source=fixture',canonicalUrl:'https://example.test/'+i,intent:null,status:'UNREAD',createdAt:new Date(start-i*1000).toISOString()}));
  const deviceRows=[family,...Array.from({length:20},()=>randomUUID())].sort().map(id=>({familyId:id,deviceLabel:id===family?'Web browser':'Test device',createdAt:new Date(start).toISOString(),lastRefreshAt:new Date(start).toISOString(),expiresAt:new Date(start+86400000).toISOString(),current:id===family}));
  const mint=()=>({userId,sessionId:randomUUID(),refreshFamilyId:family,accessToken:'eyJ.fixture.'+newHandle(),refreshToken:newHandle(),expiresAt:new Date(now+86400000).toISOString(),accessExpiresAt:new Date(now+900000).toISOString(),confirmBy:new Date(now+300000).toISOString()});
@@ -49,6 +49,23 @@ function fixture(googleClientId=null){
   if(path==='/api/v1/auth/sessions/revoke'){
    assert.notEqual(body.familyId,family);
    return json({accepted:true,secret:'private'});
+  }
+  if(path==='/api/v1/auth/web/link/email/begin'){
+   mailEmail=body.email;mailBinding=body.clientBinding;mailState=newHandle();
+   const u=new URL('https://accounts.google.com/o/oauth2/v2/auth');
+   u.search=new URLSearchParams({client_id:googleClientId,redirect_uri:origin+'/api/web/security/link-email/callback',response_type:'code',scope:'openid email',state:mailState,nonce:newHandle(),code_challenge:newHandle(),code_challenge_method:'S256',access_type:'online',prompt:'select_account'});
+   return json({authorizationUrl:u.href,expiresAt:new Date(now+300000).toISOString()});
+  }
+  if(path==='/api/v1/auth/web/link/email/request'){
+   assert.deepEqual(body,{email:mailEmail,state:mailState,clientBinding:mailBinding,code:'fixture-code'});
+   if(mode==='mailOffline')throw Error('private mail failure');
+   return json({accepted:true,secret:'private'},202);
+  }
+  if(path==='/api/v1/auth/web/link/email/activate'){
+   assert.equal(body.email,mailEmail);assert.ok(body.verificationToken);assert.equal(body.password,'new fixture password');
+   if(mode==='securityDenied')return json({},401);
+   if(mode==='securityOffline')throw Error('private failure');
+   return json({userId:mode==='wrongOwner'?randomUUID():userId,provider:'EMAIL',requiresLogin:true});
   }
   if(path==='/api/v1/auth/web/link/google/reauth'){
    assert.deepEqual(body,{password:'fixture password'});
@@ -408,4 +425,62 @@ test('Google link ambiguous exchange or invalid returned owner invalidates local
   assert.equal((await f.service.session(headers(h))).status,401);
   assert.equal(f.calls.filter(v=>v.endsWith('/link/google/complete')).length,1);
  }
+});
+
+async function beginMail(f,h){
+ const result=await f.service.linkEmailBegin(headers(h),{email:'New@Example.test'});
+ assert.equal(result.status,200);assert.deepEqual(Object.keys(result.body),['authorizationUrl']);
+ assert.match(result.headers['Set-Cookie'],/^__Host-smart_collection_email_link=/);
+ const cookie=result.headers['Set-Cookie'].split(';')[0],state=new URL(result.body.authorizationUrl).searchParams.get('state');
+ return {cookie,state,h:{...h,cookie:h.cookie+'; '+cookie},url:'/api/web/security/link-email/callback?state='+state+'&code=fixture-code'};
+}
+async function requestMail(f,h){
+ const link=await beginMail(f,h);
+ assert.equal(f.service.linkEmailCallback(new Headers({cookie:link.cookie}),link.url).headers.Location,'/?linkEmail=return');
+ const result=await f.service.linkEmailRequest(headers(link.h),{});
+ assert.equal(result.status,202);assert.equal(result.body.email,'new@example.test');
+ assert.deepEqual(Object.keys(result.body).sort(),['accepted','challengeId','email']);
+ return {...link,body:{email:result.body.email,challengeId:result.body.challengeId,verificationToken:newHandle(),password:'new fixture password'}};
+}
+test('Email link separates callback purpose, consumes code once, binds mailbox and challenge to original session',async()=>{
+ const f=fixture('fixture.apps.googleusercontent.com'),h=await login(f),link=await beginMail(f,h);
+ assert.equal((await f.service.linkEmailRequest(headers(link.h),{})).status,409);
+ assert.equal(f.service.linkGoogleCallback(new Headers({cookie:link.cookie}),link.url).headers.Location,'/?linkGoogle=failed');
+ assert.equal(f.service.linkEmailCallback(new Headers({cookie:link.cookie}),link.url+'&state='+link.state).headers.Location,'/?linkEmail=failed');
+ assert.equal(f.service.linkEmailCallback(new Headers({cookie:link.cookie}),link.url).headers.Location,'/?linkEmail=return');
+ assert.equal(f.service.linkEmailCallback(new Headers({cookie:link.cookie}),link.url).headers.Location,'/?linkEmail=failed');
+ assert.equal((await f.service.linkEmailRequest(headers({...link.h,origin:'https://evil.test'}),{})).status,403);
+ const sent=await f.service.linkEmailRequest(headers(link.h),{});
+ assert.equal(sent.status,202);assert.match(sent.headers['Set-Cookie'],/Max-Age=0/);
+ assert.equal((await f.service.linkEmailRequest(headers(link.h),{})).status,409);
+ const body={email:sent.body.email,challengeId:sent.body.challengeId,verificationToken:newHandle(),password:'new fixture password'};
+ assert.equal((await f.service.linkEmailActivate(headers(h),{...body,email:'other@example.test'})).status,409);
+ assert.equal((await f.service.linkEmailActivate(headers(h),{...body,challengeId:newHandle()})).status,409);
+ assert.equal((await f.service.linkEmailActivate(headers({...h,'x-csrf-token':newHandle()}),body)).status,403);
+ f.mode='securityDenied';assert.deepEqual((await f.service.linkEmailActivate(headers(h),body)).body,{error:'verification_rejected'});
+ f.mode='normal';const done=await f.service.linkEmailActivate(headers(h),body);
+ assert.deepEqual(done.body,{signedOut:true,remoteConfirmed:true,requiresLogin:true});
+ assert.equal((await f.service.session(headers(h))).status,401);
+ assert.equal(f.calls.filter(p=>p.endsWith('/link/email/request')).length,1);
+});
+test('Email mailbox challenge cannot move to new session or survive rotation; ambiguous activation signs out',async()=>{
+ const f=fixture('fixture.apps.googleusercontent.com'),h=await login(f),link=await requestMail(f,h),other=await login(f);
+ const count=f.calls.length;assert.equal((await f.service.linkEmailActivate(headers(other),link.body)).status,409);assert.equal(f.calls.length,count);
+ const g=fixture('fixture.apps.googleusercontent.com'),gh=await login(g),pending=await requestMail(g,gh);
+ g.time=start+875000;assert.equal((await g.service.session(headers(gh))).status,200);assert.equal(g.refreshes,1);
+ assert.equal((await g.service.linkEmailActivate(headers(gh),pending.body)).status,409);
+ for(const mode of ['securityOffline','wrongOwner']){
+  const k=fixture('fixture.apps.googleusercontent.com'),kh=await login(k),proof=await requestMail(k,kh);
+  k.mode=mode;const result=await k.service.linkEmailActivate(headers(kh),proof.body);
+  assert.equal(result.status,503);assert.deepEqual(result.body,{signedOut:true,remoteConfirmed:false,requiresLogin:true});
+  assert.equal((await k.service.session(headers(kh))).status,401);
+ }
+});
+test('Email link cancellation and unconfirmed mail do not create a continuation',async()=>{
+ const f=fixture('fixture.apps.googleusercontent.com'),h=await login(f),link=await beginMail(f,h);
+ assert.equal(f.service.linkEmailCallback(new Headers({cookie:link.cookie}),'/api/web/security/link-email/callback?state='+link.state+'&error=access_denied').headers.Location,'/?linkEmail=return');
+ assert.deepEqual((await f.service.linkEmailRequest(headers(link.h),{})).body,{cancelled:true});
+ const retry=await beginMail(f,h);f.service.linkEmailCallback(new Headers({cookie:retry.cookie}),retry.url);
+ f.mode='mailOffline';assert.equal((await f.service.linkEmailRequest(headers(retry.h),{})).status,503);
+ assert.equal((await f.service.linkEmailActivate(headers(h),{email:'new@example.test',challengeId:newHandle(),verificationToken:newHandle(),password:'new fixture password'})).status,409);
 });

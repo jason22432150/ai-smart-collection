@@ -52,6 +52,19 @@ export function createWebUpstream({apiOrigin,http=fetch,now=Date.now,timeoutMs=1
   if((await call(path,body,undefined,status)).accepted!==true)throw new WebAuthError(503);
  }
  return Object.freeze({
+  async linkEmailBegin(pair,email,clientBinding){
+   if(!text(email,254)||!isOpaqueHandle(clientBinding))throw new WebAuthError(400);
+   return call('auth/web/link/email/begin',{email,clientBinding},pair.accessToken);
+  },
+  async linkEmailRequest(pair,{email,state,clientBinding,code}){
+   if(!text(email,254)||![state,clientBinding].every(isOpaqueHandle)||!text(code,4096))throw new WebAuthError(503);
+   if((await call('auth/web/link/email/request',{email,state,clientBinding,code},pair.accessToken,202)).accepted!==true)throw new WebAuthError(503);
+  },
+  async linkEmailActivate(pair,{email,verificationToken,password}){
+   if(!text(email,254)||!isOpaqueHandle(verificationToken)||!text(password,512))throw new WebAuthError(400);
+   const result=await call('auth/web/link/email/activate',{email,verificationToken,password},pair.accessToken);
+   if(result.userId!==pair.userId||result.provider!=='EMAIL'||result.requiresLogin!==true)throw new WebAuthError(503);
+  },
   async linkGoogleReauth(pair,password){
    if(!text(password,512))throw new WebAuthError(400);
    const result=await call('auth/web/link/google/reauth',{password},pair.accessToken);

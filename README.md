@@ -384,3 +384,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## AUTH-07f2c1 Web Email 連結後端
 
 [獨立 Email 連結 Profile](docs/architecture/auth-07f2c1-web-email-link-backend.md)：Google 身分重驗證、TLS 郵件驗證與精確 Session 綁定；Web UI 尚待整合。
+
+## AUTH-07f2c2 Web Email 連結介面
+
+[Web Email 連結與郵件驗證](docs/architecture/auth-07f2c2-web-email-link-ui.md)：獨立 Callback、原 Session 綁定及手動驗證；真實 Google／郵件驗收尚待完成。

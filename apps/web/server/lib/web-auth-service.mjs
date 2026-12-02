@@ -2,6 +2,7 @@ import {createWebRequestPolicy,sessionCookie,clearSessionCookie,privateResponseH
 import {createWebSessionVault} from './web-session-vault.mjs';
 import {createWebUpstream} from './web-upstream.mjs';
 import {validatePasswordChange} from './web-device-model.mjs';
+import {linkEmailAddress,createMailboxContinuations} from './web-mailbox-continuation.mjs';
 import {createGoogleWebAttempts,validateGoogleAuthorization,readGoogleAttempt,parseGoogleCallback,clearGoogleWebAttempt} from './web-google-attempt.mjs';
 
 function fields(body,allowed){
@@ -12,7 +13,7 @@ export function createWebAuthService({publicOrigin,apiOrigin,http=fetch,now=Date
  const policy=createWebRequestPolicy(publicOrigin),vault=createWebSessionVault({now,maxSessions}),upstream=createWebUpstream({apiOrigin,http,now,timeoutMs});
  if(googleClientId!==null&&(typeof googleClientId!=='string'||! /^[A-Za-z0-9._-]{1,230}\.apps\.googleusercontent\.com$/.test(googleClientId)))throw new WebAuthError(503);
  const attempts=createGoogleWebAttempts({now}),linkAttempts=createGoogleWebAttempts({now,purpose:'LINK_GOOGLE'});
- const linkPurpose='LINK_GOOGLE';
+ const linkPurpose='LINK_GOOGLE',emailPurpose='LINK_EMAIL',emailAttempts=createGoogleWebAttempts({now,purpose:'LINK_EMAIL'}),mailboxes=createMailboxContinuations({now,max:maxSessions});
  const actorFor=(handle,pair)=>({sessionKey:handleKey(handle),userId:pair.userId,sessionId:pair.sessionId});
  function requireGoogle(){if(!googleClientId)throw new WebAuthError(503);}
  function response(status,body,cookie){
@@ -73,7 +74,7 @@ export function createWebAuthService({publicOrigin,apiOrigin,http=fetch,now=Date
   });
  }
  function callbackResponse(success,link=false){
-  return {status:303,headers:{...privateResponseHeaders,Location:link?(success?'/?linkGoogle=return':'/?linkGoogle=failed'):(success?'/?google=return':'/?google=failed'),'Content-Type':'application/json; charset=utf-8','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'"},body:{accepted:success}};
+  return {status:303,headers:{...privateResponseHeaders,Location:link==='email'?(success?'/?linkEmail=return':'/?linkEmail=failed'):link?(success?'/?linkGoogle=return':'/?linkGoogle=failed'):(success?'/?google=return':'/?google=failed'),'Content-Type':'application/json; charset=utf-8','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'"},body:{accepted:success}};
  }
  // Destructive credential operations invalidate the local handle even when
  // the remote outcome is ambiguous. Never retry a password change automatically.
@@ -91,6 +92,74 @@ export function createWebAuthService({publicOrigin,apiOrigin,http=fetch,now=Date
   });
  }
  return Object.freeze({
+  linkEmailBegin:(headers,body)=>safe(async()=>{
+   requireGoogle();const handle=authorized('POST',headers);fields(body,['email']);
+   const email=linkEmailAddress(body.email),previous=readGoogleAttempt(headers,emailPurpose);
+   return vault.operate(handle,async session=>{
+    const pair=await current(session),actor=actorFor(handle,pair),clientBinding=newHandle();
+    const result=await upstream.linkEmailBegin(pair,email,clientBinding);
+    const parsed=validateGoogleAuthorization(result.authorizationUrl,{publicOrigin,clientId:googleClientId,purpose:emailPurpose});
+    const expiresAt=Math.min(Date.parse(result.expiresAt),Date.parse(pair.accessExpiresAt)-30000);
+    if(previous)emailAttempts.discard(previous);
+    mailboxes.discard(actor);
+    const issued=emailAttempts.issue({state:parsed.state,clientBinding,email,actor,expiresAt});
+    return response(200,{authorizationUrl:parsed.url},issued.cookie);
+   });
+  }),
+  linkEmailCallback:(headers,url)=>{
+   try{
+    requireGoogle();if(headers.has('authorization'))throw new WebAuthError(403);
+    const {state,code}=parseGoogleCallback(url,emailPurpose);
+    emailAttempts.capture(readGoogleAttempt(headers,emailPurpose),state,code);
+    return callbackResponse(true,'email');
+   }catch{return callbackResponse(false,'email');}
+  },
+  linkEmailRequest:(headers,body)=>safe(async()=>{
+   requireGoogle();const handle=authorized('POST',headers);fields(body,[]);
+   const attemptHandle=readGoogleAttempt(headers,emailPurpose);
+   return vault.operate(handle,async session=>{
+    const pair=session.pair,actor=actorFor(handle,pair);
+    let pending;
+    try{pending=emailAttempts.redeem(attemptHandle,actor);}
+    catch(e){if(e instanceof WebAuthError&&[401,409].includes(e.status))return response(409,{error:'link_expired'});throw e;}
+    const clear=clearGoogleWebAttempt(emailPurpose);
+    if(pending.code===null)return response(200,{cancelled:true},clear);
+    if(Date.parse(pair.accessExpiresAt)<=now()+30000)return response(409,{error:'link_expired'},clear);
+    mailboxes.discard(actor);
+    const expiresAt=Math.min(now()+600000,Date.parse(pair.accessExpiresAt)-30000,Date.parse(pair.expiresAt));
+    try{
+     await upstream.linkEmailRequest(pair,pending);
+     const challengeId=mailboxes.issue(actor,pending.email,expiresAt);
+     return response(202,{accepted:true,email:pending.email,challengeId},clear);
+    }catch(e){
+     const status=e instanceof WebAuthError&&e.status===401?401:503;
+     return response(status,{error:'mail_unconfirmed'},clear);
+    }
+   });
+  }),
+  linkEmailActivate:(headers,body)=>safe(async()=>{
+   requireGoogle();const handle=authorized('POST',headers);fields(body,['email','challengeId','verificationToken','password']);
+   const email=linkEmailAddress(body.email);
+   if(!isOpaqueHandle(body.challengeId)||!isOpaqueHandle(body.verificationToken)||typeof body.password!=='string'||!body.password.length||body.password.length>512||body.password.includes('\0'))throw new WebAuthError(400);
+   return vault.operate(handle,async session=>{
+    const pair=session.pair,actor=actorFor(handle,pair);
+    try{mailboxes.read(actor,body.challengeId,email);}
+    catch(e){if(e instanceof WebAuthError&&e.status===409)return response(409,{error:'link_expired'});throw e;}
+    if(Date.parse(pair.accessExpiresAt)<=now()+30000){mailboxes.discard(actor);return response(409,{error:'link_expired'});}
+    try{await upstream.linkEmailActivate(pair,{email,verificationToken:body.verificationToken,password:body.password});}
+    catch(e){
+     // An authoritative rejection can be retried manually only while this exact
+     // pair is still confirmed. An ambiguous mutation is never retried.
+     if(e instanceof WebAuthError&&e.status===401){
+      try{await upstream.me(pair);return response(401,{error:'verification_rejected'});}catch{}
+     }
+     mailboxes.discard(actor);session.discard();
+     return response(503,{signedOut:true,remoteConfirmed:false,requiresLogin:true},clearSessionCookie());
+    }
+    mailboxes.discard(actor);session.discard();
+    return response(200,{signedOut:true,remoteConfirmed:true,requiresLogin:true},clearSessionCookie());
+   });
+  }),
   linkGoogleBegin:(headers,body)=>safe(async()=>{
    requireGoogle();const handle=authorized('POST',headers);fields(body,['password']);
    if(typeof body.password!=='string'||!body.password.length||body.password.length>512||body.password.includes('\0'))throw new WebAuthError(400);
