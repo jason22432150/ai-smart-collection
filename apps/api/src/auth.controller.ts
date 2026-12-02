@@ -188,6 +188,27 @@ export class AuthController {
   const grant=field(b.grant,43),clientBinding=field(b.clientBinding,43),state=field(b.state,43);
   return safe(()=>this.runtime.googleLink().link.complete({grant,clientBinding,state,accessToken:req.headers.authorization!.slice(7),clientIp:ip(req)}));
  }
+ @Post('web/link/email/begin')
+ @HttpCode(200)
+ @AuthHttpRoute('web-email-link')
+ async webBeginLinkEmail(@Req() req:AuthRequest,@Body() raw:unknown){
+  const b=bodyFields(raw,['email','clientBinding']);
+  return safe(()=>this.runtime.webEmailLink().begin({email:field(b.email,254),clientBinding:field(b.clientBinding,43),accessToken:req.headers.authorization!.slice(7),clientIp:ip(req)}));
+ }
+ @Post('web/link/email/request')
+ @HttpCode(202)
+ @AuthHttpRoute('web-email-link')
+ async webRequestLinkEmail(@Req() req:AuthRequest,@Body() raw:unknown){
+  const b=bodyFields(raw,['email','state','clientBinding','code']);
+  return safe(()=>this.runtime.webEmailLink().requestVerification({email:field(b.email,254),state:field(b.state,43),clientBinding:field(b.clientBinding,43),code:field(b.code,4096),accessToken:req.headers.authorization!.slice(7),clientIp:ip(req)}));
+ }
+ @Post('web/link/email/activate')
+ @HttpCode(200)
+ @AuthHttpRoute('web-email-link')
+ async webActivateLinkEmail(@Req() req:AuthRequest,@Body() raw:unknown){
+  const b=bodyFields(raw,['email','verificationToken','password']);
+  return safe(()=>this.runtime.webEmailLink().activate({email:field(b.email,254),verificationToken:field(b.verificationToken,43),password:field(b.password,512),accessToken:req.headers.authorization!.slice(7),clientIp:ip(req)}));
+ }
  @Post('link/email/begin')
  @HttpCode(200)
  @AuthHttpRoute('email-link')

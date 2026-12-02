@@ -36,7 +36,7 @@ type Reauth={issueLinkGoogle:(input:{accessToken:string;clientIp:string;password
 type EmailLinkInput={accessToken:string;clientIp:string;email:string;clientBinding:string};
 type EmailLink={
  begin:(input:EmailLinkInput)=>Promise<{authorizationUrl:string;expiresAt:string}>;
- requestVerification:(input:EmailLinkInput&{state:string})=>Promise<{accepted:boolean}>;
+ requestVerification:(input:EmailLinkInput&{state:string;code?:string})=>Promise<{accepted:boolean}>;
  activate:(input:{accessToken:string;clientIp:string;email:string;verificationToken:string;password:string})=>Promise<{userId:string;provider:'EMAIL';requiresLogin:true}>;
 };
 type UnlinkInput={accessToken:string;clientIp:string};
@@ -73,6 +73,7 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
  private webUnlinkService:Pick<Unlink,'unlinkGoogle'>|null=null;
  private webGoogleLinkService:GoogleLink|null=null;
  private webGoogleReauth:Reauth|null=null;
+ private webEmailLinkService:EmailLink|null=null;
  constructor(private readonly db:DbService){}
  async onModuleInit(){
   const mail=readMailPreview(process.env,this.mode.kind==='jwt-preview'&&this.mode.http);
@@ -107,7 +108,7 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
     this.sessions=createSessionManager({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens});
     this.passwords=createPasswordChangeService({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens});
    }
-   if(mail){const mailer=createAuthMailer(mail);if(googleConfig?.relay){this.emailLinkProvider=createGooglePreview(this.db.pool,this.limiter,googleConfig,'LINK_EMAIL');this.emailLinkService=createEmailLinkService({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens,google:this.emailLinkProvider,mailer});}this.invites=createInvitedEmailService({pool:this.db.pool,limiter:this.limiter,mailer});if(resetKey){this.recovery=new ResetPreview(this.limiter,mailer,resetKey);this.recovery.start();}}
+   if(mail){const mailer=createAuthMailer(mail);if(webGoogleConfig){const provider=createGooglePreview(this.db.pool,this.limiter,webGoogleConfig,'LINK_EMAIL');this.webEmailLinkService=createEmailLinkService({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens,google:provider,mailer});}if(googleConfig?.relay){this.emailLinkProvider=createGooglePreview(this.db.pool,this.limiter,googleConfig,'LINK_EMAIL');this.emailLinkService=createEmailLinkService({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens,google:this.emailLinkProvider,mailer});}this.invites=createInvitedEmailService({pool:this.db.pool,limiter:this.limiter,mailer});if(resetKey){this.recovery=new ResetPreview(this.limiter,mailer,resetKey);this.recovery.start();}}
    this.ready=true;
   }catch{await this.recovery?.stop();this.limiter.close?.();throw Error('auth_preview_initialization_failed');}
  }
@@ -123,6 +124,8 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
  google(){if(!this.googleEnabled||!this.googleService)throw new NotFoundException();return this.googleService;}
  get googleLinkEnabled(){return this.googleRelayEnabled&&this.googleLinkService!==null&&this.reauth!==null&&this.googleLinkProvider!==null;}
  googleLink(){if(!this.googleLinkEnabled||!this.googleLinkService||!this.reauth||!this.googleLinkProvider)throw new NotFoundException();return {link:this.googleLinkService,reauth:this.reauth,provider:this.googleLinkProvider};}
+ get webEmailLinkEnabled(){return this.webGoogleEnabled&&this.webEmailLinkService!==null;}
+ webEmailLink(){if(!this.webEmailLinkEnabled||!this.webEmailLinkService)throw new NotFoundException();return this.webEmailLinkService;}
  get emailLinkEnabled(){return this.googleRelayEnabled&&this.emailLinkService!==null&&this.emailLinkProvider!==null;}
  emailLink(){if(!this.emailLinkEnabled||!this.emailLinkService||!this.emailLinkProvider)throw new NotFoundException();return {link:this.emailLinkService,provider:this.emailLinkProvider};}
  get webGoogleLinkEnabled(){return this.webGoogleEnabled&&this.webGoogleLinkService!==null&&this.webGoogleReauth!==null;}
