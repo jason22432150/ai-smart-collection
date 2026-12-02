@@ -14,6 +14,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  web-preview:
+    name: Nuxt Web / locked build and HTTP smoke
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    env:
+      NUXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Require committed Web lockfile
+        run: git ls-files --error-unmatch package-lock.json
+      - name: Install locked Web dependencies
+        run: npm ci --workspaces=false --no-audit --no-fund
+      - name: Build Nuxt
+        run: npm run build --workspaces=false
+      - name: Smoke test disabled preview
+        run: |
+          WEB_AUTH_PREVIEW=false NITRO_HOST=127.0.0.1 NITRO_PORT=3099 node .output/server/index.mjs > /tmp/web-preview.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          node ../../scripts/ci/web-preview-smoke.mjs || { cat /tmp/web-preview.log; exit 1; }
   baseline:
     name: Baseline / dependency-free tests
     runs-on: ubuntu-latest

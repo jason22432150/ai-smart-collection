@@ -1,0 +1,30 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {Readable} from 'node:stream';
+import {browserHeaders,readWebJson,createWebHttpAdapter} from '../apps/web/server/lib/web-http-adapter.mjs';
+function req(method,body='',headers=[]){
+ const stream=Readable.from([Buffer.from(body)]);stream.method=method;stream.rawHeaders=['Content-Type','application/json',...headers];return stream;
+}
+test('disabled Web preview fails closed and does not instantiate service',async()=>{
+ const dispatch=createWebHttpAdapter({env:{},makeService:()=>assert.fail()});
+ const result=await dispatch(req('POST','{}'),'login');
+ assert.equal(result.status,404);assert.equal(result.headers['Cache-Control'],'no-store');
+});
+test('adapter rejects duplicate security headers and oversized or invalid bodies',async()=>{
+ assert.throws(()=>browserHeaders(['Cookie','a=1','cookie','a=2']),e=>e.status===400);
+ const headers=new Headers({'content-type':'application/json'});
+ assert.deepEqual(await readWebJson(req('POST','{"x":1}'),headers),{x:1});
+ for(const body of ['{','x'.repeat(4097)])await assert.rejects(readWebJson(req('POST',body),headers),e=>e.status===400);
+ await assert.rejects(readWebJson(req('POST','{}'),new Headers({'content-type':'text/plain'})),e=>e.status===403);
+});
+test('adapter allows only fixed action and exact method, reuses one server service',async()=>{
+ let created=0,calls=0;
+ const dispatch=createWebHttpAdapter({env:{WEB_AUTH_PREVIEW:'true'},makeService:()=>{
+  created++;return {login:async(h,b)=>{calls++;assert.deepEqual(b,{email:'a@example.test'});return {status:200};},session:async()=>({status:200})};
+ }});
+ assert.equal((await dispatch(req('GET'),'login')).status,405);
+ assert.equal((await dispatch(req('POST','{}'),'arbitrary')).status,405);
+ assert.equal((await dispatch(req('POST','{"email":"a@example.test"}'),'login')).status,200);
+ assert.equal((await dispatch(req('GET'),'session')).status,200);
+ assert.equal(created,1);assert.equal(calls,1);
+});
