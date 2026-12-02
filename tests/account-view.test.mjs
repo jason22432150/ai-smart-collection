@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {sameAccountSession,createCollectionReadGate,bookmarkStatus,canAdoptSession} from '../apps/mobile/src/account-view.ts';
+import {sameAccountSession,createCollectionReadGate,bookmarkStatus,canAdoptSession,currentDownloadContinuation,downloadMessage} from '../apps/mobile/src/account-view.ts';
 test('view identity compares owner AND session, never a same-owner re-login',()=>{
  const a={userId:'a',sessionId:'s1'};
  assert.equal(sameAccountSession(a,{...a}),true);
@@ -37,4 +37,25 @@ test('only current displayed session can adopt its own confirmed successor',()=>
  assert.equal(canAdoptSession(a,next,next,next),false);
  assert.equal(canAdoptSession(a,a,b,b),false);
  assert.equal(canAdoptSession(a,a,next,null),false);
+});
+
+test('download continuation is bound to exact displayed session, including same-owner relogin',()=>{
+ const a={userId:'a',sessionId:'s1'},b={userId:'b',sessionId:'s1'},next={userId:'a',sessionId:'s2'};
+ const cursor={session:a,after:'fixture'};
+ assert.equal(currentDownloadContinuation(a,cursor),cursor);
+ assert.equal(currentDownloadContinuation(b,cursor),null);
+ assert.equal(currentDownloadContinuation(next,cursor),null);
+ assert.equal(currentDownloadContinuation(null,cursor),null);
+ const rotated={session:next,after:'fixture'};
+ assert.equal(currentDownloadContinuation(next,rotated),rotated);
+});
+test('download feedback distinguishes partial success, errors and end of scan',()=>{
+ const base={inserted:100,retained:20,pages:2,mayHaveMore:true,error:null};
+ assert.match(downloadMessage(base),/繼續下載/);
+ assert.match(downloadMessage({...base,mayHaveMore:false}),/分頁末端/);
+ for(const error of ['NETWORK','UNAUTHORIZED','UNAVAILABLE']){
+  const message=downloadMessage({...base,error,mayHaveMore:false});
+  assert.match(message,/新增 100 筆/);
+  assert.doesNotMatch(message,/分頁末端/);
+ }
 });

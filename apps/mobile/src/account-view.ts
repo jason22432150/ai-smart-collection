@@ -1,5 +1,6 @@
 import type {AccountSessionKey} from './auth-client';
 import type {AccountBookmark} from './account-store';
+import type {DownloadContinuation} from './account-sync';
 /** Both user and exact session must match; a later login by the same user is stale. */
 export function sameAccountSession(a:AccountSessionKey|null|undefined,b:AccountSessionKey|null|undefined):boolean{
  return !!a&&!!b&&a.userId===b.userId&&a.sessionId===b.sessionId;
@@ -28,4 +29,16 @@ export function bookmarkStatus(item:Pick<AccountBookmark,'state'|'errorMessage'>
 /** A stale callback cannot change another screen, even for the same owner. */
 export function canAdoptSession(expected:AccountSessionKey,current:AccountSessionKey|null,next:AccountSessionKey,confirmed:AccountSessionKey|null|undefined):boolean{
  return sameAccountSession(expected,current)&&next.userId===expected.userId&&sameAccountSession(next,confirmed);
+}
+
+/** Never offer a cursor from a different account or earlier session. */
+export function currentDownloadContinuation(session:AccountSessionKey|null,continuation:DownloadContinuation|null):DownloadContinuation|null{
+ return continuation&&sameAccountSession(session,continuation.session)?continuation:null;
+}
+export function downloadMessage(result:{inserted:number;retained:number;pages:number;mayHaveMore:boolean;error:'NETWORK'|'UNAUTHORIZED'|'UNAVAILABLE'|null}):string{
+ const count='本批下載：新增 '+result.inserted+' 筆，保留既有 '+result.retained+' 筆（'+result.pages+' 頁）。';
+ if(result.error==='NETWORK')return count+' 網路中斷，已保存的收藏不會遺失；請稍後重試。';
+ if(result.error==='UNAUTHORIZED')return count+' 登入已失效，請重新登入。';
+ if(result.error==='UNAVAILABLE')return count+' 伺服器或分頁回應異常，請稍後重試或從第一頁重新下載。';
+ return count+(result.mayHaveMore?' 尚有更多收藏，請按繼續下載。':' 已讀取至本次分頁末端。');
 }
