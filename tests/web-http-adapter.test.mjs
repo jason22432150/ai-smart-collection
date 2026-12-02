@@ -28,3 +28,14 @@ test('adapter allows only fixed action and exact method, reuses one server servi
  assert.equal((await dispatch(req('GET'),'session')).status,200);
  assert.equal(created,1);assert.equal(calls,1);
 });
+
+test('all four enrollment routes are hidden by default and POST-only when enabled',async()=>{
+ const disabled=createWebHttpAdapter({env:{},makeService:()=>assert.fail()});
+ const actions=['inviteRequest','inviteActivate','forgotPassword','resetPassword'];
+ const enabled=createWebHttpAdapter({env:{WEB_AUTH_PREVIEW:'true'},makeService:()=>Object.fromEntries(actions.map(action=>[action,async()=>({status:202})]))});
+ for(const action of actions){
+  assert.equal((await disabled(req('POST','{}'),action)).status,404);
+  assert.equal((await enabled(req('GET'),action)).status,405);
+  assert.equal((await enabled(req('POST','{}'),action)).status,202);
+ }
+});

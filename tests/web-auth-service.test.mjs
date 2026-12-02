@@ -16,6 +16,13 @@ function fixture(){
   for(const k of ['Cookie','Origin','X-Forwarded-For','X-CSRF-Token'])assert.equal(options.headers[k],undefined);
   const body=options.body===undefined?undefined:JSON.parse(options.body);
   calls.push(path);
+  if(['/api/v1/auth/invite/email/request','/api/v1/auth/invite/email/activate','/api/v1/auth/password/forgot','/api/v1/auth/password/reset'].includes(path)){
+   assert.equal(options.headers.Authorization,undefined);
+   if(mode==='rejectProof')return json({secret:'private proof detail'},401);
+   if(mode==='mailOffline')throw Error('private mail diagnostic');
+   if(path.endsWith('/activate'))return json({userId,email:body.email,requiresVerification:false,secret:'private'});
+   return json({accepted:true,secret:'private'},path.endsWith('/request')||path.endsWith('/forgot')?202:200);
+  }
   if(path==='/api/v1/auth/login'){
    assert.deepEqual(body,{email:'a@example.test',password:'fixture password',deviceLabel:'Web browser'});
    if(mode==='invalidLogin')return json({secret:'private upstream error'},401);
@@ -104,4 +111,38 @@ test('remote 401 invalidates local handle; logout clears local handle even if re
   assert.match(result.headers['Set-Cookie'],/Max-Age=0/);
   assert.equal((await g.service.session(headers(k))).status,401);
  }
+});
+
+test('invitation and recovery use only fixed anonymous endpoints; no credentials or automatic session',async()=>{
+ const f=fixture(),invitationToken=newHandle(),verificationToken=newHandle(),resetToken=newHandle(),email='a@example.test';
+ const a=await f.service.inviteRequest(headers(),{email,invitationToken});
+ const b=await f.service.inviteActivate(headers(),{email,invitationToken,verificationToken,username:'fixture',password:'new fixture password'});
+ const c=await f.service.forgotPassword(headers(),{email});
+ const d=await f.service.resetPassword(headers(),{resetToken,password:'new fixture password'});
+ assert.deepEqual([a.status,b.status,c.status,d.status],[202,200,202,200]);
+ assert.deepEqual(a.body,{accepted:true});assert.deepEqual(c.body,{accepted:true});
+ assert.deepEqual(b.body,{accepted:true,requiresLogin:true});assert.deepEqual(d.body,b.body);
+ for(const result of [a,b,c,d]){assert.equal(result.headers['Set-Cookie'],undefined);assert.equal(result.headers['Cache-Control'],'no-store');}
+ assert.deepEqual(f.calls,['/api/v1/auth/invite/email/request','/api/v1/auth/invite/email/activate','/api/v1/auth/password/forgot','/api/v1/auth/password/reset']);
+});
+test('anonymous enrollment rejects cross-origin, missing proof, owner injection and existing browser login',async()=>{
+ const f=fixture(),email='a@example.test',invitationToken=newHandle();
+ assert.equal((await f.service.inviteRequest(headers({origin:'https://evil.example.test'}),{email,invitationToken})).status,403);
+ assert.equal((await f.service.inviteRequest(headers(),{email,invitationToken:'invalid'})).status,400);
+ assert.equal((await f.service.inviteActivate(headers(),{email,invitationToken,username:'fixture',password:'test'})).status,400);
+ assert.equal((await f.service.forgotPassword(headers(),{email,ownerId:randomUUID()})).status,400);
+ assert.equal(f.calls.length,0);
+ const h=await login(f),count=f.calls.length;
+ assert.equal((await f.service.forgotPassword(headers(h),{email})).status,409);
+ assert.equal((await f.service.resetPassword(headers(h),{resetToken:newHandle(),password:'test'})).status,409);
+ assert.equal(f.calls.length,count);
+});
+test('mail acceptance is generic, rejected proof and unavailable backend never expose details',async()=>{
+ const f=fixture();
+ const a=await f.service.forgotPassword(headers(),{email:'a@example.test'}),b=await f.service.forgotPassword(headers(),{email:'unknown@example.test'});
+ assert.deepEqual(a,b);
+ f.mode='rejectProof';const rejected=await f.service.resetPassword(headers(),{resetToken:newHandle(),password:'test'});
+ assert.equal(rejected.status,401);assert.doesNotMatch(JSON.stringify(rejected),/private proof detail/);
+ f.mode='mailOffline';const failed=await f.service.forgotPassword(headers(),{email:'a@example.test'});
+ assert.equal(failed.status,503);assert.doesNotMatch(JSON.stringify(failed),/private mail diagnostic/);
 });

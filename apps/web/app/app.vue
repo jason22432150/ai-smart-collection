@@ -1,5 +1,8 @@
 <script setup>
 const phase=ref('checking'),profile=ref(null),csrf=ref(''),email=ref(''),password=ref(''),message=ref(''),busy=ref(false);
+const mode=ref('login'),invite=ref(''),proof=ref(''),username=ref(''),confirmPassword=ref('');
+function clearEnrollment(){invite.value='';proof.value='';username.value='';password.value='';confirmPassword.value='';}
+function chooseMode(next){if(busy.value)return;clearEnrollment();message.value='';mode.value=next;}
 let mounted=false;
 async function call(path,body,token=''){
  const response=await fetch('/api/web/'+path,{
@@ -10,16 +13,16 @@ async function call(path,body,token=''){
  const data=await response.json();
  return {status:response.status,data};
 }
-function signedOut(){profile.value=null;csrf.value='';phase.value='anonymous';}
+function signedOut(){profile.value=null;csrf.value='';clearEnrollment();mode.value='login';phase.value='anonymous';}
 function accept(data){
  if(!data?.profile||typeof data.csrfToken!=='string')throw Error('invalid_response');
- profile.value=data.profile;csrf.value=data.csrfToken;phase.value='signedIn';
+ clearEnrollment();profile.value=data.profile;csrf.value=data.csrfToken;phase.value='signedIn';
 }
 async function run(task){
  if(busy.value)return;
  busy.value=true;message.value='';
  try{await task();}
- catch{if(mounted){profile.value=null;csrf.value='';phase.value='recovery';message.value='目前無法確認登入狀態，請重新檢查。';}}
+ catch{if(mounted){clearEnrollment();profile.value=null;csrf.value='';phase.value='recovery';message.value='目前無法確認登入狀態，請重新檢查。';}}
  finally{if(mounted)busy.value=false;}
 }
 const check=()=>run(async()=>{
@@ -38,6 +41,29 @@ const login=()=>run(async()=>{
  else if(result.status===401){signedOut();message.value='登入失敗，請確認 Email、密碼及受邀資格。';}
  else{phase.value='recovery';message.value=result.status===409?'瀏覽器已有登入，請重新確認。':'目前無法完成登入。';}
 });
+async function enrollment(path,body,success,expected){
+ const result=await call(path,body);
+ if(!mounted)return;
+ if(result.status===expected&&result.data.accepted===true&&((path!=='invite-activate'&&path!=='password-reset')||result.data.requiresLogin===true)){
+  if(path==='invite-activate'||path==='password-reset'){signedOut();message.value=success;return;}
+  message.value=success;
+ }else if(result.status===409){clearEnrollment();phase.value='recovery';message.value='瀏覽器已有登入，請重新確認。';}
+ else message.value=result.status===401?'資料無效、已過期或不符合安全規則。請確認後再操作。':'目前無法完成操作；請勿連續重送。';
+}
+const requestInvite=()=>run(()=>enrollment('invite-request',{email:email.value.trim(),invitationToken:invite.value.trim()},'驗證信已接受寄送，請查閱信箱；不代表已送達。',202));
+const activate=()=>run(async()=>{
+ if(password.value!==confirmPassword.value){message.value='兩次密碼不一致。';return;}
+ const body={email:email.value.trim(),invitationToken:invite.value.trim(),verificationToken:proof.value.trim(),username:username.value.trim(),password:password.value};
+ password.value='';confirmPassword.value='';proof.value='';
+ await enrollment('invite-activate',body,'帳號已啟用，請使用 Email 與密碼登入。',200);
+});
+const forgot=()=>run(()=>enrollment('password-forgot',{email:email.value.trim()},'若帳號符合條件，系統將安排寄送重設信。請查閱信箱。',202));
+const reset=()=>run(async()=>{
+ if(password.value!==confirmPassword.value){message.value='兩次密碼不一致。';return;}
+ const body={resetToken:proof.value.trim(),password:password.value};
+ password.value='';confirmPassword.value='';proof.value='';
+ await enrollment('password-reset',body,'密碼已重設，舊登入已撤銷。請重新登入。',200);
+});
 const logout=()=>run(async()=>{
  const result=await call('logout',{},csrf.value);
  if(!mounted)return;
@@ -47,7 +73,7 @@ const logout=()=>run(async()=>{
  else{phase.value='recovery';profile.value=null;csrf.value='';message.value='無法確認登出結果，請重新檢查。';}
 });
 onMounted(()=>{mounted=true;void check();});
-onBeforeUnmount(()=>{mounted=false;password.value='';csrf.value='';profile.value=null;});
+onBeforeUnmount(()=>{mounted=false;clearEnrollment();csrf.value='';profile.value=null;});
 </script>
 
 <template>
@@ -55,11 +81,40 @@ onBeforeUnmount(()=>{mounted=false;password.value='';csrf.value='';profile.value
   <section class="card">
    <header><p class="eyebrow">AI SMART COLLECTION</p><h1>智慧收藏</h1><p class="muted">私人受邀帳號 · Web 登入預覽</p></header>
    <p v-if="phase==='checking'" role="status">正在確認登入狀態…</p>
-   <form v-if="phase==='anonymous'" @submit.prevent="login">
+   <form v-if="phase==='anonymous' && mode==='login'" @submit.prevent="login">
     <label for="email">Email</label><input id="email" v-model="email" type="email" autocomplete="username" required maxlength="254" :disabled="busy">
     <label for="password">密碼</label><input id="password" v-model="password" type="password" autocomplete="current-password" required maxlength="512" :disabled="busy">
     <button type="submit" :disabled="busy || !email.trim() || !password">{{ busy?'登入中…':'登入' }}</button>
-    <p class="muted">僅已獲邀並啟用的帳號可登入；尚未提供 Web 註冊及 Google 登入。</p>
+    <p class="muted">僅已獲邀並啟用的帳號可登入；沒有公開註冊。</p>
+    <button type="button" class="secondary" :disabled="busy" @click="chooseMode('invite')">使用私人邀請</button>
+    <button type="button" class="secondary" :disabled="busy" @click="chooseMode('forgot')">忘記密碼</button>
+   </form>
+   <form v-if="phase==='anonymous' && mode==='invite'" @submit.prevent="activate">
+    <h2>受邀啟用帳號</h2>
+    <label for="invite-email">受邀 Email</label><input id="invite-email" v-model="email" type="email" autocomplete="email" required maxlength="254" :disabled="busy">
+    <label for="invite-code">私人邀請碼</label><input id="invite-code" v-model="invite" type="password" autocomplete="off" required maxlength="43" :disabled="busy">
+    <button type="button" :disabled="busy || !email.trim() || !invite.trim()" @click="requestInvite">寄送驗證信</button>
+    <label for="invite-proof">郵件驗證碼</label><input id="invite-proof" v-model="proof" type="password" autocomplete="off" required maxlength="43" :disabled="busy">
+    <label for="invite-name">使用者名稱</label><input id="invite-name" v-model="username" required maxlength="40" :disabled="busy">
+    <label for="invite-password">新密碼</label><input id="invite-password" v-model="password" type="password" autocomplete="new-password" required maxlength="512" :disabled="busy">
+    <label for="invite-confirm">確認新密碼</label><input id="invite-confirm" v-model="confirmPassword" type="password" autocomplete="new-password" required maxlength="512" :disabled="busy">
+    <button type="submit" :disabled="busy">啟用帳號</button>
+    <button type="button" class="secondary" :disabled="busy" @click="chooseMode('login')">返回登入</button>
+   </form>
+   <form v-if="phase==='anonymous' && mode==='forgot'" @submit.prevent="forgot">
+    <h2>忘記密碼</h2>
+    <label for="forgot-email">Email</label><input id="forgot-email" v-model="email" type="email" autocomplete="email" required maxlength="254" :disabled="busy">
+    <button type="submit" :disabled="busy">申請重設信</button>
+    <button type="button" class="secondary" :disabled="busy" @click="chooseMode('reset')">已有重設碼</button>
+    <button type="button" class="secondary" :disabled="busy" @click="chooseMode('login')">返回登入</button>
+   </form>
+   <form v-if="phase==='anonymous' && mode==='reset'" @submit.prevent="reset">
+    <h2>重設密碼</h2>
+    <label for="reset-proof">郵件重設碼</label><input id="reset-proof" v-model="proof" type="password" autocomplete="off" required maxlength="43" :disabled="busy">
+    <label for="reset-password">新密碼</label><input id="reset-password" v-model="password" type="password" autocomplete="new-password" required maxlength="512" :disabled="busy">
+    <label for="reset-confirm">確認新密碼</label><input id="reset-confirm" v-model="confirmPassword" type="password" autocomplete="new-password" required maxlength="512" :disabled="busy">
+    <button type="submit" :disabled="busy">重設密碼</button>
+    <button type="button" class="secondary" :disabled="busy" @click="chooseMode('login')">返回登入</button>
    </form>
    <section v-if="phase==='signedIn' && profile">
     <h2>已登入</h2><p>{{ profile.username }}</p><p>{{ profile.email || '未設定 Email' }}</p>

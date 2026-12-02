@@ -34,7 +34,7 @@ export function createWebHttpAdapter({env=process.env,makeService=createWebAuthS
    // The upstream is still integration-only. Explicit opt-in, no fallback.
    if(env.WEB_AUTH_PREVIEW!=='true')return error(404);
    const method=action==='session'?'GET':'POST';
-   if(!['login','session','logout'].includes(action)||req.method!==method)return error(405);
+   if(!['login','session','logout','inviteRequest','inviteActivate','forgotPassword','resetPassword'].includes(action)||req.method!==method)return error(405);
    const headers=browserHeaders(req.rawHeaders);
    if(!service)service=makeService({publicOrigin:env.WEB_PUBLIC_ORIGIN,apiOrigin:env.WEB_API_ORIGIN});
    if(method==='GET'){

@@ -35,16 +35,39 @@ export function createWebAuthService({publicOrigin,apiOrigin,http=fetch,now=Date
    session.replace(next);return next;
   }catch(e){session.discard();throw e;}
  }
+ async function anonymous(headers,body,allowed){
+  policy.verify('POST',headers);fields(body,allowed);
+  const previous=policy.readHandle(headers);
+  if(previous){
+   let exists=false;
+   try{await vault.operate(previous,()=>{exists=true;});}
+   catch(e){if(!(e instanceof WebAuthError)||e.status!==401)throw e;}
+   if(exists)throw new WebAuthError(409);
+  }
+ }
  return Object.freeze({
+  inviteRequest:(headers,body)=>safe(async()=>{
+   await anonymous(headers,body,['email','invitationToken']);
+   await upstream.inviteRequest(body);
+   return response(202,{accepted:true});
+  }),
+  inviteActivate:(headers,body)=>safe(async()=>{
+   await anonymous(headers,body,['email','invitationToken','verificationToken','username','password']);
+   await upstream.inviteActivate(body);
+   return response(200,{accepted:true,requiresLogin:true});
+  }),
+  forgotPassword:(headers,body)=>safe(async()=>{
+   await anonymous(headers,body,['email']);
+   await upstream.forgotPassword(body);
+   return response(202,{accepted:true});
+  }),
+  resetPassword:(headers,body)=>safe(async()=>{
+   await anonymous(headers,body,['resetToken','password']);
+   await upstream.resetPassword(body);
+   return response(200,{accepted:true,requiresLogin:true});
+  }),
   login:(headers,body)=>safe(async()=>{
-   policy.verify('POST',headers);fields(body,['email','password']);
-   const previous=policy.readHandle(headers);
-   if(previous){
-    let exists=false;
-    try{await vault.operate(previous,()=>{exists=true;});}
-    catch(e){if(!(e instanceof WebAuthError)||e.status!==401)throw e;}
-    if(exists)throw new WebAuthError(409);
-   }
+   await anonymous(headers,body,['email','password']);
    const pair=await upstream.login(body.email,body.password);
    try{
     const profile=await upstream.me(pair),issued=vault.issue(pair);
