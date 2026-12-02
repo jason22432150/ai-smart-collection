@@ -21,12 +21,16 @@ function fixture(){
   assert.equal(opts.headers.Authorization,'Bearer '+issued.accessToken);
   if(path==='me')return json({data:{userId:issued.userId,username:'fixture',email:null,providers:['GOOGLE']}});
   if(path==='auth/logout')return json({accepted:true});
-  if(path==='bookmarks?limit=100'){
+  if(path.startsWith('bookmarks?limit=100')){
    assert.equal(opts.method,'GET');assert.equal(opts.body,undefined);downloads.push(issued.userId);
    if(onDownload)await onDownload();
    if(mode==='offline')throw Error('private network error');
    if(mode==='unauthorized')return json({},401);
-   return json({data:remoteRows});
+   const after=new URL(url).searchParams.get('after');
+   const offset=after===null?0:remoteRows.findIndex(r=>r.id===after)+1;
+   const data=remoteRows.slice(offset,offset+100);
+   if(mode==='badCursor')return json({data,nextCursor:randomUUID()});
+   return json({data,nextCursor:offset+100<remoteRows.length?data.at(-1).id:null});
   }
   if(path==='bookmarks'){
    calls.push({owner:issued.userId,body});
@@ -152,7 +156,7 @@ test('malformed entire download is rejected before writes; 401 clears session',a
   f.remoteRows=[good,{...remoteBookmark('https://example.org/bad'),canonicalUrl:'https://wrong.test/'}];
   assert.equal((await f.collection.download(s)).error,'UNAVAILABLE');assert.deepEqual(await f.collection.list(s),[]);
   f.remoteRows=Array.from({length:100},(_,i)=>remoteBookmark('https://example.org/'+i));
-  assert.equal((await f.collection.download(s)).mayHaveMore,true);
+  assert.equal((await f.collection.download(s)).mayHaveMore,false);
   f.mode='unauthorized';assert.equal((await f.collection.download(s)).error,'UNAUTHORIZED');assert.equal(f.manager.snapshot(),null);assert.equal(f.raw,null);
  }finally{f.close();}
 });
@@ -169,5 +173,40 @@ test('download rotation binds successor; logout during download cannot write int
   assert.deepEqual(await f.collection.list(other),[]);
   await f.manager.logout();f.owner=a;const same=await f.manager.signIn('a@example.test','password');
   assert.equal((await f.collection.list(same)).length,1);
+ }finally{f.close();}
+});
+
+test('download follows server cursors across pages, stops at five and resumes exact session',async()=>{
+ const f=fixture();try{
+  const s=await f.manager.signIn('a@example.test','password');
+  f.remoteRows=Array.from({length:513},(_,i)=>remoteBookmark('https://example.org/page/'+i));
+  const first=await f.collection.download(s);
+  assert.equal(first.pages,5);assert.equal(first.inserted,500);assert.equal(first.mayHaveMore,true);assert.ok(first.continuation);
+  const second=await f.collection.download(first.session,first.continuation);
+  assert.equal(second.pages,1);assert.equal(second.inserted,13);assert.equal(second.continuation,null);assert.equal(second.mayHaveMore,false);
+  assert.equal((await f.collection.list(s)).length,513);assert.equal(f.downloads.length,6);assert.equal(f.calls.length,0);
+  await f.manager.logout();const next=await f.manager.signIn('a@example.test','password');
+  await assert.rejects(f.collection.download(next,first.continuation),/stale_download_cursor/);
+ }finally{f.close();}
+});
+test('invalid cursor response is not applied and missing earlier pages are not deleted',async()=>{
+ const f=fixture();try{
+  const s=await f.manager.signIn('a@example.test','password');
+  await f.collection.queue(s,'https://example.org/local');
+  f.remoteRows=[remoteBookmark('https://example.org/remote')];f.mode='badCursor';
+  const result=await f.collection.download(s);assert.equal(result.error,'UNAVAILABLE');assert.equal(result.inserted,0);assert.equal((await f.collection.list(s)).length,1);
+ }finally{f.close();}
+});
+test('logout between pages prevents later HTTP dispatch and preserves completed original-owner page',async()=>{
+ const f=fixture();try{
+  const s=await f.manager.signIn('a@example.test','password');
+  f.remoteRows=Array.from({length:101},(_,i)=>remoteBookmark('https://example.org/race/'+i));
+  let enter,release;const entered=new Promise(r=>{enter=r;}),gate=new Promise(r=>{release=r;});
+  f.onDownload=async()=>{enter();await gate;};
+  const pending=f.collection.download(s),rejected=assert.rejects(pending,/signed_out/);
+  await entered;const logout=f.manager.logout();release();await logout;await rejected;
+  assert.equal(f.downloads.length,1);
+  f.onDownload=null;f.owner=b;const other=await f.manager.signIn('b@example.test','password');assert.equal((await f.collection.list(other)).length,0);
+  await f.manager.logout();f.owner=a;const same=await f.manager.signIn('a@example.test','password');assert.equal((await f.collection.list(same)).length,100);
  }finally{f.close();}
 });

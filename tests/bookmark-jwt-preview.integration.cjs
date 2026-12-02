@@ -102,6 +102,25 @@ async function main(){
  const aList=await (await request(a.accessToken,undefined,'?owner_id='+b.userId)).json();
  assert.deepEqual(new Set(aList.data.map(x=>x.id)),new Set([x.data.id,payloads[0].data.id]));
  assert.deepEqual(new Set((await (await request(b.accessToken)).json()).data.map(x=>x.id)),new Set([y.data.id,payloads[1].data.id]));
+ // More than one page, exact timestamp ties and microsecond differences.
+ await pool.query("INSERT INTO bookmarks(owner_id,original_url,canonical_url,created_at) SELECT $1,$2||g::text,$2||g::text,'2026-01-01T00:00:00.123456Z'::timestamptz + (g % 2) * interval '1 microsecond' FROM generate_series(1,105) g",[a.userId,url+'/page-']);
+ const expected=(await pool.query('SELECT id FROM bookmarks WHERE owner_id=$1 ORDER BY created_at DESC,id DESC',[a.userId])).rows.map(r=>r.id);
+ let after=null,received=[],pages=0;
+ do{
+  const res=await request(a.accessToken,undefined,'?limit=100'+(after?'&after='+after:''));
+  assert.equal(res.status,200);const page=await res.json();assert.ok(page.data.length<=100);
+  received.push(...page.data.map(r=>r.id));pages++;assert.ok(pages<=3);
+  if(page.nextCursor!==null)assert.equal(page.nextCursor,page.data.at(-1).id);
+  after=page.nextCursor;
+ }while(after!==null);
+ assert.equal(pages,2);assert.deepEqual(received,expected);
+ for(const cursor of [y.data.id,randomUUID(),'not-a-uuid']){
+  const res=await request(a.accessToken,undefined,'?after='+encodeURIComponent(cursor));
+  assert.equal(res.status,400);assert.equal((await res.json()).message,'invalid cursor');
+ }
+ const final=await (await request(a.accessToken,undefined,'?after='+expected.at(-1))).json();
+ assert.deepEqual(final,{data:[],nextCursor:null});
+ assert.equal((await request(a.accessToken,undefined,'?after='+expected[0]+'&after='+expected[1])).status,400);
  // Real refresh and logout invalidate the old exact sid; no successor fallback.
  const rotated=await tokens.refresh({refreshToken:b.refreshToken,clientIp});
  assert.equal((await request(b.accessToken)).status,401);
@@ -124,7 +143,11 @@ async function main(){
  assert.equal((await request(a.accessToken)).status,401);assert.equal((await request(a.accessToken,{url:url+'/blocked'})).status,401);
  assert.equal((await request(safe.accessToken)).status,200);
  const rows=await pool.query('SELECT owner_id,id FROM bookmarks WHERE owner_id=ANY($1::uuid[])',[ids]);
- assert.equal(rows.rowCount,4);assert.ok(rows.rows.some(v=>v.owner_id===a.userId&&v.id===x.data.id));assert.ok(rows.rows.some(v=>v.owner_id===b.userId&&v.id===y.data.id));
+ // Verify exact owner/ID pairs, including every pagination fixture, and no writes from denied operations.
+ const expectedPairs=[...expected.map(id=>a.userId+':'+id),b.userId+':'+y.data.id,b.userId+':'+payloads[1].data.id].sort();
+ assert.equal(expected.length,107);
+ assert.equal(rows.rowCount,109);
+ assert.deepEqual(rows.rows.map(v=>v.owner_id+':'+v.id).sort(),expectedPairs);
  console.log('AUTH-05c PASS: JWT preview, owner isolation, parallel retries, signed invalid claims, rotation, logout, locked revocation race, timeout and suspension.');
 }
 (async()=>{try{await main();}catch(e){console.error('AUTH-05c FAIL:',e.name,e.message);process.exitCode=1;}finally{

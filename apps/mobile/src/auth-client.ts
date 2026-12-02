@@ -9,7 +9,7 @@ export type AccountSessionKey=Readonly<{userId:string;sessionId:string}>;
 export type AccountUploadRow=Readonly<{id:string;originalUrl:string;canonicalUrl:string}>;
 export type AccountUploadResult=Readonly<{ok:true;remoteId:string}|{ok:false;error:'NETWORK'|'UNAUTHORIZED'|'CONFLICT'|'UNAVAILABLE'}>;
 export type RemoteBookmark=Readonly<{id:string;originalUrl:string;canonicalUrl:string;createdAt:string}>;
-export type AccountDownloadResult=Readonly<{ok:true;rows:readonly RemoteBookmark[];mayHaveMore:boolean}|{ok:false;error:'NETWORK'|'UNAUTHORIZED'|'UNAVAILABLE'}>;
+export type AccountDownloadResult=Readonly<{ok:true;rows:readonly RemoteBookmark[];nextCursor:string|null}|{ok:false;error:'NETWORK'|'UNAUTHORIZED'|'UNAVAILABLE'}>;
 export interface CredentialStore {read():Promise<string|null>;write(value:string):Promise<void>;clear():Promise<void>}
 type ErrorKind='pending'|'invalid'|'unavailable'|'storage'|'configuration'|'signed_out'|'session_exists';
 export class AuthClientError extends Error {
@@ -134,9 +134,10 @@ export function createAuthClient(baseUrl:string,{http=fetch,allowLoopback=false,
    const v=object(await call('auth/password/change',{currentPassword,newPassword},p.accessToken));
    if(v.accepted!==true||v.requiresLogin!==true)return fail('unavailable');
   },
-  downloadAccountBookmarks:async(p:TokenPair):Promise<AccountDownloadResult>=>{
+  downloadAccountBookmarks:async(p:TokenPair,after:string|null=null):Promise<AccountDownloadResult>=>{
    if(!origin.startsWith('https://')||p.userId.toLowerCase()==='00000000-0000-4000-8000-000000000001')return fail('configuration');
-   const url=origin+'/api/v1/bookmarks?limit=100';
+   if(after!==null&&!uuid(after))return fail('configuration');
+   const url=origin+'/api/v1/bookmarks?limit=100'+(after===null?'':'&after='+encodeURIComponent(after));
    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeoutMs);
    try{
     let res:Response;
@@ -157,7 +158,10 @@ export function createAuthClient(baseUrl:string,{http=fetch,allowLoopback=false,
      ids.add(id);urls.add(row.canonicalUrl);
      rows.push(Object.freeze({id,originalUrl:row.originalUrl,canonicalUrl:row.canonicalUrl,createdAt:new Date(row.createdAt).toISOString()}));
     }
-    return {ok:true,rows:Object.freeze(rows),mayHaveMore:rows.length===100};
+    // The cursor must be the final returned ID and cannot repeat the input.
+    if(v.nextCursor!==null&&(!uuid(v.nextCursor)||rows.length!==100||v.nextCursor!==rows[rows.length-1].id||v.nextCursor===after))return {ok:false,error:'UNAVAILABLE'};
+    if(after!==null&&ids.has(after.toLowerCase()))return {ok:false,error:'UNAVAILABLE'};
+    return {ok:true,rows:Object.freeze(rows),nextCursor:v.nextCursor};
    }catch{return {ok:false,error:'UNAVAILABLE'};}
    finally{clearTimeout(timer);}
   },
@@ -287,11 +291,11 @@ export function createSessionManager(client:AuthClient,store:CredentialStore,now
    return {session:view,result};
   }),
   /** Download and persist within the same serialized account operation. */
-  accountDownload:<T>(expected:AccountSessionKey,merge:(origin:string,session:SessionView,rows:readonly RemoteBookmark[])=>Promise<T>):Promise<{session:SessionView|null;result:AccountDownloadResult;merged:T|null}>=>serial(async()=>{
+  accountDownload:<T>(expected:AccountSessionKey,merge:(origin:string,session:SessionView,rows:readonly RemoteBookmark[])=>Promise<T>,after:string|null=null):Promise<{session:SessionView|null;result:AccountDownloadResult;merged:T|null}>=>serial(async()=>{
    await accountActor(expected);
    const p=await activePair(expected.userId),session=view;
    if(!session)return fail('signed_out');
-   const result=await client.downloadAccountBookmarks(p);
+   const result=await client.downloadAccountBookmarks(p,after);
    if(!result.ok){
     if(result.error==='UNAUTHORIZED')await clear();
     return {session:view,result,merged:null};

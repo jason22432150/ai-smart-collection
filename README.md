@@ -324,3 +324,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-06c5b1 跨裝置收藏下載基礎
 
 [帳號收藏下載](docs/architecture/auth-06c5b1-account-download.md)：最近 100 筆唯讀下載、保留本機待傳資料；完整分頁與 UI 尚未接入。
+
+## AUTH-06c5b2 收藏游標分頁
+
+[跨裝置收藏分頁](docs/architecture/auth-06c5b2-bookmark-pagination.md)：帳號專屬 Cursor、每批 500 筆及可續接下載，UI 尚未接入。

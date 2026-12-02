@@ -3,6 +3,8 @@ import type {createAccountStore} from './account-store';
 type Manager=ReturnType<typeof createSessionManager>;
 type Store=ReturnType<typeof createAccountStore>;
 type OpenStore=(origin:string,session:SessionView)=>Promise<Store>;
+export type DownloadContinuation=Readonly<{session:AccountSessionKey;after:string}>;
+const MAX_DOWNLOAD_PAGES=5;
 /** No exported credentials. One bounded manual batch at a time. */
 export function createAccountCollection(manager:Manager,openStore:OpenStore){
  let syncing=false;
@@ -21,16 +23,35 @@ export function createAccountCollection(manager:Manager,openStore:OpenStore){
    for(const url of urls)await s.queue(url);
   }),
   list:(expected:AccountSessionKey)=>manager.accountLocal(expected,async(origin,session)=>(await scoped(origin,session)).list()),
-  download:async(expected:AccountSessionKey)=>{
+  download:async(expected:AccountSessionKey,continuation:DownloadContinuation|null=null)=>{
    if(syncing)throw Error('account_sync_busy');
+   if(continuation&&(continuation.session.userId!==expected.userId||continuation.session.sessionId!==expected.sessionId))throw Error('stale_download_cursor');
    syncing=true;
    try{
-    const step=await manager.accountDownload(expected,async(origin,session,rows)=>(await scoped(origin,session)).importRemote(rows));
+    let key=expected,after=continuation?.after??null,inserted=0,retained=0,pages=0;
+    let error:'NETWORK'|'UNAUTHORIZED'|'UNAVAILABLE'|null=null;
+    const seen=new Set<string>();if(after)seen.add(after);
+    const seenIds=new Set<string>();
+    while(pages<MAX_DOWNLOAD_PAGES){
+     const step=await manager.accountDownload(key,async(origin,session,rows)=>{
+      // Reject an overlapping/cyclic response before applying that page.
+      if(rows.some(r=>seenIds.has(r.id)))throw Error('invalid_download_page');
+      const result=await (await scoped(origin,session)).importRemote(rows);
+      for(const row of rows)seenIds.add(row.id);
+      return result;
+     },after);
+     if(step.session)key={userId:step.session.userId,sessionId:step.session.sessionId};
+     if(!step.result.ok){error=step.result.error;break;}
+     if(!step.merged)throw Error('account_merge_missing');
+     inserted+=step.merged.inserted;retained+=step.merged.retained;pages++;
+     after=step.result.nextCursor;
+     if(after===null)break;
+     if(seen.has(after))throw Error('invalid_download_cursor');
+     seen.add(after);
+    }
     const current=manager.snapshot();
-    const session=step.session&&current&&current.userId===step.session.userId&&current.sessionId===step.session.sessionId?step.session:null;
-    if(!step.result.ok)return {session,inserted:0,retained:0,mayHaveMore:false,error:step.result.error};
-    if(!step.merged)throw Error('account_merge_missing');
-    return {session,...step.merged,mayHaveMore:step.result.mayHaveMore,error:null};
+    const session=current&&current.userId===key.userId&&current.sessionId===key.sessionId?current:null;
+    return {session,inserted,retained,pages,mayHaveMore:after!==null,continuation:session&&after!==null?Object.freeze({session:Object.freeze({...key}),after}):null,error};
    }finally{syncing=false;}
   },
   sync:async(expected:AccountSessionKey)=>{
