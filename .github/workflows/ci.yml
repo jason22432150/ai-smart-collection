@@ -39,6 +39,16 @@ jobs:
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           node ../../scripts/ci/web-preview-smoke.mjs || { cat /tmp/web-preview.log; exit 1; }
+      - name: Install isolated pinned browser driver
+        run: npm install --prefix "$RUNNER_TEMP/collection-browser" --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+      - name: Real Chromium HTTPS session integration
+        working-directory: .
+        timeout-minutes: 5
+        run: |
+          export WEB_BROWSER_MODULE="$RUNNER_TEMP/collection-browser/node_modules/playwright-core/index.mjs"
+          export CHROME_PATH="$(command -v google-chrome || command -v chromium)"
+          test -n "$CHROME_PATH"
+          node scripts/ci/web-browser-integration.mjs
   baseline:
     name: Baseline / dependency-free tests
     runs-on: ubuntu-latest

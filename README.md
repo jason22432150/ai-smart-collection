@@ -400,3 +400,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## AUTH-07g1 Web Session 整合防護
 
 [跨分頁與授權生命週期](docs/architecture/auth-07g1-web-session-lifecycle.md)：舊授權失效、分頁通知及 Web Locks；實際 HTTPS 瀏覽器驗收待完成。
+
+## AUTH-07g2 HTTPS 瀏覽器驗收
+
+[Chromium 整合測試](docs/architecture/auth-07g2-web-browser-integration.md)：既有 CI 增加真實瀏覽器、TLS Cookie、分頁同步及模擬 OAuth 導航驗收。
