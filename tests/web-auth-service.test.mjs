@@ -8,6 +8,7 @@ const start=Date.parse('2026-01-01T00:00:00Z');
 function fixture(googleClientId=null){
  let now=start,mode='normal',pair,refreshes=0;
  const userId=randomUUID(),family=randomUUID(),calls=[],bookmarkRows=Array.from({length:21},(_,i)=>({id:randomUUID(),originalUrl:'https://example.test/'+i+'?utm_source=fixture',canonicalUrl:'https://example.test/'+i,intent:null,status:'UNREAD',createdAt:new Date(start-i*1000).toISOString()}));
+ const deviceRows=[family,...Array.from({length:20},()=>randomUUID())].sort().map(id=>({familyId:id,deviceLabel:id===family?'Web browser':'Test device',createdAt:new Date(start).toISOString(),lastRefreshAt:new Date(start).toISOString(),expiresAt:new Date(start+86400000).toISOString(),current:id===family}));
  const mint=()=>({userId,sessionId:randomUUID(),refreshFamilyId:family,accessToken:'eyJ.fixture.'+newHandle(),refreshToken:newHandle(),expiresAt:new Date(now+86400000).toISOString(),accessExpiresAt:new Date(now+900000).toISOString(),confirmBy:new Date(now+300000).toISOString()});
  const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json'}});
  const http=async(url,options)=>{
@@ -40,6 +41,21 @@ function fixture(googleClientId=null){
    pair=mint();if(mode==='wrongFamily')pair={...pair,refreshFamilyId:randomUUID()};return json(pair);
   }
   assert.equal(options.headers.Authorization,'Bearer '+pair.accessToken);
+  if(path.startsWith('/api/v1/auth/sessions?')){
+   const q=new URL(url).searchParams;assert.equal(q.get('limit'),'20');
+   const after=q.get('after'),items=deviceRows.filter(v=>after===null||v.familyId>after).slice(0,20);
+   return json({items:mode==='badDevice'?[{...items[0],current:!items[0].current}]:items.map(v=>({...v,refreshToken:pair.refreshToken})),nextCursor:items.length===20&&deviceRows.at(-1).familyId!==items.at(-1).familyId?items.at(-1).familyId:null});
+  }
+  if(path==='/api/v1/auth/sessions/revoke'){
+   assert.notEqual(body.familyId,family);
+   return json({accepted:true,secret:'private'});
+  }
+  if(path==='/api/v1/auth/logout-all'||path==='/api/v1/auth/password/change'){
+   if(mode==='securityOffline')throw Error('private security diagnostic');
+   if(mode==='securityDenied')return json({secret:'private'},401);
+   if(path.endsWith('/change')){assert.deepEqual(body,{currentPassword:'old fixture password',newPassword:'new fixture password'});return json({accepted:true,requiresLogin:true});}
+   assert.deepEqual(body,{});return json({accepted:true});
+  }
   if(path.startsWith('/api/v1/bookmarks?')){
    if(mode==='bookmarkRevoked')return json({},401);
    const q=new URL(url).searchParams;assert.equal(q.get('limit'),'20');
@@ -62,7 +78,7 @@ function fixture(googleClientId=null){
   assert.fail('unexpected endpoint');
  };
  const service=createWebAuthService({publicOrigin:origin,apiOrigin:api,http,now:()=>now,googleClientId});
- return {service,calls,bookmarkRows,get pair(){return pair;},get refreshes(){return refreshes;},set time(v){now=v;},set mode(v){mode=v;}};
+ return {service,calls,bookmarkRows,deviceRows,get pair(){return pair;},get refreshes(){return refreshes;},set time(v){now=v;},set mode(v){mode=v;}};
 }
 function headers(extra={}){return new Headers({'x-smart-collection-web':'1',origin,'sec-fetch-site':'same-origin','content-type':'application/json',...extra});}
 const credentials={email:'a@example.test',password:'fixture password'};
@@ -259,4 +275,41 @@ test('bookmark reads refresh once and reject a stale tab CSRF paired with anothe
  const count=f.calls.length;
  assert.equal((await f.service.listBookmarks(headers({...other,'x-csrf-token':h['x-csrf-token']}),{})).status,403);
  assert.equal(f.calls.length,count);
+});
+
+test('device pagination and revoke use exact session, strip secrets, reject current family',async()=>{
+ const f=fixture(),h=await login(f),count=f.calls.length;
+ assert.equal((await f.service.listDevices(headers({cookie:h.cookie}),{})).status,403);
+ assert.equal((await f.service.listDevices(headers(h),{after:'bad'})).status,400);
+ assert.equal((await f.service.revokeDevice(headers(h),{familyId:f.pair.refreshFamilyId})).status,400);
+ assert.equal((await f.service.revokeDevice(headers(h),{familyId:randomUUID(),ownerId:randomUUID()})).status,400);
+ assert.equal(f.calls.length,count);
+ const first=await f.service.listDevices(headers(h),{});
+ assert.deepEqual(first.body,{items:f.deviceRows.slice(0,20),nextCursor:f.deviceRows[19].familyId});
+ const last=await f.service.listDevices(headers(h),{after:first.body.nextCursor});
+ assert.deepEqual(last.body,{items:f.deviceRows.slice(20),nextCursor:null});
+ const target=f.deviceRows.find(v=>!v.current);
+ assert.deepEqual((await f.service.revokeDevice(headers(h),{familyId:target.familyId})).body,{accepted:true});
+ f.mode='badDevice';assert.equal((await f.service.listDevices(headers(h),{})).status,503);
+});
+test('logout-all and password change invalidate local handle on success, denied or ambiguous outcome',async()=>{
+ for(const action of ['logoutAll','changePassword'])for(const mode of ['normal','securityDenied','securityOffline']){
+  const f=fixture(),h=await login(f),body=action==='logoutAll'?{}:{currentPassword:'old fixture password',newPassword:'new fixture password'};
+  const count=f.calls.length;
+  assert.equal((await f.service[action](headers({...h,'x-csrf-token':newHandle()}),body)).status,403);
+  assert.equal(f.calls.length,count);
+  f.mode=mode;
+  const result=await f.service[action](headers(h),body);
+  assert.equal(result.status,mode==='normal'?200:mode==='securityDenied'?401:503);
+  assert.deepEqual(result.body,{signedOut:true,remoteConfirmed:mode==='normal',requiresLogin:true});
+  assert.match(result.headers['Set-Cookie'],/Max-Age=0/);
+  assert.equal((await f.service.session(headers(h))).status,401);
+  assert.doesNotMatch(JSON.stringify(result),/fixture password|private security diagnostic/);
+ }
+});
+test('invalid password input never dispatches or clears a live session',async()=>{
+ const f=fixture(),h=await login(f),count=f.calls.length;
+ assert.equal((await f.service.changePassword(headers(h),{currentPassword:'same',newPassword:'same'})).status,400);
+ assert.equal(f.calls.length,count);
+ assert.equal((await f.service.session(headers(h))).status,200);
 });

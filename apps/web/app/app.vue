@@ -4,8 +4,10 @@ const mode=ref('login'),invite=ref(''),proof=ref(''),username=ref(''),confirmPas
 function clearEnrollment(){invite.value='';proof.value='';username.value='';password.value='';confirmPassword.value='';}
 function chooseMode(next){if(busy.value)return;clearEnrollment();message.value='';mode.value=next;}
 const bookmarks=ref([]),nextCursor=ref(null),bookmarkUrl=ref(''),bookmarkIntent=ref(''),bookmarkLoaded=ref(false);
+const devices=ref([]),deviceCursor=ref(null),devicesLoaded=ref(false),currentPassword=ref(''),newPassword=ref(''),confirmNewPassword=ref('');
+function clearSecurity(){devices.value=[];deviceCursor.value=null;devicesLoaded.value=false;currentPassword.value='';newPassword.value='';confirmNewPassword.value='';}
 let pendingSave=null;
-function clearBookmarks(){bookmarks.value=[];nextCursor.value=null;bookmarkUrl.value='';bookmarkIntent.value='';bookmarkLoaded.value=false;pendingSave=null;}
+function clearBookmarks(){clearSecurity();bookmarks.value=[];nextCursor.value=null;bookmarkUrl.value='';bookmarkIntent.value='';bookmarkLoaded.value=false;pendingSave=null;}
 let mounted=false;
 async function call(path,body,token=''){
  const response=await fetch('/api/web/'+path,{
@@ -134,6 +136,62 @@ const saveBookmark=()=>run(async()=>{
  // Reload newest page only; no optimistic display of an unconfirmed record.
  try{await readBookmarks();}catch{if(mounted)message.value+=' 收藏列表尚未更新，請重新載入。';}
 });
+function securityFailure(result){
+ if(result.status===401){signedOut();message.value='登入或安全驗證失效，請重新登入。';}
+ else if(result.status===403){clearBookmarks();profile.value=null;csrf.value='';phase.value='recovery';message.value='登入狀態已變更，請重新確認。';}
+ else if(result.status===400)message.value='安全操作資料無效，請確認後再試。';
+ else message.value='目前無法確認安全操作結果，請重新檢查裝置清單。';
+}
+async function readDevices(after=null){
+ const result=await call('security/devices',{after},csrf.value);
+ if(!mounted)return;
+ if(result.status!==200){securityFailure(result);return;}
+ const {items,nextCursor:cursor}=result.data;
+ if(!Array.isArray(items)||(cursor!==null&&typeof cursor!=='string'))throw Error('invalid_devices');
+ if(after===null)devices.value=items;
+ else{
+  const known=new Set(devices.value.map(v=>v.familyId));
+  if(items.some(v=>known.has(v.familyId))){deviceCursor.value=null;message.value='裝置清單已變動，請重新載入。';return;}
+  devices.value=[...devices.value,...items];
+ }
+ deviceCursor.value=cursor;devicesLoaded.value=true;
+}
+const loadDevices=()=>run(()=>readDevices());
+const moreDevices=()=>run(async()=>{if(deviceCursor.value)await readDevices(deviceCursor.value);});
+const revokeDevice=item=>run(async()=>{
+ if(item.current||!devices.value.some(v=>v.familyId===item.familyId&&!v.current))return;
+ if(!window.confirm('確定撤銷這個登入裝置？該裝置將需要重新登入。'))return;
+ const result=await call('security/revoke',{familyId:item.familyId},csrf.value);
+ if(!mounted)return;
+ if(result.status!==200||result.data.accepted!==true){securityFailure(result);return;}
+ devices.value=devices.value.filter(v=>v.familyId!==item.familyId);
+ message.value='撤銷請求已完成，正在重新確認裝置清單。';
+ await readDevices();
+});
+async function finishSecurity(path,body,success,uncertain){
+ let result;
+ try{result=await call(path,body,csrf.value);}
+ catch{
+  if(mounted){clearBookmarks();profile.value=null;csrf.value='';phase.value='recovery';message.value=uncertain+' 請重新確認登入狀態。';}
+  return;
+ }
+ if(!mounted)return;
+ if(result.data?.signedOut===true){
+  signedOut();message.value=result.status===200&&result.data.remoteConfirmed===true?success:uncertain+' 請重新登入。';
+ }else securityFailure(result);
+}
+const logoutAll=()=>run(async()=>{
+ if(!window.confirm('確定登出所有裝置（包含目前瀏覽器）？'))return;
+ await finishSecurity('security/logout-all',{},'所有登入裝置已撤銷，請重新登入。','無法確認所有遠端裝置均已撤銷。');
+});
+const changePassword=()=>run(async()=>{
+ if(!profile.value?.providers.includes('EMAIL'))return;
+ if(!currentPassword.value||!newPassword.value||newPassword.value!==confirmNewPassword.value||currentPassword.value===newPassword.value){message.value='請確認目前密碼、新密碼及二次輸入，新密碼不可與目前密碼相同。';return;}
+ if(!window.confirm('確定變更密碼？成功後所有裝置都需要重新登入。'))return;
+ const body={currentPassword:currentPassword.value,newPassword:newPassword.value};
+ currentPassword.value='';newPassword.value='';confirmNewPassword.value='';
+ await finishSecurity('security/password-change',body,'密碼已變更，所有登入裝置已撤銷。請使用新密碼登入。','未確認密碼變更成功，可能遭拒絕或網路中斷。');
+});
 const logout=()=>run(async()=>{
  clearBookmarks();const result=await call('logout',{},csrf.value);
  if(!mounted)return;
@@ -227,7 +285,29 @@ onBeforeUnmount(()=>{mounted=false;clearBookmarks();clearEnrollment();csrf.value
      <p v-if="bookmarkLoaded" class="muted">已載入 {{ bookmarks.length }} 筆；{{ nextCursor?'尚有更多收藏':'已到本次分頁末端' }}。</p>
      <p class="muted">與手機共用伺服器收藏。暫不支援刪除、編輯、離線儲存或自動抓取內容。</p>
     </section>
-    <button :disabled="busy" @click="logout">登出</button>
+    <section class="collection">
+     <h2>帳號安全</h2>
+     <p class="muted">登入方式：{{ profile.providers.join(' / ') }}</p>
+     <button class="secondary" :disabled="busy" @click="loadDevices">{{ devicesLoaded?'重新載入登入裝置':'查看登入裝置' }}</button>
+     <p v-if="devicesLoaded && !devices.length" class="muted">此頁沒有登入裝置。</p>
+     <article v-for="device in devices" :key="device.familyId" class="bookmark">
+      <strong>{{ device.deviceLabel || '未命名裝置' }}{{ device.current?'（目前裝置）':'' }}</strong>
+      <p class="muted">登入：{{ new Date(device.createdAt).toLocaleString('zh-TW') }}</p>
+      <p class="muted">最近更新：{{ new Date(device.lastRefreshAt).toLocaleString('zh-TW') }}</p>
+      <p class="muted">有效期限：{{ new Date(device.expiresAt).toLocaleString('zh-TW') }}</p>
+      <button v-if="!device.current" class="secondary" :disabled="busy" @click="revokeDevice(device)">撤銷此裝置</button>
+     </article>
+     <button v-if="deviceCursor" class="secondary" :disabled="busy" @click="moreDevices">載入更多裝置</button>
+     <form v-if="profile.providers.includes('EMAIL')" @submit.prevent="changePassword">
+      <h3>變更密碼</h3>
+      <label for="current-password">目前密碼</label><input id="current-password" v-model="currentPassword" type="password" autocomplete="current-password" required maxlength="512" :disabled="busy">
+      <label for="new-password">新密碼</label><input id="new-password" v-model="newPassword" type="password" autocomplete="new-password" required maxlength="512" :disabled="busy">
+      <label for="confirm-new-password">確認新密碼</label><input id="confirm-new-password" v-model="confirmNewPassword" type="password" autocomplete="new-password" required maxlength="512" :disabled="busy">
+      <button type="submit" :disabled="busy">變更密碼並登出所有裝置</button>
+     </form>
+     <button class="secondary" :disabled="busy" @click="logoutAll">登出所有裝置</button>
+    </section>
+    <button :disabled="busy" @click="logout">登出目前裝置</button>
     <button class="secondary" :disabled="busy" @click="check">重新確認登入狀態</button>
    </section>
    <button v-if="phase==='recovery'" :disabled="busy" @click="check">重新檢查登入狀態</button>

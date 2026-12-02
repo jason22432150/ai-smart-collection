@@ -2,6 +2,8 @@ import {configuredOrigin,isOpaqueHandle,WebAuthError} from './web-auth-policy.mj
 import {validatedPair} from './web-session-vault.mjs';
 import {BOOKMARK_PAGE_SIZE,validBookmarkId,bookmarkPage,bookmarkInput,bookmarkCreated} from './web-bookmark-model.mjs';
 
+import {DEVICE_PAGE_SIZE,validFamilyId,devicePage,validatePasswordChange} from './web-device-model.mjs';
+
 const MAX_JSON_BYTES=16384;
 function object(value){
  if(!value||typeof value!=='object'||Array.isArray(value))throw new WebAuthError(503);
@@ -50,6 +52,24 @@ export function createWebUpstream({apiOrigin,http=fetch,now=Date.now,timeoutMs=1
   if((await call(path,body,undefined,status)).accepted!==true)throw new WebAuthError(503);
  }
  return Object.freeze({
+  async listDevices(pair,after){
+   if(after!==null&&!validFamilyId(after))throw new WebAuthError(400);
+   const path='auth/sessions?limit='+DEVICE_PAGE_SIZE+(after===null?'':'&after='+encodeURIComponent(after));
+   return devicePage(await call(path,undefined,pair.accessToken),after,pair.refreshFamilyId);
+  },
+  async revokeDevice(pair,familyId){
+   if(!validFamilyId(familyId)||familyId===pair.refreshFamilyId)throw new WebAuthError(400);
+   if((await call('auth/sessions/revoke',{familyId},pair.accessToken)).accepted!==true)throw new WebAuthError(503);
+   return {accepted:true};
+  },
+  async logoutAll(pair){
+   if((await call('auth/logout-all',{},pair.accessToken)).accepted!==true)throw new WebAuthError(503);
+  },
+  async changePassword(pair,input){
+   const body=validatePasswordChange(input);
+   const result=await call('auth/password/change',body,pair.accessToken);
+   if(result.accepted!==true||result.requiresLogin!==true)throw new WebAuthError(503);
+  },
   async listBookmarks(pair,after){
    if(after!==null&&!validBookmarkId(after))throw new WebAuthError(400);
    const path='bookmarks?limit='+BOOKMARK_PAGE_SIZE+(after===null?'':'&after='+encodeURIComponent(after));
