@@ -60,3 +60,14 @@ test('bookmark routes are disabled by default and require POST',async()=>{
   assert.equal((await on(req('POST','{}'),action)).status,200);
  }
 });
+
+test('account security routes are POST-only and disabled by default',async()=>{
+ const off=createWebHttpAdapter({env:{},makeService:()=>assert.fail()});
+ const actions=['listDevices','revokeDevice','logoutAll','changePassword'];
+ const on=createWebHttpAdapter({env:{WEB_AUTH_PREVIEW:'true'},makeService:()=>Object.fromEntries(actions.map(action=>[action,async()=>({status:200})]))});
+ for(const action of actions){
+  assert.equal((await off(req('POST','{}'),action)).status,404);
+  assert.equal((await on(req('GET'),action)).status,405);
+  assert.equal((await on(req('POST','{}'),action)).status,200);
+ }
+});

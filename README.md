@@ -364,3 +364,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## AUTH-07e Web 收藏管理預覽
 
 [Web 收藏列表與新增](docs/architecture/auth-07e-web-bookmarks.md)：固定 BFF 路由、帳號綁定 CSRF、手動分頁及去重；正式部署待驗收。
+
+## AUTH-07f1 Web 帳號安全
+
+[登入裝置與密碼管理](docs/architecture/auth-07f1-web-security.md)：裝置分頁、撤銷、全部登出、密碼變更；帳號連結管理與正式驗收待完成。

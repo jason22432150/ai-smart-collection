@@ -1,6 +1,7 @@
 import {createWebRequestPolicy,sessionCookie,clearSessionCookie,privateResponseHeaders,WebAuthError,isOpaqueHandle,newHandle} from './web-auth-policy.mjs';
 import {createWebSessionVault} from './web-session-vault.mjs';
 import {createWebUpstream} from './web-upstream.mjs';
+import {validatePasswordChange} from './web-device-model.mjs';
 import {createGoogleWebAttempts,validateGoogleAuthorization,readGoogleAttempt,parseGoogleCallback,clearGoogleWebAttempt} from './web-google-attempt.mjs';
 
 function fields(body,allowed){
@@ -72,7 +73,26 @@ export function createWebAuthService({publicOrigin,apiOrigin,http=fetch,now=Date
  function callbackResponse(success){
   return {status:303,headers:{...privateResponseHeaders,Location:success?'/?google=return':'/?google=failed','Content-Type':'application/json; charset=utf-8','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'"},body:{accepted:success}};
  }
+ // Destructive credential operations invalidate the local handle even when
+ // the remote outcome is ambiguous. Never retry a password change automatically.
+ async function endSessions(headers,body,allowed,work,validate){
+  const handle=authorized('POST',headers);fields(body,allowed);
+  if(validate)validate(body);
+  return vault.operate(handle,async session=>{
+   let confirmed=false,status=503;
+   try{
+    const pair=await current(session);
+    await work(pair);confirmed=true;status=200;
+   }catch(e){if(e instanceof WebAuthError&&e.status===401)status=401;}
+   finally{session.discard();}
+   return response(status,{signedOut:true,remoteConfirmed:confirmed,requiresLogin:true},clearSessionCookie());
+  });
+ }
  return Object.freeze({
+  listDevices:(headers,body)=>safe(()=>collection(headers,body,['after'],pair=>upstream.listDevices(pair,body.after===undefined?null:body.after))),
+  revokeDevice:(headers,body)=>safe(()=>collection(headers,body,['familyId'],pair=>upstream.revokeDevice(pair,body.familyId))),
+  logoutAll:(headers,body)=>safe(()=>endSessions(headers,body,[],pair=>upstream.logoutAll(pair))),
+  changePassword:(headers,body)=>safe(()=>endSessions(headers,body,['currentPassword','newPassword'],pair=>upstream.changePassword(pair,body),validatePasswordChange)),
   listBookmarks:(headers,body)=>safe(()=>collection(headers,body,['after'],pair=>upstream.listBookmarks(pair,body.after===undefined?null:body.after))),
   createBookmark:(headers,body)=>safe(()=>collection(headers,body,['url','intent','clientRequestId'],pair=>upstream.createBookmark(pair,body))),
   googleBegin:(headers,body)=>safe(async()=>{
