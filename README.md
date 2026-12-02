@@ -340,3 +340,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-07a2 Web BFF 認證傳輸
 
 [Web BFF 安全傳輸](docs/architecture/auth-07a2-web-bff.md)：固定 HTTPS API、伺服器端 Email 登入與 Session 更新／登出核心；尚未接入 Nuxt HTTP 路由。
+
+## AUTH-07b1 Nuxt Web 預覽
+
+[Nuxt 登入預覽與鎖檔建置](docs/architecture/auth-07b1-nuxt-preview.md)：獨立 Web npm 套件、固定登入路由及 Email 介面；待 CI 產生並提交鎖檔，正式部署尚未開放。
