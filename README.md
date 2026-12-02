@@ -336,3 +336,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-07a1 Web 瀏覽器安全基礎
 
 [Web Cookie 與 CSRF](docs/architecture/auth-07a1-web-session.md)：伺服器端預覽 Session、嚴格 Origin 檢查；尚未建立 Nuxt 應用程式或開放 Web 路由。
+
+## AUTH-07a2 Web BFF 認證傳輸
+
+[Web BFF 安全傳輸](docs/architecture/auth-07a2-web-bff.md)：固定 HTTPS API、伺服器端 Email 登入與 Session 更新／登出核心；尚未接入 Nuxt HTTP 路由。
