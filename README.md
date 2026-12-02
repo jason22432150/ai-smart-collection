@@ -332,3 +332,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-06c5b3 Mobile 跨裝置收藏操作
 
 [手動雙向同步介面](docs/architecture/auth-06c5b3-account-sync-ui.md)：上傳、下載、續接與安全批次回饋；真機驗收待完成。
+
+## AUTH-07a1 Web 瀏覽器安全基礎
+
+[Web Cookie 與 CSRF](docs/architecture/auth-07a1-web-session.md)：伺服器端預覽 Session、嚴格 Origin 檢查；尚未建立 Nuxt 應用程式或開放 Web 路由。
