@@ -4,8 +4,9 @@ const mode=ref('login'),invite=ref(''),proof=ref(''),username=ref(''),confirmPas
 function clearEnrollment(){invite.value='';proof.value='';username.value='';password.value='';confirmPassword.value='';}
 function chooseMode(next){if(busy.value)return;clearEnrollment();message.value='';mode.value=next;}
 const bookmarks=ref([]),nextCursor=ref(null),bookmarkUrl=ref(''),bookmarkIntent=ref(''),bookmarkLoaded=ref(false);
-const devices=ref([]),deviceCursor=ref(null),devicesLoaded=ref(false),currentPassword=ref(''),newPassword=ref(''),confirmNewPassword=ref(''),unlinkPassword=ref(''),linkPassword=ref(''),linkReturned=ref(false);
-function clearSecurity(){linkPassword.value='';linkReturned.value=false;unlinkPassword.value='';devices.value=[];deviceCursor.value=null;devicesLoaded.value=false;currentPassword.value='';newPassword.value='';confirmNewPassword.value='';}
+const devices=ref([]),deviceCursor=ref(null),devicesLoaded=ref(false),currentPassword=ref(''),newPassword=ref(''),confirmNewPassword=ref(''),unlinkPassword=ref(''),linkPassword=ref(''),linkReturned=ref(false),linkEmailTarget=ref(''),emailReturned=ref(false),mailChallenge=ref(null),mailProof=ref(''),mailPassword=ref(''),mailConfirm=ref('');
+function clearMailLink(){linkEmailTarget.value='';emailReturned.value=false;mailChallenge.value=null;mailProof.value='';mailPassword.value='';mailConfirm.value='';}
+function clearSecurity(){clearMailLink();linkPassword.value='';linkReturned.value=false;unlinkPassword.value='';devices.value=[];deviceCursor.value=null;devicesLoaded.value=false;currentPassword.value='';newPassword.value='';confirmNewPassword.value='';}
 let pendingSave=null;
 function clearBookmarks(){clearSecurity();bookmarks.value=[];nextCursor.value=null;bookmarkUrl.value='';bookmarkIntent.value='';bookmarkLoaded.value=false;pendingSave=null;}
 let mounted=false;
@@ -218,6 +219,44 @@ const finishLinkGoogle=()=>run(async()=>{
  else if(result.status===409)message.value='原授權已過期或登入狀態已變更，請重新開始。';
  else securityFailure(result);
 });
+const beginLinkEmail=()=>run(async()=>{
+ if(!profile.value?.providers.includes('GOOGLE')||profile.value.providers.includes('EMAIL'))return;
+ const email=linkEmailTarget.value.trim();if(!email)return;
+ clearMailLink();
+ const result=await call('security/link-email/begin',{email},csrf.value);
+ if(!mounted)return;
+ if(result.status===200&&typeof result.data.authorizationUrl==='string'){
+  const url=new URL(result.data.authorizationUrl);
+  if(url.origin!=='https://accounts.google.com'||url.pathname!=='/o/oauth2/v2/auth'||url.username||url.password||url.hash||url.searchParams.get('redirect_uri')!==window.location.origin+'/api/web/security/link-email/callback')throw Error('invalid_email_link_url');
+  window.location.assign(url.href);return;
+ }
+ if(result.status===404)message.value='Email 連結預覽尚未啟用。';else securityFailure(result);
+});
+const requestLinkEmail=()=>run(async()=>{
+ if(!emailReturned.value||!profile.value?.providers.includes('GOOGLE')||profile.value.providers.includes('EMAIL'))return;
+ emailReturned.value=false;
+ const result=await call('security/link-email/request',{},csrf.value);
+ if(!mounted)return;
+ if(result.status===202&&result.data.accepted===true&&typeof result.data.email==='string'&&typeof result.data.challengeId==='string'){
+  mailChallenge.value={email:result.data.email,challengeId:result.data.challengeId};message.value='驗證信已接受寄送，請查閱信箱。';
+ }else if(result.data?.cancelled===true)message.value='已取消 Google 授權。';
+ else if(result.status===409)message.value='原授權已過期或登入狀態已變更，請重新開始。';
+ else message.value='無法確認驗證信寄送，請重新開始，不要連續重送。';
+});
+const activateLinkEmail=()=>run(async()=>{
+ if(!mailChallenge.value||!profile.value?.providers.includes('GOOGLE')||profile.value.providers.includes('EMAIL'))return;
+ if(!mailProof.value.trim()||!mailPassword.value||mailPassword.value!==mailConfirm.value){message.value='請確認驗證碼與兩次新密碼。';return;}
+ if(!window.confirm('確定新增 Email 登入方式？成功後所有裝置需要重新登入。'))return;
+ const body={...mailChallenge.value,verificationToken:mailProof.value.trim(),password:mailPassword.value};
+ mailProof.value='';mailPassword.value='';mailConfirm.value='';
+ const result=await call('security/link-email/activate',body,csrf.value);
+ if(!mounted)return;
+ if(result.data?.signedOut===true){
+  signedOut();message.value=result.status===200&&result.data.remoteConfirmed===true?'Email 登入方式已新增，請重新登入。':'未確認 Email 連結成功，請重新登入後檢查。';
+ }else if(result.status===401&&result.data.error==='verification_rejected')message.value='驗證碼或密碼未通過，請確認後手動重試。';
+ else if(result.status===409){clearMailLink();message.value='驗證已過期或登入狀態已變更，請重新開始。';}
+ else securityFailure(result);
+});
 const unlinkGoogle=()=>run(async()=>{
  if(!profile.value?.providers.includes('EMAIL')||!profile.value.providers.includes('GOOGLE')||!unlinkPassword.value)return;
  if(!window.confirm('確定解除 Google 登入？收藏仍會保留，所有裝置須重新登入；之後請使用 Email 與密碼。'))return;
@@ -234,7 +273,15 @@ const logout=()=>run(async()=>{
 });
 onMounted(()=>{
  mounted=true;
- const url=new URL(window.location.href),returned=url.searchParams.get('google'),link=url.searchParams.get('linkGoogle');
+ const url=new URL(window.location.href),returned=url.searchParams.get('google'),link=url.searchParams.get('linkGoogle'),mail=url.searchParams.get('linkEmail');
+ if(mail==='return'||mail==='failed'){
+  window.history.replaceState(window.history.state,'',url.pathname);
+  void check().then(()=>{
+   if(!mounted)return;
+   if(mail==='return'&&phase.value==='signedIn'&&profile.value?.providers.includes('GOOGLE')&&!profile.value.providers.includes('EMAIL')){emailReturned.value=true;message.value='已返回 Google 授權流程，請確認寄送 Email 驗證信。';}
+   else message.value='Email 連結未完成，請重新開始。';
+  });return;
+ }
  if(link==='return'||link==='failed'){
   window.history.replaceState(window.history.state,'',url.pathname);
   void check().then(()=>{
@@ -347,6 +394,23 @@ onBeforeUnmount(()=>{mounted=false;clearBookmarks();clearEnrollment();csrf.value
       <label for="confirm-new-password">確認新密碼</label><input id="confirm-new-password" v-model="confirmNewPassword" type="password" autocomplete="new-password" required maxlength="512" :disabled="busy">
       <button type="submit" :disabled="busy">變更密碼並登出所有裝置</button>
      </form>
+     <section v-if="profile.providers.includes('GOOGLE') && !profile.providers.includes('EMAIL')">
+      <h3>新增 Email 登入方式</h3>
+      <form v-if="!emailReturned && !mailChallenge" @submit.prevent="beginLinkEmail">
+       <label for="link-email-target">欲連結的 Email</label><input id="link-email-target" v-model="linkEmailTarget" type="email" autocomplete="email" maxlength="254" required :disabled="busy">
+       <button type="submit" :disabled="busy">重新驗證 Google 身分</button>
+      </form>
+      <button v-if="emailReturned" :disabled="busy" @click="requestLinkEmail">確認寄送 Email 驗證信</button>
+      <form v-if="mailChallenge" @submit.prevent="activateLinkEmail">
+       <p>驗證信寄送地址：{{ mailChallenge.email }}</p>
+       <label for="mail-proof">郵件驗證碼</label><input id="mail-proof" v-model="mailProof" type="password" autocomplete="off" maxlength="43" required :disabled="busy">
+       <label for="mail-password">新密碼</label><input id="mail-password" v-model="mailPassword" type="password" autocomplete="new-password" maxlength="512" required :disabled="busy">
+       <label for="mail-confirm">確認新密碼</label><input id="mail-confirm" v-model="mailConfirm" type="password" autocomplete="new-password" maxlength="512" required :disabled="busy">
+       <button type="submit" :disabled="busy">新增 Email 登入</button>
+      </form>
+      <button v-if="mailChallenge || emailReturned" class="secondary" :disabled="busy" @click="clearMailLink">取消並重新開始</button>
+      <p class="muted">驗證需於原本登入 Session 完成。重新整理或逾時後請重新開始。</p>
+     </section>
      <form v-if="profile.providers.includes('EMAIL') && !profile.providers.includes('GOOGLE')" @submit.prevent="linkGoogle">
       <h3>連結 Google 帳號</h3>
       <p class="muted">需再次驗證 Email 密碼。連結成功後所有裝置均須重新登入，收藏仍保留。</p>

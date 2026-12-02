@@ -17,7 +17,7 @@ assert.ok(asset,'Nuxt client JavaScript asset missing');
 const js=await fetch(base+asset,{signal:AbortSignal.timeout(5000)});
 console.log('Client asset:',asset,'status:',js.status,'type:',js.headers.get('content-type'));
 assert.equal(js.status,200);assert.match(js.headers.get('content-type')??'',/javascript/i);assert.ok((await js.text()).length>0);
-for(const [path,method] of [['session','GET'],['login','POST'],['logout','POST'],['invite-request','POST'],['invite-activate','POST'],['password-forgot','POST'],['password-reset','POST'],['google/begin','POST'],['google/callback','GET'],['google/finish','POST'],['bookmarks/list','POST'],['bookmarks/create','POST'],['security/devices','POST'],['security/revoke','POST'],['security/logout-all','POST'],['security/password-change','POST'],['security/unlink-google','POST'],['security/link-google/begin','POST'],['security/link-google/callback','GET'],['security/link-google/finish','POST']]){
+for(const [path,method] of [['session','GET'],['login','POST'],['logout','POST'],['invite-request','POST'],['invite-activate','POST'],['password-forgot','POST'],['password-reset','POST'],['google/begin','POST'],['google/callback','GET'],['google/finish','POST'],['bookmarks/list','POST'],['bookmarks/create','POST'],['security/devices','POST'],['security/revoke','POST'],['security/logout-all','POST'],['security/password-change','POST'],['security/unlink-google','POST'],['security/link-google/begin','POST'],['security/link-google/callback','GET'],['security/link-google/finish','POST'],['security/link-email/begin','POST'],['security/link-email/callback','GET'],['security/link-email/request','POST'],['security/link-email/activate','POST']]){
  const res=await fetch(base+'/api/web/'+path,{method,headers:{'X-Smart-Collection-Web':'1',...(method==='POST'?{'Content-Type':'application/json'}:{})},...(method==='POST'?{body:'{}'}:{}),signal:AbortSignal.timeout(5000)});
  const body=await res.text();
  console.log(path,'status:',res.status,'type:',res.headers.get('content-type'),'body:',body.slice(0,200));
@@ -26,4 +26,4 @@ for(const [path,method] of [['session','GET'],['login','POST'],['logout','POST']
  assert.equal(res.headers.get('set-cookie'),null);
  assert.deepEqual(JSON.parse(body),{error:'not_found'});
 }
-console.log('Nuxt SPA shell, client asset and all twenty disabled preview endpoints verified.');
+console.log('Nuxt SPA shell, client asset and all twenty-four disabled preview endpoints verified.');
