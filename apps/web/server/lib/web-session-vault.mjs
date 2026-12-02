@@ -2,7 +2,7 @@ import {handleKey,isOpaqueHandle,newHandle,WEB_SESSION_MAX_SECONDS,WebAuthError}
 
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const DEMO='00000000-0000-4000-8000-000000000001';
-function validatedPair(p,now){
+export function validatedPair(p,now){
  if(!p||typeof p!=='object'||![p.userId,p.sessionId,p.refreshFamilyId].every(v=>typeof v==='string'&&UUID.test(v))||p.userId.toLowerCase()===DEMO||typeof p.accessToken!=='string'||p.accessToken.length>4096||!/^[-\w]+\.[-\w]+\.[-\w]+$/.test(p.accessToken)||!isOpaqueHandle(p.refreshToken))throw new WebAuthError(503);
  const expires=Date.parse(p.expiresAt),accessExpires=Date.parse(p.accessExpiresAt),confirmBy=Date.parse(p.confirmBy);
  if(![expires,accessExpires,confirmBy].every(Number.isFinite)||expires<=now||accessExpires<=now||accessExpires>expires||confirmBy>expires)throw new WebAuthError(503);
