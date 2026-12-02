@@ -52,6 +52,15 @@ export function createWebUpstream({apiOrigin,http=fetch,now=Date.now,timeoutMs=1
   if((await call(path,body,undefined,status)).accepted!==true)throw new WebAuthError(503);
  }
  return Object.freeze({
+  async unlinkEmailBegin(pair,clientBinding){
+   if(!isOpaqueHandle(clientBinding))throw new WebAuthError(503);
+   return call('auth/web/unlink/email/begin',{clientBinding},pair.accessToken);
+  },
+  async unlinkEmailComplete(pair,{state,clientBinding,code}){
+   if(![state,clientBinding].every(isOpaqueHandle)||!text(code,4096))throw new WebAuthError(503);
+   const result=await call('auth/web/unlink/email/complete',{state,clientBinding,code},pair.accessToken);
+   if(result.userId!==pair.userId||result.provider!=='EMAIL'||result.requiresLogin!==true)throw new WebAuthError(503);
+  },
   async linkEmailBegin(pair,email,clientBinding){
    if(!text(email,254)||!isOpaqueHandle(clientBinding))throw new WebAuthError(400);
    return call('auth/web/link/email/begin',{email,clientBinding},pair.accessToken);

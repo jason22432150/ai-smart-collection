@@ -6,7 +6,7 @@ import {createWebAuthService} from '../apps/web/server/lib/web-auth-service.mjs'
 const origin='https://web.example.test',api='https://api.example.test';
 const start=Date.parse('2026-01-01T00:00:00Z');
 function fixture(googleClientId=null){
- let now=start,mode='normal',pair,refreshes=0,linkGrant,linkBinding,linkState,mailBinding,mailState,mailEmail;
+ let now=start,mode='normal',pair,refreshes=0,linkGrant,linkBinding,linkState,mailBinding,mailState,mailEmail,unlinkBinding,unlinkState;
  const userId=randomUUID(),family=randomUUID(),calls=[],bookmarkRows=Array.from({length:21},(_,i)=>({id:randomUUID(),originalUrl:'https://example.test/'+i+'?utm_source=fixture',canonicalUrl:'https://example.test/'+i,intent:null,status:'UNREAD',createdAt:new Date(start-i*1000).toISOString()}));
  const deviceRows=[family,...Array.from({length:20},()=>randomUUID())].sort().map(id=>({familyId:id,deviceLabel:id===family?'Web browser':'Test device',createdAt:new Date(start).toISOString(),lastRefreshAt:new Date(start).toISOString(),expiresAt:new Date(start+86400000).toISOString(),current:id===family}));
  const mint=()=>({userId,sessionId:randomUUID(),refreshFamilyId:family,accessToken:'eyJ.fixture.'+newHandle(),refreshToken:newHandle(),expiresAt:new Date(now+86400000).toISOString(),accessExpiresAt:new Date(now+900000).toISOString(),confirmBy:new Date(now+300000).toISOString()});
@@ -49,6 +49,18 @@ function fixture(googleClientId=null){
   if(path==='/api/v1/auth/sessions/revoke'){
    assert.notEqual(body.familyId,family);
    return json({accepted:true,secret:'private'});
+  }
+  if(path==='/api/v1/auth/web/unlink/email/begin'){
+   assert.deepEqual(Object.keys(body),['clientBinding']);unlinkBinding=body.clientBinding;unlinkState=newHandle();
+   const u=new URL('https://accounts.google.com/o/oauth2/v2/auth');
+   u.search=new URLSearchParams({client_id:googleClientId,redirect_uri:origin+'/api/web/security/unlink-email/callback',response_type:'code',scope:'openid email',state:unlinkState,nonce:newHandle(),code_challenge:newHandle(),code_challenge_method:'S256',access_type:'online',prompt:'select_account'});
+   return json({authorizationUrl:u.href,expiresAt:new Date(now+300000).toISOString()});
+  }
+  if(path==='/api/v1/auth/web/unlink/email/complete'){
+   assert.deepEqual(body,{state:unlinkState,clientBinding:unlinkBinding,code:'fixture-code'});
+   if(mode==='securityOffline')throw Error('private failure');
+   if(mode==='securityDenied')return json({},401);
+   return json({userId:mode==='wrongOwner'?randomUUID():userId,provider:'EMAIL',requiresLogin:true});
   }
   if(path==='/api/v1/auth/web/link/email/begin'){
    mailEmail=body.email;mailBinding=body.clientBinding;mailState=newHandle();
@@ -483,4 +495,59 @@ test('Email link cancellation and unconfirmed mail do not create a continuation'
  const retry=await beginMail(f,h);f.service.linkEmailCallback(new Headers({cookie:retry.cookie}),retry.url);
  f.mode='mailOffline';assert.equal((await f.service.linkEmailRequest(headers(retry.h),{})).status,503);
  assert.equal((await f.service.linkEmailActivate(headers(h),{email:'new@example.test',challengeId:newHandle(),verificationToken:newHandle(),password:'new fixture password'})).status,409);
+});
+
+async function beginUnlink(f,h){
+ const result=await f.service.unlinkEmailBegin(headers(h),{});
+ assert.equal(result.status,200);assert.deepEqual(Object.keys(result.body),['authorizationUrl']);
+ assert.match(result.headers['Set-Cookie'],/^__Host-smart_collection_email_unlink=/);
+ const cookie=result.headers['Set-Cookie'].split(';')[0],state=new URL(result.body.authorizationUrl).searchParams.get('state');
+ return {cookie,state,h:{...h,cookie:h.cookie+'; '+cookie},url:'/api/web/security/unlink-email/callback?state='+state+'&code=fixture-code'};
+}
+test('Email unlink requires separate captured callback, exact cookie and CSRF; success discards session',async()=>{
+ const f=fixture('fixture.apps.googleusercontent.com'),h=await login(f),count=f.calls.length;
+ assert.equal((await f.service.unlinkEmailBegin(headers({...h,'x-csrf-token':newHandle()}),{})).status,403);
+ assert.equal((await f.service.unlinkEmailBegin(headers(h),{userId:randomUUID()})).status,400);
+ assert.equal(f.calls.length,count);
+ const unlink=await beginUnlink(f,h);
+ assert.equal((await f.service.unlinkEmailFinish(headers(unlink.h),{})).status,409);
+ assert.equal(f.service.linkEmailCallback(new Headers({cookie:unlink.cookie}),unlink.url).headers.Location,'/?linkEmail=failed');
+ assert.equal(f.service.unlinkEmailCallback(new Headers({cookie:unlink.cookie}),unlink.url+'&state='+unlink.state).headers.Location,'/?unlinkEmail=failed');
+ assert.equal(f.service.unlinkEmailCallback(new Headers({cookie:unlink.cookie}),unlink.url).headers.Location,'/?unlinkEmail=return');
+ assert.equal(f.service.unlinkEmailCallback(new Headers({cookie:unlink.cookie}),unlink.url).headers.Location,'/?unlinkEmail=failed');
+ assert.equal((await f.service.unlinkEmailFinish(headers({...unlink.h,origin:'https://evil.test'}),{})).status,403);
+ const result=await f.service.unlinkEmailFinish(headers(unlink.h),{});
+ assert.deepEqual(result.body,{signedOut:true,remoteConfirmed:true,requiresLogin:true});
+ assert.equal(result.status,200);assert.equal(result.headers['Set-Cookie'].length,2);
+ assert.ok(result.headers['Set-Cookie'].every(v=>v.includes('Max-Age=0')));
+ assert.equal((await f.service.unlinkEmailFinish(headers(unlink.h),{})).status,401);
+ assert.equal(f.calls.filter(v=>v.endsWith('/unlink/email/complete')).length,1);
+});
+test('Email unlink cannot transfer to another session or rotate proof; cancellation preserves login',async()=>{
+ const f=fixture('fixture.apps.googleusercontent.com'),h=await login(f),unlink=await beginUnlink(f,h);
+ f.service.unlinkEmailCallback(new Headers({cookie:unlink.cookie}),unlink.url);
+ const other=await login(f),before=f.calls.length;
+ assert.equal((await f.service.unlinkEmailFinish(headers({...other,cookie:other.cookie+'; '+unlink.cookie}),{})).status,409);
+ assert.equal(f.calls.length,before);
+ const g=fixture('fixture.apps.googleusercontent.com'),gh=await login(g);g.time=start+600000;
+ const pending=await beginUnlink(g,gh);
+ g.service.unlinkEmailCallback(new Headers({cookie:pending.cookie}),pending.url);
+ g.time=start+875000;assert.equal((await g.service.session(headers(gh))).status,200);
+ assert.equal(g.refreshes,1);const count=g.calls.length;
+ assert.equal((await g.service.unlinkEmailFinish(headers(pending.h),{})).status,409);assert.equal(g.calls.length,count);
+ const k=fixture('fixture.apps.googleusercontent.com'),kh=await login(k),cancel=await beginUnlink(k,kh);
+ assert.equal(k.service.unlinkEmailCallback(new Headers({cookie:cancel.cookie}),'/api/web/security/unlink-email/callback?state='+cancel.state+'&error=access_denied').headers.Location,'/?unlinkEmail=return');
+ assert.deepEqual((await k.service.unlinkEmailFinish(headers(cancel.h),{})).body,{cancelled:true});
+ assert.equal((await k.service.session(headers(kh))).status,200);
+});
+test('Email unlink rejected or ambiguous completion invalidates local session without retry',async()=>{
+ for(const mode of ['securityDenied','securityOffline','wrongOwner']){
+  const f=fixture('fixture.apps.googleusercontent.com'),h=await login(f),unlink=await beginUnlink(f,h);
+  f.service.unlinkEmailCallback(new Headers({cookie:unlink.cookie}),unlink.url);
+  f.mode=mode;const result=await f.service.unlinkEmailFinish(headers(unlink.h),{});
+  assert.equal(result.status,mode==='securityDenied'?401:503);
+  assert.deepEqual(result.body,{signedOut:true,remoteConfirmed:false,requiresLogin:true});
+  assert.equal((await f.service.session(headers(h))).status,401);
+  assert.equal(f.calls.filter(v=>v.endsWith('/unlink/email/complete')).length,1);
+ }
 });
