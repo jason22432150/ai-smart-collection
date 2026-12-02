@@ -33,15 +33,15 @@ export function createWebHttpAdapter({env=process.env,makeService=createWebAuthS
   try{
    // The upstream is still integration-only. Explicit opt-in, no fallback.
    if(env.WEB_AUTH_PREVIEW!=='true')return error(404);
-   const google=['googleBegin','googleCallback','googleFinish','unlinkGoogle'].includes(action);
+   const google=['googleBegin','googleCallback','googleFinish','unlinkGoogle','linkGoogleBegin','linkGoogleCallback','linkGoogleFinish'].includes(action);
    if(google&&env.WEB_GOOGLE_PREVIEW!=='true')return error(404);
-   const method=action==='session'||action==='googleCallback'?'GET':'POST';
-   if(!['login','session','logout','inviteRequest','inviteActivate','forgotPassword','resetPassword','googleBegin','googleCallback','googleFinish','listBookmarks','createBookmark','listDevices','revokeDevice','logoutAll','changePassword','unlinkGoogle'].includes(action)||req.method!==method)return error(405);
+   const method=['session','googleCallback','linkGoogleCallback'].includes(action)?'GET':'POST';
+   if(!['login','session','logout','inviteRequest','inviteActivate','forgotPassword','resetPassword','googleBegin','googleCallback','googleFinish','listBookmarks','createBookmark','listDevices','revokeDevice','logoutAll','changePassword','unlinkGoogle','linkGoogleBegin','linkGoogleCallback','linkGoogleFinish'].includes(action)||req.method!==method)return error(405);
    const headers=browserHeaders(req.rawHeaders);
    if(!service)service=makeService({publicOrigin:env.WEB_PUBLIC_ORIGIN,apiOrigin:env.WEB_API_ORIGIN,googleClientId:env.WEB_GOOGLE_PREVIEW==='true'?(env.WEB_GOOGLE_CLIENT_ID??''):null});
    if(method==='GET'){
     if((headers.get('content-length')??'0')!=='0'||headers.has('transfer-encoding'))return error(400);
-    return action==='googleCallback'?await service.googleCallback(headers,req.url):await service.session(headers);
+    return action==='session'?await service.session(headers):await service[action](headers,req.url);
    }
    const body=await readWebJson(req,headers);
    return await service[action](headers,body);

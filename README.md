@@ -376,3 +376,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## AUTH-07f2b1 Web Google 帳號連結後端
 
 [獨立 Google 連結 Profile](docs/architecture/auth-07f2b1-web-google-link-backend.md)：密碼重驗證與固定直接交換端點，Web Callback 和 UI 尚待整合。
+
+## AUTH-07f2b2 Web Google 連結介面
+
+[Web 專用 Google 連結 Callback](docs/architecture/auth-07f2b2-web-google-link-ui.md)：獨立 Cookie、原 Session 綁定、手動完成授權；實際 Google 與 HTTPS 驗收待完成。
