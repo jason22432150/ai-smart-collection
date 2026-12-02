@@ -408,3 +408,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## AUTH-07g3 跨平台一致性驗收
 
 [共用帳號與收藏整合測試](docs/architecture/auth-07g3-cross-platform.md)：Native Auth Client 與 Web BFF 共用真實 TLS API、PostgreSQL、Redis；實機及正式部署仍待驗收。
+
+## AUTH-08a 私人正式部署基礎（尚未啟用）
+
+[正式部署設定預檢與 Web Image](docs/architecture/auth-08a-private-deployment-preflight.md)：獨立正式設定契約與非 root Web Docker image，仍禁止將 Demo／測試登入模式對外公開。

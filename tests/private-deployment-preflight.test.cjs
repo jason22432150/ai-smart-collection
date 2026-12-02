@@ -1,0 +1,32 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {randomBytes,generateKeyPairSync}=require('node:crypto');
+const {readPrivateDeployment}=require('../scripts/private-deployment-preflight.cjs');
+const random=()=>randomBytes(32).toString('base64');
+function fixture(){
+ const key=generateKeyPairSync('ec',{namedCurve:'prime256v1',privateKeyEncoding:{format:'pem',type:'pkcs8'},publicKeyEncoding:{format:'pem',type:'spki'}});
+ return {NODE_ENV:'production',AUTH_MODE:'private',ALLOW_DEMO_AUTH:'false',PRIVATE_API_ORIGIN:'https://api.example.com',PRIVATE_WEB_ORIGIN:'https://collection.example.com',PRIVATE_POSTGRES_PASSWORD:randomBytes(32).toString('hex'),PRIVATE_REDIS_PASSWORD:randomBytes(32).toString('hex'),AUTH_PRIVATE_KEY_B64:Buffer.from(key.privateKey).toString('base64'),AUTH_PRIVATE_RATE_SECRET_B64:random(),AUTH_PRIVATE_MAIL_KEY_B64:random(),AUTH_PRIVATE_SMTP_HOST:'smtp.example.com',AUTH_PRIVATE_SMTP_PORT:'587',AUTH_PRIVATE_SMTP_MODE:'starttls',AUTH_PRIVATE_SMTP_USER:'fixture',AUTH_PRIVATE_SMTP_PASSWORD:'fixture-only-mail-password',AUTH_PRIVATE_SMTP_FROM:'fixture@example.com',AUTH_PRIVATE_GOOGLE:'false'};
+}
+test('private deployment preflight accepts independent production settings and no Google secrets when disabled',()=>{
+ const env=fixture(),c=readPrivateDeployment(env);
+ assert.equal(c.apiOrigin,env.PRIVATE_API_ORIGIN);assert.equal(c.nativeGoogle,null);assert.equal(c.webGoogle,null);
+ assert.equal(c.rateSecret.length,32);assert.equal(c.smtp.mode,'starttls');assert.match(c.publicKey,/BEGIN PUBLIC KEY/);
+});
+test('private preflight rejects mixed demo/preview, missing or malformed secrets, insecure transport, nonpublic origins and cross-service key reuse',()=>{
+ const env=fixture();
+ const variants=[{NODE_ENV:'test'},{AUTH_MODE:'jwt-preview'},{ALLOW_DEMO_AUTH:'true'},{DEMO_BEARER_TOKEN:''},{AUTH_PREVIEW_HTTP:'false'},{WEB_AUTH_PREVIEW:'false'},{PRIVATE_API_ORIGIN:'http://api.example.com'},{PRIVATE_API_ORIGIN:'https://127.0.0.1'},{PRIVATE_API_ORIGIN:'https://api.example.com/path'},{PRIVATE_API_ORIGIN:env.PRIVATE_WEB_ORIGIN},{PRIVATE_REDIS_PASSWORD:env.PRIVATE_POSTGRES_PASSWORD},{AUTH_PRIVATE_RATE_SECRET_B64:env.AUTH_PRIVATE_MAIL_KEY_B64},{AUTH_PRIVATE_RATE_SECRET_B64:Buffer.alloc(32).toString('base64')},{AUTH_PRIVATE_KEY_B64:'not-a-key'},{AUTH_PRIVATE_SMTP_PORT:'25'},{AUTH_PRIVATE_SMTP_MODE:'implicit'},{AUTH_PRIVATE_SMTP_PASSWORD:'REPLACE_PASSWORD'},{AUTH_PRIVATE_SMTP_FROM:'bad@example.com\nBcc: x@example.com'},{AUTH_PRIVATE_WEB_GOOGLE_CLIENT_ID:'unexpected'}];
+ for(const v of variants)assert.throws(()=>readPrivateDeployment({...env,...v}),/invalid_private_configuration:/);
+});
+test('Google profiles require independent credentials and derive fixed HTTPS callbacks',()=>{
+ const e={...fixture(),AUTH_PRIVATE_GOOGLE:'true'};
+ for(const p of ['AUTH_PRIVATE_NATIVE_GOOGLE','AUTH_PRIVATE_WEB_GOOGLE']){
+  e[p+'_CLIENT_ID']=p.toLowerCase()+'.apps.googleusercontent.com';e[p+'_CLIENT_SECRET']=random();e[p+'_STATE_KEY_B64']=random();
+ }
+ const c=readPrivateDeployment(e);
+ assert.equal(c.nativeGoogle.redirectUri,e.PRIVATE_API_ORIGIN+'/api/v1/auth/google/callback');
+ assert.equal(c.webGoogle.redirectUri,e.PRIVATE_WEB_ORIGIN+'/api/web/google/callback');
+ assert.throws(()=>readPrivateDeployment({...e,AUTH_PRIVATE_WEB_GOOGLE_CLIENT_ID:e.AUTH_PRIVATE_NATIVE_GOOGLE_CLIENT_ID}),/isolation/);
+ assert.throws(()=>readPrivateDeployment({...e,AUTH_PRIVATE_WEB_GOOGLE_STATE_KEY_B64:e.AUTH_PRIVATE_NATIVE_GOOGLE_STATE_KEY_B64}),/reused_secret/);
+ assert.throws(()=>readPrivateDeployment({...e,AUTH_PRIVATE_WEB_GOOGLE_CLIENT_SECRET:''}),/invalid_private_configuration/);
+});
