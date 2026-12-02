@@ -10,7 +10,7 @@ function clearMailLink(){linkEmailTarget.value='';emailReturned.value=false;mail
 function clearSecurity(){unlinkEmailReturned.value=false;clearMailLink();linkPassword.value='';linkReturned.value=false;unlinkPassword.value='';devices.value=[];deviceCursor.value=null;devicesLoaded.value=false;currentPassword.value='';newPassword.value='';confirmNewPassword.value='';}
 let pendingSave=null;
 function clearBookmarks(){clearSecurity();bookmarks.value=[];nextCursor.value=null;bookmarkUrl.value='';bookmarkIntent.value='';bookmarkLoaded.value=false;pendingSave=null;}
-let mounted=false,coordinator=null,needsRecheck=false;
+let mounted=false,coordinator=null,needsRecheck=false,needsVisibleRecheck=false;
 async function call(path,body,token=''){
  const send=async()=>{
  const response=await fetch('/api/web/'+path,{
@@ -33,7 +33,7 @@ async function run(task){
  busy.value=true;message.value='';
  try{await task();}
  catch{if(mounted){clearBookmarks();clearEnrollment();profile.value=null;csrf.value='';phase.value='recovery';message.value='目前無法確認登入狀態，請重新檢查。';}}
- finally{if(mounted){busy.value=false;if(needsRecheck){needsRecheck=false;void check();}}}
+ finally{if(mounted){busy.value=false;if(needsRecheck){needsRecheck=false;needsVisibleRecheck=false;void check();}else if(needsVisibleRecheck){needsVisibleRecheck=false;recheckVisible();}}}
 }
 const check=()=>run(async()=>{
  clearBookmarks();phase.value='checking';profile.value=null;csrf.value='';
@@ -49,7 +49,8 @@ function peerChanged(){
  if(busy.value)needsRecheck=true;else void check();
 }
 function recheckVisible(){
- if(!mounted||document.visibilityState!=='visible'||busy.value||phase.value!=='signedIn')return;
+ if(!mounted||document.visibilityState!=='visible'||phase.value!=='signedIn')return;
+ if(busy.value){needsVisibleRecheck=true;return;}
  void run(async()=>{
   const previous=profile.value?.userId,token=csrf.value;
   phase.value='checking';

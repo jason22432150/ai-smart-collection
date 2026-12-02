@@ -91,14 +91,16 @@ export function createWebAuthService({publicOrigin,apiOrigin,http=fetch,now=Date
  async function endSessions(headers,body,allowed,work,validate){
   const handle=authorized('POST',headers);fields(body,allowed);
   if(validate)validate(body);
+  const previous=readGoogleAttempt(headers);
   return vault.operate(handle,async session=>{
+   if(previous)attempts.discard(previous);
    let confirmed=false,status=503;
    try{
     const pair=await current(session);
     await work(pair);confirmed=true;status=200;
    }catch(e){if(e instanceof WebAuthError&&e.status===401)status=401;}
    finally{session.discard();}
-   return response(status,{signedOut:true,remoteConfirmed:confirmed,requiresLogin:true},clearSessionCookie());
+   return response(status,{signedOut:true,remoteConfirmed:confirmed,requiresLogin:true},previous?[clearSessionCookie(),clearGoogleWebAttempt()]:clearSessionCookie());
   });
  }
  return Object.freeze({

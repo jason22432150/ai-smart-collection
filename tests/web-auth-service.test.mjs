@@ -580,3 +580,21 @@ test('simultaneous Email login and Google finish with same attempt cookie reject
  assert.equal(first.status,200);assert.equal(second.status,409);
  assert.equal(f.calls.filter(v=>v.endsWith('/web/google/complete')).length,0);
 });
+
+test('all-session logout and password change discard a pending Google login proof',async()=>{
+ for(const action of ['logoutAll','changePassword'])for(const mode of ['normal','securityOffline']){
+  const f=fixture('fixture.apps.googleusercontent.com');
+  const begun=await f.service.googleBegin(headers(),{}),cookie=begun.headers['Set-Cookie'].split(';')[0],state=new URL(begun.body.authorizationUrl).searchParams.get('state');
+  const h=await login(f),url='/api/web/google/callback?state='+state+'&code=fixture-code';
+  assert.equal(f.service.googleCallback(new Headers({cookie}),url).headers.Location,'/?google=return');
+  const body=action==='logoutAll'?{}:{currentPassword:'old fixture password',newPassword:'new fixture password'};
+  const browserHeaders=headers({...h,cookie:h.cookie+'; '+cookie});
+  f.mode=mode;
+  const result=await f.service[action](browserHeaders,body);
+  assert.equal(result.status,mode==='normal'?200:503);
+  assert.ok(result.headers['Set-Cookie'].every(v=>v.includes('Max-Age=0')));
+  assert.equal(result.headers['Set-Cookie'].length,2);
+  assert.equal((await f.service.googleFinish(headers({cookie}),{})).status,401);
+  assert.equal(f.calls.filter(v=>v.endsWith('/web/google/complete')).length,0);
+ }
+});
