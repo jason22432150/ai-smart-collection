@@ -22,7 +22,7 @@ async function account(label,approved){
 async function login(a,label){
  const pair=await status(await req('auth/login',{email:a.email,password,deviceLabel:label}),200);
  assert.equal(pair.userId,a.userId);
- const [header,payload]=pair.accessToken.split('.').map(v=>JSON.parse(Buffer.from(v,'base64url').toString('utf8')));
+ const [header,payload]=pair.accessToken.split('.').slice(0,2).map(v=>JSON.parse(Buffer.from(v,'base64url').toString('utf8')));
  assert.equal(header.kid,PRIVATE_KID);assert.equal(payload.iss,PRIVATE_ISSUER);assert.equal(payload.aud,PRIVATE_AUDIENCE);
  return pair;
 }
