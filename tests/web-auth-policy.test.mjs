@@ -1,0 +1,73 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {COOKIE_NAME,newHandle,handleKey,configuredOrigin,createWebRequestPolicy,sessionCookie,clearSessionCookie,privateResponseHeaders} from '../apps/web/server/lib/web-auth-policy.mjs';
+import {createWebSessionVault} from '../apps/web/server/lib/web-session-vault.mjs';
+const origin='https://collection.example.test';
+const policy=createWebRequestPolicy(origin);
+const handle=newHandle();
+function headers(extra={}){return new Headers({'x-smart-collection-web':'1',origin,'sec-fetch-site':'same-origin','content-type':'application/json',...extra});}
+const denied=status=>e=>e.status===status;
+test('configured exact HTTPS origin only; no host or proxy derived origin',()=>{
+ assert.equal(configuredOrigin(origin),origin);
+ for(const v of ['http://collection.example.test',origin+'/',origin+'/api',origin+'?x=1','https://u:p@collection.example.test','https://COLLECTION.example.test'])assert.throws(()=>configuredOrigin(v),denied(503));
+ assert.doesNotThrow(()=>policy.verify('POST',headers({'x-forwarded-host':'evil.test',host:'evil.test'})));
+});
+test('browser request boundary rejects cross-site, sibling origin, null origin, forms and bearer',()=>{
+ for(const extra of [{origin:'https://evil.test'},{origin:'https://other.example.test'},{origin:'null'},{'sec-fetch-site':'same-site'},{'content-type':'application/x-www-form-urlencoded'},{'content-type':'text/plain'},{authorization:'Bearer fixture'},{'x-smart-collection-web':'0'}])assert.throws(()=>policy.verify('POST',headers(extra)),denied(403));
+ const missing=headers();missing.delete('origin');assert.throws(()=>policy.verify('POST',missing),denied(403));
+ assert.doesNotThrow(()=>policy.verify('GET',missing));
+ assert.throws(()=>policy.verify('OPTIONS',headers()),denied(403));
+});
+test('host-only HttpOnly secure strict cookie with bounded TTL; duplicate and encoded handles rejected',()=>{
+ const cookie=sessionCookie(handle,86400);
+ assert.equal(cookie,COOKIE_NAME+'='+handle+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=86400');
+ assert.equal(clearSessionCookie(),COOKIE_NAME+'=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0');
+ assert.equal(policy.readHandle(headers({cookie:'other=abc; '+COOKIE_NAME+'='+handle})),handle);
+ assert.equal(policy.readHandle(headers({cookie:'other=abc'})),null);
+ for(const value of [COOKIE_NAME+'='+handle+'; '+COOKIE_NAME+'='+handle,COOKIE_NAME+'=%61',COOKIE_NAME+'=bad',COOKIE_NAME+' ='+handle])assert.throws(()=>policy.readHandle(headers({cookie:value})),denied(401));
+ assert.throws(()=>sessionCookie(handle,86401),denied(503));
+ assert.equal(privateResponseHeaders['Cache-Control'],'no-store');
+});
+test('authenticated POST requires cookie and bound CSRF token, not a different session or process',()=>{
+ const cookie=COOKIE_NAME+'='+handle,csrf=policy.csrfFor(handle);
+ const options={authenticated:true,handle};
+ assert.doesNotThrow(()=>policy.verify('POST',headers({cookie,'x-csrf-token':csrf}),options));
+ for(const invalid of [undefined,policy.csrfFor(newHandle()),createWebRequestPolicy(origin).csrfFor(handle)])assert.throws(()=>policy.verify('POST',headers({cookie,...(invalid?{'x-csrf-token':invalid}:{})}),options),denied(403));
+ assert.throws(()=>policy.verify('POST',headers({cookie:COOKIE_NAME+'='+newHandle(),'x-csrf-token':csrf}),options),denied(401));
+ assert.doesNotThrow(()=>policy.verify('GET',headers({cookie}),options));
+ assert.notEqual(handleKey(handle),handle);
+});
+const start=Date.parse('2026-01-01T00:00:00Z');
+const pair=(overrides={})=>({userId:randomUUID(),sessionId:randomUUID(),refreshFamilyId:randomUUID(),accessToken:'eyJ.fixture.sig',refreshToken:newHandle(),expiresAt:new Date(start+172800000).toISOString(),accessExpiresAt:new Date(start+900000).toISOString(),confirmBy:new Date(start+300000).toISOString(),...overrides});
+test('vault issues opaque unique handles; exposes no API credentials in issue response',async()=>{
+ const vault=createWebSessionVault({now:()=>start});
+ const p=pair(),a=vault.issue(p),b=vault.issue(p);
+ assert.notEqual(a.handle,b.handle);assert.deepEqual(Object.keys(a).sort(),['handle','maxAge']);assert.equal(a.maxAge,86400);
+ assert.equal(await vault.operate(a.handle,s=>s.pair.userId),p.userId);
+ await assert.rejects(vault.operate(newHandle(),()=>assert.fail()),denied(401));
+ assert.throws(()=>vault.issue(pair({userId:'00000000-0000-4000-8000-000000000001'})),denied(503));
+});
+test('serialized refresh and logout: no stale access after discard',async()=>{
+ const vault=createWebSessionVault({now:()=>start});
+ const p=pair(),h=vault.issue(p).handle,next=pair({userId:p.userId,refreshFamilyId:p.refreshFamilyId});
+ let enter,release;const entered=new Promise(r=>{enter=r;}),gate=new Promise(r=>{release=r;});
+ const rotate=vault.operate(h,async s=>{enter();await gate;s.replace(next);});
+ await entered;
+ const following=vault.operate(h,s=>s.pair.sessionId),logout=vault.discard(h),late=assert.rejects(vault.operate(h,()=>assert.fail()),denied(401));
+ release();await rotate;assert.equal(await following,next.sessionId);await logout;await late;
+});
+test('invalid rotation discards handle and old operation capabilities expire',async()=>{
+ const vault=createWebSessionVault({now:()=>start}),p=pair(),h=vault.issue(p).handle;
+ const stale=await vault.operate(h,s=>s);
+ assert.throws(()=>stale.discard(),denied(401));
+ await assert.rejects(vault.operate(h,s=>s.replace(pair())),denied(503));
+ await assert.rejects(vault.operate(h,()=>assert.fail()),denied(401));
+});
+test('absolute expiry and capacity fail closed; process restart has no old sessions',async()=>{
+ let now=start;const vault=createWebSessionVault({now:()=>now,maxSessions:1}),p=pair(),h=vault.issue(p).handle;
+ assert.throws(()=>vault.issue(pair()),denied(503));
+ await assert.rejects(createWebSessionVault({now:()=>now}).operate(h,()=>assert.fail()),denied(401));
+ now=start+86400001;await assert.rejects(vault.operate(h,()=>assert.fail()),denied(401));
+ assert.ok(vault.issue(pair({accessExpiresAt:new Date(now+900000).toISOString()})).handle);
+});
