@@ -356,3 +356,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## AUTH-07d2 Web Google 後端 Profile
 
 [獨立 Web OAuth 預覽](docs/architecture/auth-07d2-web-google-backend.md)：獨立設定、固定 BFF API 及 Native/Profile 隔離，尚未開放 Web Callback。
+
+## AUTH-07d3 Web Google 登入預覽
+
+[Web Google Callback 與 BFF](docs/architecture/auth-07d3-web-google-ui.md)：兩段式同源登入完成、獨立暫存 Cookie；真實 Google/HTTPS 驗收尚未完成。

@@ -5,7 +5,7 @@ import {newHandle,COOKIE_NAME} from '../apps/web/server/lib/web-auth-policy.mjs'
 import {createWebAuthService} from '../apps/web/server/lib/web-auth-service.mjs';
 const origin='https://web.example.test',api='https://api.example.test';
 const start=Date.parse('2026-01-01T00:00:00Z');
-function fixture(){
+function fixture(googleClientId=null){
  let now=start,mode='normal',pair,refreshes=0;
  const userId=randomUUID(),family=randomUUID(),calls=[];
  const mint=()=>({userId,sessionId:randomUUID(),refreshFamilyId:family,accessToken:'eyJ.fixture.'+newHandle(),refreshToken:newHandle(),expiresAt:new Date(now+86400000).toISOString(),accessExpiresAt:new Date(now+900000).toISOString(),confirmBy:new Date(now+300000).toISOString()});
@@ -22,6 +22,11 @@ function fixture(){
    if(mode==='mailOffline')throw Error('private mail diagnostic');
    if(path.endsWith('/activate'))return json({userId,email:body.email,requiresVerification:false,secret:'private'});
    return json({accepted:true,secret:'private'},path.endsWith('/request')||path.endsWith('/forgot')?202:200);
+  }
+  if(path==='/api/v1/auth/web/google/begin'){
+   assert.ok(googleClientId);const u=new URL('https://accounts.google.com/o/oauth2/v2/auth');
+   u.search=new URLSearchParams({client_id:googleClientId,redirect_uri:origin+'/api/web/google/callback',response_type:'code',scope:'openid email',state:newHandle(),nonce:newHandle(),code_challenge:newHandle(),code_challenge_method:'S256',access_type:'online'});
+   return json({authorizationUrl:u.href,expiresAt:new Date(now+300000).toISOString()});
   }
   if(path==='/api/v1/auth/login'){
    assert.deepEqual(body,{email:'a@example.test',password:'fixture password',deviceLabel:'Web browser'});
@@ -45,7 +50,7 @@ function fixture(){
   }
   assert.fail('unexpected endpoint');
  };
- const service=createWebAuthService({publicOrigin:origin,apiOrigin:api,http,now:()=>now});
+ const service=createWebAuthService({publicOrigin:origin,apiOrigin:api,http,now:()=>now,googleClientId});
  return {service,calls,get pair(){return pair;},get refreshes(){return refreshes;},set time(v){now=v;},set mode(v){mode=v;}};
 }
 function headers(extra={}){return new Headers({'x-smart-collection-web':'1',origin,'sec-fetch-site':'same-origin','content-type':'application/json',...extra});}
@@ -145,4 +150,66 @@ test('mail acceptance is generic, rejected proof and unavailable backend never e
  assert.equal(rejected.status,401);assert.doesNotMatch(JSON.stringify(rejected),/private proof detail/);
  f.mode='mailOffline';const failed=await f.service.forgotPassword(headers(),{email:'a@example.test'});
  assert.equal(failed.status,503);assert.doesNotMatch(JSON.stringify(failed),/private mail diagnostic/);
+});
+
+test('Google callback captures only, same-origin finish confirms account and consumes once',async()=>{
+ const googleOrigin='https://web.example.test',clientId='fixture.apps.googleusercontent.com',state=newHandle(),invite=newHandle();
+ const calls=[],p={userId:randomUUID(),sessionId:randomUUID(),refreshFamilyId:randomUUID(),accessToken:'eyJ.fixture.sig',refreshToken:newHandle(),expiresAt:new Date(start+86400000).toISOString(),accessExpiresAt:new Date(start+900000).toISOString(),confirmBy:new Date(start+300000).toISOString()};
+ let binding;
+ const auth=new URL('https://accounts.google.com/o/oauth2/v2/auth');
+ auth.search=new URLSearchParams({client_id:clientId,redirect_uri:googleOrigin+'/api/web/google/callback',response_type:'code',scope:'openid email',state,nonce:newHandle(),code_challenge:newHandle(),code_challenge_method:'S256',access_type:'online'});
+ const json=v=>new Response(JSON.stringify(v),{headers:{'Content-Type':'application/json'}});
+ const service=createWebAuthService({publicOrigin:googleOrigin,apiOrigin:api,googleClientId:clientId,now:()=>start,http:async(url,opts)=>{
+  const path=url.slice(api.length);calls.push(path);
+  const body=opts.body&&JSON.parse(opts.body);
+  if(path.endsWith('/begin')){binding=body.clientBinding;return json({authorizationUrl:auth.href,expiresAt:new Date(start+300000).toISOString()});}
+  if(path.endsWith('/complete')){assert.deepEqual(body,{state,clientBinding:binding,code:'provider-code',invitationToken:invite});return json(p);}
+  assert.equal(path,'/api/v1/me');assert.equal(opts.headers.Authorization,'Bearer '+p.accessToken);
+  return json({data:{userId:p.userId,username:'fixture',email:null,providers:['GOOGLE']}});
+ }});
+ const started=await service.googleBegin(headers(),{invitationToken:invite});
+ assert.equal(started.status,200);
+ const cookie=started.headers['Set-Cookie'].split(';')[0];assert.match(started.headers['Set-Cookie'],/SameSite=Lax/);
+ assert.deepEqual(started.body,{authorizationUrl:auth.href});
+ assert.ok(!JSON.stringify(started).includes(binding));assert.ok(!JSON.stringify(started).includes(invite));
+ const url='/api/web/google/callback?state='+state+'&code=provider-code';
+ const before=await service.googleFinish(headers({cookie}),{});
+ assert.equal(before.status,401);
+ assert.equal(service.googleCallback(new Headers(),url).headers.Location,'/?google=failed');
+ assert.equal(service.googleCallback(new Headers({cookie}),url+'&state='+state).headers.Location,'/?google=failed');
+ const cb=service.googleCallback(new Headers({cookie,'sec-fetch-site':'cross-site'}),url);
+ assert.equal(cb.status,303);assert.equal(cb.headers.Location,'/?google=return');assert.equal(cb.headers['Set-Cookie'],undefined);
+ assert.equal(service.googleCallback(new Headers({cookie}),url).headers.Location,'/?google=failed');
+ assert.equal(calls.length,1);
+ assert.equal((await service.googleFinish(headers({cookie,origin:'https://evil.test'}),{})).status,403);
+ const result=await service.googleFinish(headers({cookie}),{});
+ assert.equal(result.status,200);assert.equal(result.body.profile.userId,p.userId);
+ assert.equal(result.headers['Set-Cookie'].length,2);
+ assert.match(result.headers['Set-Cookie'][0],/SameSite=Strict/);assert.match(result.headers['Set-Cookie'][1],/Max-Age=0/);
+ assert.ok(!JSON.stringify(result).includes(p.refreshToken));assert.ok(!JSON.stringify(result).includes(p.accessToken));
+ assert.equal((await service.googleFinish(headers({cookie}),{})).status,401);
+ assert.deepEqual(calls,['/api/v1/auth/web/google/begin','/api/v1/auth/web/google/complete','/api/v1/me']);
+});
+test('Google pending callback cannot replace an existing Web login at finish',async()=>{
+ const f=fixture('fixture.apps.googleusercontent.com');
+ const started=await f.service.googleBegin(headers(),{});assert.equal(started.status,200);
+ const cookie=started.headers['Set-Cookie'].split(';')[0],state=new URL(started.body.authorizationUrl).searchParams.get('state');
+ const h=await login(f);
+ const cb=f.service.googleCallback(new Headers({cookie}),'/api/web/google/callback?state='+state+'&code=fixture-code');
+ assert.equal(cb.headers.Location,'/?google=return');
+ const count=f.calls.length;
+ const finish=await f.service.googleFinish(headers({cookie:h.cookie+'; '+cookie}),{});
+ assert.equal(finish.status,409);assert.equal(finish.headers['Set-Cookie'],undefined);assert.equal(f.calls.length,count);
+ const still=await f.service.session(headers(h));assert.equal(still.status,200);assert.equal(still.body.profile.userId,f.pair.userId);
+});
+test('cancelled Google callback is consumed once without provider exchange',async()=>{
+ const f=fixture('fixture.apps.googleusercontent.com');
+ const started=await f.service.googleBegin(headers(),{});assert.equal(started.status,200);
+ const cookie=started.headers['Set-Cookie'].split(';')[0],state=new URL(started.body.authorizationUrl).searchParams.get('state');
+ const cb=f.service.googleCallback(new Headers({cookie}),'/api/web/google/callback?state='+state+'&error=access_denied');
+ assert.equal(cb.headers.Location,'/?google=return');
+ const result=await f.service.googleFinish(headers({cookie}),{});
+ assert.equal(result.status,401);assert.match(result.headers['Set-Cookie'],/Max-Age=0/);
+ assert.equal((await f.service.googleFinish(headers({cookie}),{})).status,401);
+ assert.deepEqual(f.calls,['/api/v1/auth/web/google/begin']);
 });

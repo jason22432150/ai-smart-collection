@@ -48,6 +48,14 @@ export function createWebUpstream({apiOrigin,http=fetch,now=Date.now,timeoutMs=1
   if((await call(path,body,undefined,status)).accepted!==true)throw new WebAuthError(503);
  }
  return Object.freeze({
+  async googleBegin(clientBinding){
+   if(!isOpaqueHandle(clientBinding))throw new WebAuthError(400);
+   return call('auth/web/google/begin',{clientBinding});
+  },
+  async googleComplete({state,clientBinding,code,invitationToken}){
+   if(!isOpaqueHandle(state)||!isOpaqueHandle(clientBinding)||!text(code,4096)||(invitationToken!==undefined&&!isOpaqueHandle(invitationToken)))throw new WebAuthError(400);
+   return validatedPair(await call('auth/web/google/complete',{state,clientBinding,code,...(invitationToken===undefined?{}:{invitationToken})}),now());
+  },
   async inviteRequest({email,invitationToken}){
    if(!text(email,254)||!isOpaqueHandle(invitationToken))throw new WebAuthError(400);
    await accepted('auth/invite/email/request',{email,invitationToken},202);
