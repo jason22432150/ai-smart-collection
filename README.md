@@ -404,3 +404,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## AUTH-07g2 HTTPS 瀏覽器驗收
 
 [Chromium 整合測試](docs/architecture/auth-07g2-web-browser-integration.md)：既有 CI 增加真實瀏覽器、TLS Cookie、分頁同步及模擬 OAuth 導航驗收。
+
+## AUTH-07g3 跨平台一致性驗收
+
+[共用帳號與收藏整合測試](docs/architecture/auth-07g3-cross-platform.md)：Native Auth Client 與 Web BFF 共用真實 TLS API、PostgreSQL、Redis；實機及正式部署仍待驗收。
