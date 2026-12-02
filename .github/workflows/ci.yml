@@ -192,6 +192,14 @@ jobs:
           export AUTH_TEST_TLS_KEY_B64="$(base64 -w0 "$d/key.pem")"
           export AUTH_TEST_TLS_CERT_B64="$(base64 -w0 "$d/cert.pem")"
           docker compose --env-file .env -f infra/compose.yaml exec -T -e AUTH_TEST_TLS_KEY_B64 -e AUTH_TEST_TLS_CERT_B64 api sh -c 'd="$(mktemp -d)"; trap "rm -rf \"$d\"" EXIT; printf "%s" "$AUTH_TEST_TLS_CERT_B64" | base64 -d > "$d/cert.pem"; NODE_EXTRA_CA_CERTS="$d/cert.pem" node -' < tests/auth-email-link-http.integration.cjs
+      - name: AUTH-07g3 real native and Web clients against shared TLS API
+        run: |
+          d="$(mktemp -d)"
+          trap 'rm -rf "$d"' EXIT
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 -keyout "$d/key.pem" -out "$d/cert.pem" 2>/dev/null
+          export AUTH_TEST_TLS_KEY_B64="$(base64 -w0 "$d/key.pem")"
+          export AUTH_TEST_TLS_CERT_B64="$(base64 -w0 "$d/cert.pem")"
+          tar -cf - apps/web/server/lib apps/mobile/src/auth-client.ts apps/mobile/src/share-utils.ts tests/auth-cross-platform.integration.cjs | docker compose --env-file .env -f infra/compose.yaml exec -T -e AUTH_TEST_TLS_KEY_B64 -e AUTH_TEST_TLS_CERT_B64 api sh -ec 'd="$(mktemp -d)"; trap "rm -rf \"$d\"" EXIT; tar -xf - -C "$d"; printf "%s" "$AUTH_TEST_TLS_KEY_B64" | base64 -d > "$d/key.pem"; printf "%s" "$AUTH_TEST_TLS_CERT_B64" | base64 -d > "$d/cert.pem"; AUTH_CROSS_PLATFORM_DIR="$d" NODE_EXTRA_CA_CERTS="$d/cert.pem" node --experimental-strip-types - < "$d/tests/auth-cross-platform.integration.cjs"'
       - name: Reuse volume, rerun migration, verify retained API data
         env:
           DEMO_BEARER_TOKEN: ci_local_test_only_bearer_token_0123456789
