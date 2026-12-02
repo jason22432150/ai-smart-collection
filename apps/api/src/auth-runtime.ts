@@ -1,7 +1,7 @@
 import {Injectable,OnModuleInit,OnModuleDestroy,NotFoundException} from '@nestjs/common';
 import {DbService} from './db.service';
 import {readAuthMode,PREVIEW_ISSUER,PREVIEW_AUDIENCE,PREVIEW_KID} from './auth-mode';
-import {readGooglePreview,createGooglePreview} from './auth-google-preview';
+import {readGooglePreview,readWebGooglePreview,createGooglePreview} from './auth-google-preview';
 import {readResetPreview,ResetPreview} from './auth-reset-preview';
 import {readMailPreview} from './auth-mail-preview';
 const {createEmailReauthService}=require('./auth-reauth.cjs');
@@ -68,11 +68,14 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
  private googleLinkService:GoogleLink|null=null;
  private reauth:Reauth|null=null;
  private googleService:ReturnType<typeof createGooglePreview>|null=null;
+ private webGoogleService:ReturnType<typeof createGooglePreview>|null=null;
+ private webGoogleTokens:Tokens|null=null;
  constructor(private readonly db:DbService){}
  async onModuleInit(){
   const mail=readMailPreview(process.env,this.mode.kind==='jwt-preview'&&this.mode.http);
   const resetKey=readResetPreview(process.env,mail!==null);
   const googleConfig=readGooglePreview(process.env,this.mode.kind==='jwt-preview'&&this.mode.http);
+  const webGoogleConfig=readWebGooglePreview(process.env,this.mode.kind==='jwt-preview'&&this.mode.http,googleConfig);
   if(this.mode.kind==='demo')return;
   const m=this.mode;
   if(m.http){
@@ -82,6 +85,10 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
   try{
    if(googleConfig)this.googleService=createGooglePreview(this.db.pool,this.limiter,googleConfig);
    this.tokens=createAccessTokenService({pool:this.db.pool,limiter:this.limiter,issuer:PREVIEW_ISSUER,audience:PREVIEW_AUDIENCE,activeKid:PREVIEW_KID,privateKey:m.privateKey,publicKeys:{[PREVIEW_KID]:m.publicKey},oidcProviders:this.googleService?{GOOGLE:this.googleService}:null});
+   if(webGoogleConfig){
+    this.webGoogleService=createGooglePreview(this.db.pool,this.limiter,webGoogleConfig);
+    this.webGoogleTokens=createAccessTokenService({pool:this.db.pool,limiter:this.limiter,issuer:PREVIEW_ISSUER,audience:PREVIEW_AUDIENCE,activeKid:PREVIEW_KID,privateKey:m.privateKey,publicKeys:{[PREVIEW_KID]:m.publicKey},oidcProviders:{GOOGLE:this.webGoogleService}});
+   }
    if(googleConfig?.relay){
     this.unlinkProvider=createGooglePreview(this.db.pool,this.limiter,googleConfig,'UNLINK_EMAIL');
     this.unlinkService=createUnlinkService({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens,google:this.unlinkProvider});
@@ -103,6 +110,8 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
  get recoveryEnabled(){return this.httpEnabled&&this.recovery!==null;}
  resetPreview(){if(!this.recoveryEnabled||!this.recovery)throw new NotFoundException();return this.recovery;}
  get googleEnabled(){return this.httpEnabled&&this.googleService!==null;}
+ get webGoogleEnabled(){return this.httpEnabled&&this.webGoogleService!==null&&this.webGoogleTokens!==null;}
+ webGoogle(){if(!this.webGoogleEnabled||!this.webGoogleService||!this.webGoogleTokens)throw new NotFoundException();return {provider:this.webGoogleService,tokens:this.webGoogleTokens};}
  get googleRelayEnabled(){return this.googleEnabled&&this.googleService?.relay===true;}
  google(){if(!this.googleEnabled||!this.googleService)throw new NotFoundException();return this.googleService;}
  get googleLinkEnabled(){return this.googleRelayEnabled&&this.googleLinkService!==null&&this.reauth!==null&&this.googleLinkProvider!==null;}

@@ -352,3 +352,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## AUTH-07c Web 私人邀請及密碼重設
 
 [私人邀請／密碼重設預覽](docs/architecture/auth-07c-web-enrollment.md)：固定 BFF 路由、受邀啟用及郵件重設介面；正式部署與實際瀏覽器驗收待完成。
+
+## AUTH-07d2 Web Google 後端 Profile
+
+[獨立 Web OAuth 預覽](docs/architecture/auth-07d2-web-google-backend.md)：獨立設定、固定 BFF API 及 Native/Profile 隔離，尚未開放 Web Callback。
