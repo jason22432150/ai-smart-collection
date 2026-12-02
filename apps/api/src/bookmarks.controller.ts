@@ -9,12 +9,19 @@ const bookmarkColumns = 'id, original_url AS "originalUrl", canonical_url AS "ca
 export class BookmarksController {
  constructor(private readonly auth: AuthContext) {}
  @Get()
- async list(@Req() req:AuthRequest,@Query('limit') rawLimit?: string) {
+ async list(@Req() req:AuthRequest,@Query('limit') rawLimit?: string,@Query('after') after?:string) {
   const requested=Number(rawLimit??50);
-  if(!Number.isInteger(requested)||requested<1||requested>100)throw new BadRequestException('limit must be 1..100');
+  if((rawLimit!==undefined&&typeof rawLimit!=='string')||!Number.isInteger(requested)||requested<1||requested>100)throw new BadRequestException('limit must be 1..100');
+  if(after!==undefined&&(typeof after!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(after)))throw new BadRequestException('invalid cursor');
   return this.auth.withOwner(req,async(client,owner)=>{
-   const result=await client.query('SELECT '+bookmarkColumns+' FROM bookmarks WHERE owner_id=$1 ORDER BY created_at DESC,id DESC LIMIT $2',[owner,requested]);
-   return {data:result.rows};
+   if(after!==undefined){
+    const anchor=await client.query('SELECT id FROM bookmarks WHERE owner_id=$1 AND id=$2',[owner,after]);
+    if(anchor.rowCount!==1)throw new BadRequestException('invalid cursor');
+   }
+   // Compare the exact database timestamp, not its millisecond JS serialization.
+   const result=await client.query('SELECT '+bookmarkColumns+' FROM bookmarks WHERE owner_id=$1'+(after===undefined?'':' AND (created_at,id)<(SELECT created_at,id FROM bookmarks WHERE owner_id=$1 AND id=$3)')+' ORDER BY created_at DESC,id DESC LIMIT $2',after===undefined?[owner,requested+1]:[owner,requested+1,after]);
+   const data=result.rows.slice(0,requested);
+   return {data,nextCursor:result.rows.length>requested?data[data.length-1].id:null};
   });
  }
  @Post()

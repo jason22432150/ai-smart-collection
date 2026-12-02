@@ -122,7 +122,8 @@
       "BookmarkList": {
         "type": "object",
         "required": [
-          "data"
+          "data",
+          "nextCursor"
         ],
         "properties": {
           "data": {
@@ -130,6 +131,14 @@
             "items": {
               "$ref": "#/components/schemas/Bookmark"
             }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Last returned bookmark ID if more rows exist; null at end."
           }
         }
       },
@@ -874,6 +883,16 @@
               "maximum": 100,
               "default": 50
             }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "Last returned bookmark UUID from the same authenticated owner; exclusive descending (created_at,id) cursor.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         ],
         "responses": {
@@ -888,7 +907,7 @@
             }
           },
           "400": {
-            "description": "Invalid limit",
+            "description": "Invalid limit or unknown/foreign/malformed cursor",
             "content": {
               "application/json": {
                 "schema": {

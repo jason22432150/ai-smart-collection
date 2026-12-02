@@ -7,6 +7,8 @@ assert.deepEqual(api.paths['/health'].get.security,[]);
 const get=api.paths['/api/v1/bookmarks'].get;
 const post=api.paths['/api/v1/bookmarks'].post;
 assert.ok(get.responses['200']&&get.responses['401']);
+assert.equal(get.parameters.find(p=>p.name==='after').schema.format,'uuid');
+assert.ok(api.components.schemas.BookmarkList.required.includes('nextCursor'));
 assert.ok(post.responses['201']&&post.responses['400']&&post.responses['401']&&post.responses['409']);
 const req=api.components.schemas.CreateBookmark;
 assert.deepEqual(req.required,['url']);
