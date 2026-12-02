@@ -312,3 +312,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-06c3 Mobile 帳號收藏介面
 
 [本機收藏介面](docs/architecture/auth-06c3-account-collection-ui.md)：登入後本機列表、手動保存與同步、原始網址跳轉；尚未下載其他裝置收藏或接入正式分享。
+
+## AUTH-06c4 帳號專屬系統分享
+
+[系統分享保存](docs/architecture/auth-06c4-account-share.md)：明確確認帳號後寫入本機佇列，不自動同步；真機驗收待完成。

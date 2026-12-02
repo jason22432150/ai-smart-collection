@@ -1,26 +1,14 @@
 import {useEffect,useRef,useState} from 'react';
-import {Linking,Platform,Pressable,ScrollView,StyleSheet,Text,TextInput,View} from 'react-native';
+import {Linking,Pressable,ScrollView,StyleSheet,Text,TextInput,View} from 'react-native';
 import {getRandomBytesAsync} from 'expo-crypto';
-import {AuthClientError,createAuthClient,createSessionManager,launchGoogleBrowser} from './auth-client';
+import {AuthClientError,launchGoogleBrowser} from './auth-client';
 import type {DevicePage,DeviceSession,SessionView} from './auth-client';
-import {nativeCredentialStore} from './auth-secure-store';
 import {authPreviewOrigin} from './auth-preview';
-import {createNativeAccountCollection} from './account-collection';
+import {getRuntime,runtime} from './auth-runtime';
 import AccountCollectionPanel from './account-collection-panel';
 import {sameAccountSession} from './account-view';
 type Mode='login'|'invite'|'forgot'|'reset'|'google';
 type Stage='checking'|'anonymous'|'signedIn'|'recovery';
-type Runtime={client:ReturnType<typeof createAuthClient>;manager:ReturnType<typeof createSessionManager>;collection:ReturnType<typeof createNativeAccountCollection>};
-let runtime:Runtime|undefined;
-function getRuntime():Runtime{
- if(Platform.OS!=='ios'&&Platform.OS!=='android')throw new AuthClientError('configuration');
- if(!runtime){
-  const client=createAuthClient(authPreviewOrigin);
-  const manager=createSessionManager(client,nativeCredentialStore);
-  runtime={client,manager,collection:createNativeAccountCollection(manager)};
- }
- return runtime;
-}
 function safeError(e:unknown){
  if(e instanceof AuthClientError){
   if(e.kind==='pending')return 'Google 尚未完成授權，請完成瀏覽器操作後再試。';

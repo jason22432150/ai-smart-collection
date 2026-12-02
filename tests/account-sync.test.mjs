@@ -91,3 +91,17 @@ test('mismatched store scope is rejected before local access or upload',async()=
   await assert.rejects(wrong.sync(s),/account_scope_mismatch/);assert.equal(f.calls.length,0);
  }finally{f.close();}
 });
+
+test('share batch is scoped to the exact confirmed session and persists offline without upload',async()=>{
+ const f=fixture();try{
+  const s=await f.manager.signIn('a@example.test','password');f.time=start+910000;
+  await f.collection.queueMany(s,['https://example.org/share-a','https://example.org/share-b','https://example.org/share-a']);
+  assert.equal((await f.collection.list(s)).length,2);assert.equal(f.calls.length,0);assert.equal(f.refreshCount,0);
+  await f.manager.logout();f.owner=b;const other=await f.manager.signIn('b@example.test','password');
+  await assert.rejects(f.collection.queueMany(s,['https://example.org/old']),/signed_out/);
+  assert.equal((await f.collection.list(other)).length,0);
+  await assert.rejects(f.collection.queueMany(other,[]),/invalid_share_count/);
+  await assert.rejects(f.collection.queueMany(other,Array(21).fill('https://example.org/a')),/invalid_share_count/);
+  assert.equal(f.calls.length,0);
+ }finally{f.close();}
+});

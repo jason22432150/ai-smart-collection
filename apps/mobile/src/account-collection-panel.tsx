@@ -1,4 +1,5 @@
-import {useEffect,useRef,useState} from 'react';
+import {useCallback,useRef,useState} from 'react';
+import {useFocusEffect} from 'expo-router';
 import {Linking,Pressable,StyleSheet,Text,TextInput,View} from 'react-native';
 import type {SessionView,createSessionManager} from './auth-client';
 import type {AccountBookmark} from './account-store';
@@ -33,10 +34,10 @@ export default function AccountCollectionPanel({session,manager,collection,busy,
    else if(mounted.current&&!sameAccountSession(session,manager.snapshot()))onRecovery();
   }finally{if(mounted.current&&gate.accepts(ticket,session,manager.snapshot()))setLoading(false);}
  }
- useEffect(()=>{
+ useFocusEffect(useCallback(()=>{
   mounted.current=true;void reload();
   return()=>{mounted.current=false;gate.cancel();};
- },[session.userId,session.sessionId,manager,collection]);
+ },[session.userId,session.sessionId,manager,collection]));
  function failed(){
   if(!mounted.current)return;
   if(!active()){gate.cancel();setItems([]);setUrl('');onRecovery();}
