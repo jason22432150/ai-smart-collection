@@ -1,0 +1,96 @@
+name: ai-smart-collection-private
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: smart_collection
+      POSTGRES_USER: smart_collection
+      POSTGRES_PASSWORD: ${PRIVATE_POSTGRES_PASSWORD:?Set PRIVATE_POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ../apps/api/db/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U smart_collection -d smart_collection"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [backend]
+  migrate:
+    image: postgres:17-alpine
+    environment:
+      PGPASSWORD: ${PRIVATE_POSTGRES_PASSWORD:?Set PRIVATE_POSTGRES_PASSWORD}
+    volumes:
+      - ../apps/api/db/002_bookmark_requests.sql:/migrations/002_bookmark_requests.sql:ro
+      - ../apps/api/db/003_auth_identity.sql:/migrations/003_auth_identity.sql:ro
+      - ../apps/api/db/004_email_verification_target.sql:/migrations/004_email_verification_target.sql:ro
+      - ../apps/api/db/005_auth_mail_requests.sql:/migrations/005_auth_mail_requests.sql:ro
+      - ../apps/api/db/006_auth_security_events.sql:/migrations/006_auth_security_events.sql:ro
+      - ../apps/api/db/007_auth_retention_indexes.sql:/migrations/007_auth_retention_indexes.sql:ro
+      - ../apps/api/db/008_auth_session_delivery.sql:/migrations/008_auth_session_delivery.sql:ro
+      - ../apps/api/db/009_auth_oidc_attempts.sql:/migrations/009_auth_oidc_attempts.sql:ro
+      - ../apps/api/db/010_auth_oidc_login_events.sql:/migrations/010_auth_oidc_login_events.sql:ro
+      - ../apps/api/db/011_auth_invitations.sql:/migrations/011_auth_invitations.sql:ro
+      - ../apps/api/db/012_auth_invitation_email_challenges.sql:/migrations/012_auth_invitation_email_challenges.sql:ro
+      - ../apps/api/db/013_auth_admission.sql:/migrations/013_auth_admission.sql:ro
+      - ../apps/api/db/014_auth_reauth_grants.sql:/migrations/014_auth_reauth_grants.sql:ro
+      - ../apps/api/db/015_auth_google_link_events.sql:/migrations/015_auth_google_link_events.sql:ro
+      - ../apps/api/db/016_auth_email_link.sql:/migrations/016_auth_email_link.sql:ro
+      - ../apps/api/db/017_auth_unlink_events.sql:/migrations/017_auth_unlink_events.sql:ro
+      - ../apps/api/db/018_auth_ephemeral_indexes.sql:/migrations/018_auth_ephemeral_indexes.sql:ro
+      - ../apps/api/db/019_bookmark_ownership.sql:/migrations/019_bookmark_ownership.sql:ro
+      - ../apps/api/db/020_auth_oidc_callback.sql:/migrations/020_auth_oidc_callback.sql:ro
+      - ../apps/api/db/021_auth_password_change_event.sql:/migrations/021_auth_password_change_event.sql:ro
+    entrypoint: ["/bin/sh", "-ec"]
+    command: ["psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/002_bookmark_requests.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/003_auth_identity.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/004_email_verification_target.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/005_auth_mail_requests.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/006_auth_security_events.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/007_auth_retention_indexes.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/008_auth_session_delivery.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/009_auth_oidc_attempts.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/010_auth_oidc_login_events.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/011_auth_invitations.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/012_auth_invitation_email_challenges.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/013_auth_admission.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/014_auth_reauth_grants.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/015_auth_google_link_events.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/016_auth_email_link.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/017_auth_unlink_events.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/018_auth_ephemeral_indexes.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/019_bookmark_ownership.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/020_auth_oidc_callback.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/021_auth_password_change_event.sql"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [backend]
+  redis:
+    image: redis:7-alpine
+    user: redis
+    environment:
+      PRIVATE_REDIS_PASSWORD: ${PRIVATE_REDIS_PASSWORD:?Set PRIVATE_REDIS_PASSWORD}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        umask 077
+        case "$$PRIVATE_REDIS_PASSWORD" in *[!0-9a-f]*) exit 1;; esac
+        test "$${#PRIVATE_REDIS_PASSWORD}" -eq 64
+        printf 'user default off\nuser collection on >%s ~auth:rl:{private-http}:* +ping +hello +client|setinfo +client|setname +eval +get +pttl +incr +pexpire\n' "$$PRIVATE_REDIS_PASSWORD" > /tmp/collection.acl
+        exec redis-server --aclfile /tmp/collection.acl --appendonly yes --maxmemory-policy noeviction
+    volumes: ["redis_data:/data"]
+    tmpfs: ["/tmp:mode=1777"]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$$PRIVATE_REDIS_PASSWORD redis-cli --user collection ping | grep -qx PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [backend]
+  api:
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+    env_file:
+      - ${PRIVATE_ENV_FILE:-../.env.private}
+    environment:
+      PORT: 3000
+      DATABASE_URL: postgres://smart_collection:${PRIVATE_POSTGRES_PASSWORD:?Set PRIVATE_POSTGRES_PASSWORD}@postgres:5432/smart_collection
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(async r=>{if(!r.ok||(await r.json()).mode!=='private')process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [backend]
+networks:
+  backend:
+    driver: bridge
+    internal: true
+volumes:
+  postgres_data:
+  redis_data:
