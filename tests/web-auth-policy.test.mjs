@@ -71,3 +71,30 @@ test('absolute expiry and capacity fail closed; process restart has no old sessi
  now=start+86400001;await assert.rejects(vault.operate(h,()=>assert.fail()),denied(401));
  assert.ok(vault.issue(pair({accessExpiresAt:new Date(now+900000).toISOString()})).handle);
 });
+
+import {createGoogleWebAttempts,validateGoogleAuthorization,webGoogleRedirect,clearGoogleWebAttempt} from '../apps/web/server/lib/web-google-attempt.mjs';
+test('Web Google profile requires exact HTTPS Web callback, fixed provider and S256',()=>{
+ const publicOrigin='https://web.example.test',clientId='fixture.apps.googleusercontent.com';
+ const u=new URL('https://accounts.google.com/o/oauth2/v2/auth');
+ u.search=new URLSearchParams({client_id:clientId,redirect_uri:webGoogleRedirect(publicOrigin),response_type:'code',scope:'openid email',state:newHandle(),nonce:newHandle(),code_challenge:newHandle(),code_challenge_method:'S256',access_type:'online'});
+ assert.equal(validateGoogleAuthorization(u.href,{publicOrigin,clientId}).state,u.searchParams.get('state'));
+ for(const [key,value] of [['redirect_uri','https://api.example.test/api/v1/auth/google/callback'],['code_challenge_method','plain'],['client_id','other.apps.googleusercontent.com']]){
+  const bad=new URL(u);bad.searchParams.set(key,value);assert.throws(()=>validateGoogleAuthorization(bad.href,{publicOrigin,clientId}),e=>e.status===503);
+ }
+ const duplicate=new URL(u);duplicate.searchParams.append('state',newHandle());assert.throws(()=>validateGoogleAuthorization(duplicate.href,{publicOrigin,clientId}));
+});
+test('Web Google attempt is browser-bound, bounded, expires and consumes once',()=>{
+ let now=1000;const store=createGoogleWebAttempts({now:()=>now,maxAttempts:1});
+ const state=newHandle(),clientBinding=newHandle(),invitationToken=newHandle();
+ const input={state,clientBinding,invitationToken,expiresAt:now+300000};
+ const a=store.issue(input);
+ assert.match(a.cookie,/Secure; HttpOnly; SameSite=Lax/);
+ assert.throws(()=>store.issue(input),e=>e.status===503);
+ assert.throws(()=>store.consume(newHandle(),state),e=>e.status===401);
+ assert.throws(()=>store.consume(a.handle,newHandle()),e=>e.status===401);
+ assert.equal(store.consume(a.handle,state).clientBinding,clientBinding);
+ assert.throws(()=>store.consume(a.handle,state),e=>e.status===401);
+ const b=store.issue(input);now+=300001;
+ assert.throws(()=>store.consume(b.handle,state),e=>e.status===401);
+ assert.match(clearGoogleWebAttempt(),/Max-Age=0/);
+});
