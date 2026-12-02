@@ -8,6 +8,6 @@ async function bootstrap(){
  const app=await NestFactory.create(AppModule,{logger:['error','warn','log']});
  app.setGlobalPrefix('api/v1',{exclude:['health']});
  app.enableShutdownHooks();
- await app.listen(Number(process.env.PORT??3000),mode.kind==='jwt-preview'?'127.0.0.1':'0.0.0.0');
+ await app.listen(Number(process.env.PORT??3000),mode.kind==='demo'?'0.0.0.0':'127.0.0.1');
 }
 bootstrap().catch(()=>{console.error('api_startup_failed');process.exitCode=1;});

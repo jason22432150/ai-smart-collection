@@ -4,9 +4,23 @@ export const DEMO_OWNER='00000000-0000-4000-8000-000000000001';
 export const PREVIEW_ISSUER='urn:smart-collection:acl-preview';
 export const PREVIEW_AUDIENCE='smart-collection-api';
 export const PREVIEW_KID='preview';
-export type AuthMode={kind:'demo';token:string}|({kind:'jwt-preview';privateKey:string;publicKey:string}&({http:false}|{http:true;redisUrl:string;rateSecret:Buffer}));
+export const PRIVATE_ISSUER='urn:smart-collection:private';
+export const PRIVATE_AUDIENCE='smart-collection-private-api';
+export const PRIVATE_KID='private-v1';
+type PrivateGoogle={clientId:string;clientSecret:string;secret:Buffer;redirectUri:string};
+type PrivateConfig={apiOrigin:string;webOrigin:string;postgresPassword:string;redisPassword:string;privateKey:string;publicKey:string;rateSecret:Buffer;mailKey:Buffer;smtp:{host:string;port:number;mode:'implicit'|'starttls';user:string;password:string;from:string};nativeGoogle:PrivateGoogle|null;webGoogle:PrivateGoogle|null};
+const {readPrivateDeployment}=require('./auth-private-config.cjs') as {readPrivateDeployment:(env:NodeJS.ProcessEnv)=>PrivateConfig};
+export type PrivateAuthMode={kind:'private';http:true;redisUrl:string;rateSecret:Buffer;privateKey:string;publicKey:string;config:PrivateConfig};
+export type AuthMode=PrivateAuthMode|{kind:'demo';token:string}|({kind:'jwt-preview';privateKey:string;publicKey:string}&({http:false}|{http:true;redisUrl:string;rateSecret:Buffer}));
 export function readAuthMode(env:NodeJS.ProcessEnv):AuthMode {
  const mode=env.AUTH_MODE??'demo';
+ if(mode==='private'){
+  const config=readPrivateDeployment(env);
+  const expectedDatabase='postgres://smart_collection:'+config.postgresPassword+'@postgres:5432/smart_collection';
+  if(env.DATABASE_URL!==expectedDatabase)throw Error('invalid_private_database_configuration');
+  return {kind:'private',http:true,redisUrl:'redis://collection:'+config.redisPassword+'@redis:6379',rateSecret:config.rateSecret,privateKey:config.privateKey,publicKey:config.publicKey,config};
+ }
+ if(Object.keys(env).some(k=>k.startsWith('AUTH_PRIVATE_')||k.startsWith('PRIVATE_')))throw Error('ambiguous_private_configuration');
  if(mode==='demo'){
   assertDemoMode(env);
   const token=env.DEMO_BEARER_TOKEN;

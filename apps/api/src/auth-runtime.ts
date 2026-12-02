@@ -1,6 +1,6 @@
 import {Injectable,OnModuleInit,OnModuleDestroy,NotFoundException} from '@nestjs/common';
 import {DbService} from './db.service';
-import {readAuthMode,PREVIEW_ISSUER,PREVIEW_AUDIENCE,PREVIEW_KID} from './auth-mode';
+import {readAuthMode,PREVIEW_ISSUER,PREVIEW_AUDIENCE,PREVIEW_KID,PRIVATE_ISSUER,PRIVATE_AUDIENCE,PRIVATE_KID} from './auth-mode';
 import {readGooglePreview,readWebGooglePreview,createGooglePreview} from './auth-google-preview';
 import {readResetPreview,ResetPreview} from './auth-reset-preview';
 import {readMailPreview} from './auth-mail-preview';
@@ -76,19 +76,21 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
  private webEmailLinkService:EmailLink|null=null;
  constructor(private readonly db:DbService){}
  async onModuleInit(){
-  const mail=readMailPreview(process.env,this.mode.kind==='jwt-preview'&&this.mode.http);
-  const resetKey=readResetPreview(process.env,mail!==null);
-  const googleConfig=readGooglePreview(process.env,this.mode.kind==='jwt-preview'&&this.mode.http);
-  const webGoogleConfig=readWebGooglePreview(process.env,this.mode.kind==='jwt-preview'&&this.mode.http,googleConfig);
+  const production=this.mode.kind==='private'?this.mode.config:null;
+  const mail=production?production.smtp:readMailPreview(process.env,this.mode.kind==='jwt-preview'&&this.mode.http);
+  const resetKey=production?production.mailKey:readResetPreview(process.env,mail!==null);
+  const googleConfig=production?(production.nativeGoogle?{...production.nativeGoogle,relay:true,privateMode:true as const}:null):readGooglePreview(process.env,this.mode.kind==='jwt-preview'&&this.mode.http);
+  const webGoogleConfig=production?(production.webGoogle?{...production.webGoogle,relay:false,web:true as const,privateMode:true as const}:null):readWebGooglePreview(process.env,this.mode.kind==='jwt-preview'&&this.mode.http,googleConfig);
   if(this.mode.kind==='demo')return;
   const m=this.mode;
+  const issuer=production?PRIVATE_ISSUER:PREVIEW_ISSUER,audience=production?PRIVATE_AUDIENCE:PREVIEW_AUDIENCE,kid=production?PRIVATE_KID:PREVIEW_KID;
   if(m.http){
-   try{this.limiter=await connectAuthRedis({url:m.redisUrl,secret:m.rateSecret,namespace:'preview-http',allowPlaintext:true});}
+   try{this.limiter=await connectAuthRedis({url:m.redisUrl,secret:m.rateSecret,namespace:production?'private-http':'preview-http',allowPlaintext:true});}
    catch{throw Error('auth_preview_redis_unavailable');}
   }
   try{
    if(googleConfig)this.googleService=createGooglePreview(this.db.pool,this.limiter,googleConfig);
-   this.tokens=createAccessTokenService({pool:this.db.pool,limiter:this.limiter,issuer:PREVIEW_ISSUER,audience:PREVIEW_AUDIENCE,activeKid:PREVIEW_KID,privateKey:m.privateKey,publicKeys:{[PREVIEW_KID]:m.publicKey},oidcProviders:this.googleService?{GOOGLE:this.googleService}:null});
+   this.tokens=createAccessTokenService({pool:this.db.pool,limiter:this.limiter,issuer,audience,activeKid:kid,privateKey:m.privateKey,publicKeys:{[kid]:m.publicKey},oidcProviders:this.googleService?{GOOGLE:this.googleService}:null});
    if(webGoogleConfig){
     const webLinkProvider=createGooglePreview(this.db.pool,this.limiter,webGoogleConfig,'LINK_GOOGLE');
     this.webGoogleReauth=createEmailReauthService({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens});
@@ -96,7 +98,7 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
     const webUnlinkProvider=createGooglePreview(this.db.pool,this.limiter,webGoogleConfig,'UNLINK_EMAIL');
     this.webUnlinkService=createUnlinkService({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens,google:webUnlinkProvider});
     this.webGoogleService=createGooglePreview(this.db.pool,this.limiter,webGoogleConfig);
-    this.webGoogleTokens=createAccessTokenService({pool:this.db.pool,limiter:this.limiter,issuer:PREVIEW_ISSUER,audience:PREVIEW_AUDIENCE,activeKid:PREVIEW_KID,privateKey:m.privateKey,publicKeys:{[PREVIEW_KID]:m.publicKey},oidcProviders:{GOOGLE:this.webGoogleService}});
+    this.webGoogleTokens=createAccessTokenService({pool:this.db.pool,limiter:this.limiter,issuer,audience,activeKid:kid,privateKey:m.privateKey,publicKeys:{[kid]:m.publicKey},oidcProviders:{GOOGLE:this.webGoogleService}});
    }
    if(googleConfig?.relay){
     this.unlinkProvider=createGooglePreview(this.db.pool,this.limiter,googleConfig,'UNLINK_EMAIL');
@@ -113,7 +115,7 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
    this.ready=true;
   }catch{await this.recovery?.stop();this.limiter.close?.();throw Error('auth_preview_initialization_failed');}
  }
- get httpEnabled(){return this.mode.kind==='jwt-preview'&&this.mode.http&&this.ready;}
+ get httpEnabled(){return this.mode.kind!=='demo'&&this.mode.http&&this.ready;}
  get invitationEnabled(){return this.httpEnabled&&this.invites!==null;}
  invitation(){if(!this.invitationEnabled||!this.invites)throw new NotFoundException();return this.invites;}
  get recoveryEnabled(){return this.httpEnabled&&this.recovery!==null;}

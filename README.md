@@ -412,3 +412,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## AUTH-08a 私人正式部署基礎（尚未啟用）
 
 [正式部署設定預檢與 Web Image](docs/architecture/auth-08a-private-deployment-preflight.md)：獨立正式設定契約與非 root Web Docker image，仍禁止將 Demo／測試登入模式對外公開。
+
+## AUTH-08b 正式 API Runtime（僅 loopback）
+
+[獨立 private 模式](docs/architecture/auth-08b-private-runtime.md)：正式 JWT／OAuth／Redis 命名空間、共享設定驗證與拒絕降級；尚未接上正式 Web／Gateway，禁止直接公開部署。

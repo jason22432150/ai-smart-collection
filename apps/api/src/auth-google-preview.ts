@@ -2,7 +2,7 @@ import type {Pool} from 'pg';
 const {createOidcAttemptService}=require('./auth-oidc-attempt.cjs');
 const {createGoogleOidcService}=require('./auth-google-oidc.cjs');
 type Limiter={check:(action:string,input:{clientIp:string;subject:string})=>Promise<{allowed:boolean}>};
-type Config={clientId:string;clientSecret:string;redirectUri:string;secret:Buffer;relay:boolean;web?:true};
+type Config={clientId:string;clientSecret:string;redirectUri:string;secret:Buffer;relay:boolean;web?:true;privateMode?:true};
 const names=['CLIENT_ID','CLIENT_SECRET','REDIRECT_URI','STATE_KEY_B64','RELAY'];
 export function readGooglePreview(env:NodeJS.ProcessEnv,httpEnabled:boolean):Config|null{
  const flag=env.AUTH_PREVIEW_GOOGLE;
@@ -42,7 +42,8 @@ export function createGooglePreview(pool:Pool,limiter:Limiter,config:Config,purp
  const {clientId,clientSecret,secret,relay}=config;
  if(config.web?(relay||!['LOGIN','LINK_GOOGLE','LINK_EMAIL','UNLINK_EMAIL'].includes(purpose)):(purpose!=='LOGIN'&&!relay))throw Error('link_requires_relay');
  const redirectUri=purpose==='LOGIN'?config.redirectUri:config.web?new URL(purpose==='UNLINK_EMAIL'?'/api/web/security/unlink-email/callback':purpose==='LINK_EMAIL'?'/api/web/security/link-email/callback':'/api/web/security/link-google/callback',config.redirectUri).href:new URL(purpose==='UNLINK_EMAIL'?'/api/v1/auth/unlink/email/callback':purpose==='LINK_GOOGLE'?'/api/v1/auth/link/google/callback':'/api/v1/auth/link/email/callback',config.redirectUri).href;
- const profileId=config.web?(purpose==='LOGIN'?'web-preview-login':purpose==='UNLINK_EMAIL'?'web-preview-unlink-email':purpose==='LINK_EMAIL'?'web-preview-link-email':'web-preview-link-google'):purpose==='UNLINK_EMAIL'?'native-preview-unlink-email':purpose==='LINK_EMAIL'?'native-preview-link-email':purpose==='LINK_GOOGLE'?'native-preview-link-google':relay?'native-preview-relay':'native-preview-login';
+ const previewProfileId=config.web?(purpose==='LOGIN'?'web-preview-login':purpose==='UNLINK_EMAIL'?'web-preview-unlink-email':purpose==='LINK_EMAIL'?'web-preview-link-email':'web-preview-link-google'):purpose==='UNLINK_EMAIL'?'native-preview-unlink-email':purpose==='LINK_EMAIL'?'native-preview-link-email':purpose==='LINK_GOOGLE'?'native-preview-link-google':relay?'native-preview-relay':'native-preview-login';
+ const profileId=config.privateMode?previewProfileId.replace('-preview-','-private-'):previewProfileId;
  const attempts=createOidcAttemptService({pool,limiter,secret,profiles:[{id:profileId,provider:'GOOGLE',purpose,clientId,redirectUri,relay}]});
  const service=createGoogleOidcService({attempts,profileId,clientId,clientSecret,redirectUri,purpose,relay}) as {
   purpose:'LOGIN'|'LINK_GOOGLE'|'LINK_EMAIL'|'UNLINK_EMAIL';
