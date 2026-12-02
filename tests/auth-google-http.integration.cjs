@@ -18,7 +18,7 @@ const clientId='ci-http.apps.googleusercontent.com',clientSecret='ci-only-google
 let redirectUri='https://example.test/google/callback';
 const env={NODE_ENV:'test',AUTH_MODE:'jwt-preview',ALLOW_DEMO_AUTH:'false',AUTH_PREVIEW_PRIVATE_KEY_B64:Buffer.from(key.privateKey).toString('base64'),AUTH_PREVIEW_HTTP:'true',AUTH_PREVIEW_REDIS_URL:'redis://redis:6379',AUTH_PREVIEW_RATE_SECRET_B64:randomBytes(32).toString('base64')};
 const googleEnv={AUTH_PREVIEW_GOOGLE:'true',AUTH_PREVIEW_GOOGLE_CLIENT_ID:clientId,AUTH_PREVIEW_GOOGLE_CLIENT_SECRET:clientSecret,AUTH_PREVIEW_GOOGLE_REDIRECT_URI:redirectUri,AUTH_PREVIEW_GOOGLE_STATE_KEY_B64:randomBytes(32).toString('base64')};
-const webClientId='ci-web.apps.googleusercontent.com',webSecret='ci-only-web-google-secret',webUri='https://web.example.test/api/web/google/callback';
+const webClientId='ci-web.apps.googleusercontent.com',webSecret='ci-only-web-google-secret',webUri='https://web.example.test/api/web/google/callback',webLinkUri='https://web.example.test/api/web/security/link-google/callback';
 const webEnv={AUTH_PREVIEW_WEB_GOOGLE:'true',AUTH_PREVIEW_WEB_GOOGLE_CLIENT_ID:webClientId,AUTH_PREVIEW_WEB_GOOGLE_CLIENT_SECRET:webSecret,AUTH_PREVIEW_WEB_GOOGLE_REDIRECT_URI:webUri,AUTH_PREVIEW_WEB_GOOGLE_STATE_KEY_B64:randomBytes(32).toString('base64')};
 const originalFetch=globalThis.fetch,codes=new Map();
 let app,origin,calls=0;
@@ -55,8 +55,8 @@ async function main(){
   if(url==='https://www.googleapis.com/oauth2/v3/certs')return new Response(JSON.stringify({keys:[{...rsa.publicKey.export({format:'jwk'}),kid:'ci-http',alg:'RS256',use:'sig'}]}),{headers:{'content-type':'application/json'}});
   if(url!=='https://oauth2.googleapis.com/token')throw Error('unexpected outbound request');
   calls++;assert.equal(options.redirect,'error');const form=new URLSearchParams(options.body);
-  const web=form.get('redirect_uri')===webUri;
-  assert.equal(form.get('client_secret'),web?webSecret:clientSecret);assert.equal(form.get('client_id'),web?webClientId:clientId);assert.ok([webUri,redirectUri,new URL('/api/v1/auth/link/google/callback',redirectUri).href].includes(form.get('redirect_uri')));
+  const web=[webUri,webLinkUri].includes(form.get('redirect_uri'));
+  assert.equal(form.get('client_secret'),web?webSecret:clientSecret);assert.equal(form.get('client_id'),web?webClientId:clientId);assert.ok([webUri,webLinkUri,redirectUri,new URL('/api/v1/auth/link/google/callback',redirectUri).href].includes(form.get('redirect_uri')));
   const proof=codes.get(form.get('code'));codes.delete(form.get('code'));
   if(!proof)return new Response('{}',{status:400});
   assert.equal(form.get('redirect_uri'),proof.attempt.redirectUri??redirectUri);
@@ -221,6 +221,39 @@ async function main(){
  assert.equal((await requestCallback({state:oldGoogle.state,code:oldGoogle.code})).status,200);
  await status(await req('auth/google/complete',{state:oldGoogle.state,clientBinding:oldGoogle.clientBinding}),401);
  assert.equal((await pool.query("SELECT id FROM auth_security_events WHERE user_id=$1 AND event_type='GOOGLE_UNLINKED'",[a.userId])).rowCount,1);
+ // Dedicated Web direct-code link, after successful native link and Web unlink.
+ await status(await req('auth/web/link/google/reauth',{password},retained.accessToken),404);
+ await stop();await start(false,true);
+ await status(await req('auth/link/google/reauth',{password},retained.accessToken),404);
+ await status(await req('auth/web/link/google/reauth',{password}),401);
+ await status(await req('auth/web/link/google/reauth',{password},retained.accessToken,{Origin:'https://web.example.test'}),403);
+ await status(await req('auth/web/link/google/reauth',{password:'wrong password long enough'},retained.accessToken),401);
+ const webGrant=await status(await req('auth/web/link/google/reauth',{password},retained.accessToken),200);
+ const webBinding=randomBytes(32).toString('base64url'),webLinkBody={grant:webGrant.grant,clientBinding:webBinding};
+ const webLink=await status(await req('auth/web/link/google/begin',webLinkBody,retained.accessToken),200);
+ const webLinkUrl=new URL(webLink.authorizationUrl);
+ assert.equal(webLinkUrl.searchParams.get('redirect_uri'),webLinkUri);
+ assert.equal(webLinkUrl.searchParams.get('client_id'),webClientId);
+ assert.equal(webLinkUrl.searchParams.get('prompt'),'select_account');
+ assert.ok(!webLink.authorizationUrl.includes(webGrant.grant));
+ const webLinkAttempt={state:webLinkUrl.searchParams.get('state'),nonce:webLinkUrl.searchParams.get('nonce'),challenge:webLinkUrl.searchParams.get('code_challenge'),clientBinding:webBinding,redirectUri:webLinkUri};
+ states.push(hash(webLinkAttempt.state));
+ const webLinkCode=callback(webLinkAttempt,prefix+'-web-linked');
+ const webComplete={...webLinkBody,state:webLinkCode.state,code:webLinkCode.code};
+ const beforeWebLink=calls;
+ await status(await req('auth/web/link/google/complete',{...webComplete,clientBinding:randomBytes(32).toString('base64url')},retained.accessToken),401);
+ await status(await req('auth/web/link/google/complete',{...webComplete,userId:relayed.userId},retained.accessToken),400);
+ await status(await req('auth/web/google/complete',webLinkCode),401);
+ assert.equal(calls,beforeWebLink);
+ const linkedWeb=await status(await req('auth/web/link/google/complete',webComplete,retained.accessToken),200);
+ assert.deepEqual(linkedWeb,{userId:a.userId,provider:'GOOGLE',requiresLogin:true});
+ await status(await req('me',undefined,retained.accessToken),401);
+ const webRelogin=await status(await req('auth/login',{email,password}),200);
+ await status(await req('auth/web/link/google/complete',webComplete,webRelogin.accessToken),401);
+ assert.equal(webRelogin.userId,a.userId);
+ assert.deepEqual((await status(await req('me',undefined,webRelogin.accessToken),200)).data.providers,['EMAIL','GOOGLE']);
+ assert.equal((await (await req('bookmarks',undefined,webRelogin.accessToken)).json()).data[0].id,savedId);
+ console.log('AUTH-07f2b1 PASS: isolated Web direct Google link, retained password grant, profile/binding/replay isolation and preserved owner.');
  console.log('AUTH-06a3a/b/06a4b1/b3 PASS: Google login, encrypted callback and explicit Google linking with retained Email proof.');
 }
 (async()=>{try{await main();}catch(e){console.error('AUTH-06a3a/b/06a4b1/b3 FAIL:',e.name,e.message);process.exitCode=1;}finally{

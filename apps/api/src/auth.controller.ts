@@ -133,6 +133,27 @@ export class AuthController {
   const deviceLabel=b.deviceLabel===undefined?undefined:field(b.deviceLabel,120);
   return safe(()=>this.runtime.http().tokens.loginOidc('GOOGLE',{code,state,clientBinding,invitationToken,clientIp:ip(req)},{deviceLabel}));
  }
+ @Post('web/link/google/reauth')
+ @HttpCode(200)
+ @AuthHttpRoute('web-google-link')
+ async webReauthGoogle(@Req() req:AuthRequest,@Body() raw:unknown){
+  const b=bodyFields(raw,['password']);
+  return safe(()=>this.runtime.webGoogleLink().reauth.issueLinkGoogle({password:field(b.password,512),accessToken:req.headers.authorization!.slice(7),clientIp:ip(req)}));
+ }
+ @Post('web/link/google/begin')
+ @HttpCode(200)
+ @AuthHttpRoute('web-google-link')
+ async webBeginLinkGoogle(@Req() req:AuthRequest,@Body() raw:unknown){
+  const b=bodyFields(raw,['grant','clientBinding']);
+  return safe(()=>this.runtime.webGoogleLink().link.begin({grant:field(b.grant,43),clientBinding:field(b.clientBinding,43),accessToken:req.headers.authorization!.slice(7),clientIp:ip(req)}));
+ }
+ @Post('web/link/google/complete')
+ @HttpCode(200)
+ @AuthHttpRoute('web-google-link')
+ async webCompleteLinkGoogle(@Req() req:AuthRequest,@Body() raw:unknown){
+  const b=bodyFields(raw,['grant','clientBinding','state','code']);
+  return safe(()=>this.runtime.webGoogleLink().link.complete({grant:field(b.grant,43),clientBinding:field(b.clientBinding,43),state:field(b.state,43),code:field(b.code,4096),accessToken:req.headers.authorization!.slice(7),clientIp:ip(req)}));
+ }
  @Post('link/google/reauth')
  @HttpCode(200)
  @AuthHttpRoute('google-link')

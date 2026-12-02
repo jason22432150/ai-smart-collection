@@ -372,3 +372,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## AUTH-07f2a Web 解除 Google 連結
 
 [保留 Email 密碼驗證](docs/architecture/auth-07f2a-web-unlink-google.md)：獨立 Web 端點與 Session 撤銷；其餘 OAuth 連結流程待開發。
+
+## AUTH-07f2b1 Web Google 帳號連結後端
+
+[獨立 Google 連結 Profile](docs/architecture/auth-07f2b1-web-google-link-backend.md)：密碼重驗證與固定直接交換端點，Web Callback 和 UI 尚待整合。
