@@ -89,6 +89,12 @@ export function createWebAuthService({publicOrigin,apiOrigin,http=fetch,now=Date
   });
  }
  return Object.freeze({
+  unlinkGoogle:(headers,body)=>safe(async()=>{
+   requireGoogle();
+   return endSessions(headers,body,['password'],pair=>upstream.unlinkGoogle(pair,body.password),input=>{
+    if(typeof input.password!=='string'||!input.password.length||input.password.length>512||input.password.includes('\0'))throw new WebAuthError(400);
+   });
+  }),
   listDevices:(headers,body)=>safe(()=>collection(headers,body,['after'],pair=>upstream.listDevices(pair,body.after===undefined?null:body.after))),
   revokeDevice:(headers,body)=>safe(()=>collection(headers,body,['familyId'],pair=>upstream.revokeDevice(pair,body.familyId))),
   logoutAll:(headers,body)=>safe(()=>endSessions(headers,body,[],pair=>upstream.logoutAll(pair))),

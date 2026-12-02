@@ -9,9 +9,9 @@ class UnlinkRejectedError extends Error{constructor(){super('unlink_rejected');t
 class UnlinkUnavailableError extends Error{constructor(){super('unlink_unavailable');this.name='UnlinkUnavailableError';}}
 const uuid=t=>typeof t==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(t);
 const validToken=t=>typeof t==='string'&&/^[A-Za-z0-9_-]{43}$/.test(t)&&Buffer.from(t,'base64url').toString('base64url')===t;
-function createUnlinkService({pool,accessTokens,google,limiter}={}){
- if(!pool||typeof pool.connect!=='function'||typeof pool.query!=='function'||typeof accessTokens?.verify!=='function'||google?.purpose!=='UNLINK_EMAIL'||typeof google.begin!=='function'||typeof google.complete!=='function'||typeof limiter?.check!=='function')throw TypeError('invalid_unlink_configuration');
- const verify=accessTokens.verify.bind(accessTokens),beginGoogle=google.begin.bind(google),completeGoogle=google.complete.bind(google);
+function createUnlinkService({pool,accessTokens,google,limiter,passwordOnly=false}={}){
+ if(!pool||typeof pool.connect!=='function'||typeof pool.query!=='function'||typeof accessTokens?.verify!=='function'||typeof passwordOnly!=='boolean'||(passwordOnly?google!==undefined:(google?.purpose!=='UNLINK_EMAIL'||typeof google.begin!=='function'||typeof google.complete!=='function'))||typeof limiter?.check!=='function')throw TypeError('invalid_unlink_configuration');
+ const verify=accessTokens.verify.bind(accessTokens),beginGoogle=passwordOnly?null:google.begin.bind(google),completeGoogle=passwordOnly?null:google.complete.bind(google);
  async function actor(token){
   let p;try{p=await verify(token);}catch(e){if(e instanceof InvalidAccessTokenError)throw new UnlinkRejectedError();throw new UnlinkUnavailableError();}
   if(!uuid(p?.userId)||!uuid(p?.sessionId))throw new UnlinkRejectedError();return p;
@@ -77,11 +77,13 @@ function createUnlinkService({pool,accessTokens,google,limiter}={}){
  }
  function providerError(e){if(e instanceof OidcAttemptPendingError)throw e;if(e instanceof OidcAttemptRejectedError||e instanceof GoogleOidcRejectedError)throw new UnlinkRejectedError();throw new UnlinkUnavailableError();}
  async function beginUnlinkEmail(input){
+  if(!beginGoogle)throw new UnlinkRejectedError();
   const p=await prepare(input,'unlinkEmailBegin'),clientBinding=binding(p,input);
   await tx(c=>lockActor(c,p));
   try{return await beginGoogle({clientBinding,clientIp:input.clientIp});}catch(e){providerError(e);}
  }
  async function completeUnlinkEmail(input){
+  if(!completeGoogle)throw new UnlinkRejectedError();
   const p=await prepare(input,'unlinkEmailComplete'),clientBinding=binding(p,input);
   let verified;try{verified=await completeGoogle({state:input.state,code:input.code,clientBinding,clientIp:input.clientIp});}catch(e){providerError(e);}
   if(verified?.provider!=='GOOGLE'||typeof verified.subject!=='string'||verified.subject.length<1||verified.subject.length>255)throw new UnlinkRejectedError();
@@ -93,6 +95,6 @@ function createUnlinkService({pool,accessTokens,google,limiter}={}){
    return finish(c,p,current,'EMAIL');
   });
  }
- return Object.freeze({unlinkGoogle,beginUnlinkEmail,completeUnlinkEmail});
+ return Object.freeze(passwordOnly?{unlinkGoogle}:{unlinkGoogle,beginUnlinkEmail,completeUnlinkEmail});
 }
 module.exports={createUnlinkService,UnlinkRejectedError,UnlinkUnavailableError};

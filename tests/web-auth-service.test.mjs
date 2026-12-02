@@ -50,6 +50,12 @@ function fixture(googleClientId=null){
    assert.notEqual(body.familyId,family);
    return json({accepted:true,secret:'private'});
   }
+  if(path==='/api/v1/auth/web/unlink/google'){
+   assert.deepEqual(body,{password:'fixture password'});
+   if(mode==='securityOffline')throw Error('private security diagnostic');
+   if(mode==='securityDenied')return json({},401);
+   return json({userId:mode==='wrongOwner'?randomUUID():userId,provider:'GOOGLE',requiresLogin:true});
+  }
   if(path==='/api/v1/auth/logout-all'||path==='/api/v1/auth/password/change'){
    if(mode==='securityOffline')throw Error('private security diagnostic');
    if(mode==='securityDenied')return json({secret:'private'},401);
@@ -312,4 +318,23 @@ test('invalid password input never dispatches or clears a live session',async()=
  assert.equal((await f.service.changePassword(headers(h),{currentPassword:'same',newPassword:'same'})).status,400);
  assert.equal(f.calls.length,count);
  assert.equal((await f.service.session(headers(h))).status,200);
+});
+
+test('Web Google unlink requires retained password and CSRF, confirms exact owner and ends local session',async()=>{
+ for(const mode of ['normal','securityDenied','securityOffline','wrongOwner']){
+  const f=fixture('fixture.apps.googleusercontent.com'),h=await login(f),body={password:'fixture password'},count=f.calls.length;
+  assert.equal((await f.service.unlinkGoogle(headers({...h,'x-csrf-token':newHandle()}),body)).status,403);
+  assert.equal((await f.service.unlinkGoogle(headers(h),{password:''})).status,400);
+  assert.equal((await f.service.unlinkGoogle(headers(h),{...body,userId:randomUUID()})).status,400);
+  assert.equal(f.calls.length,count);
+  f.mode=mode;
+  const result=await f.service.unlinkGoogle(headers(h),body);
+  assert.equal(result.status,mode==='normal'?200:mode==='securityDenied'?401:503);
+  assert.deepEqual(result.body,{signedOut:true,remoteConfirmed:mode==='normal',requiresLogin:true});
+  assert.match(result.headers['Set-Cookie'],/Max-Age=0/);
+  assert.equal((await f.service.session(headers(h))).status,401);
+ }
+ const off=fixture(),h=await login(off),count=off.calls.length;
+ assert.equal((await off.service.unlinkGoogle(headers(h),{password:'fixture password'})).status,503);
+ assert.equal(off.calls.length,count);
 });

@@ -4,8 +4,8 @@ const mode=ref('login'),invite=ref(''),proof=ref(''),username=ref(''),confirmPas
 function clearEnrollment(){invite.value='';proof.value='';username.value='';password.value='';confirmPassword.value='';}
 function chooseMode(next){if(busy.value)return;clearEnrollment();message.value='';mode.value=next;}
 const bookmarks=ref([]),nextCursor=ref(null),bookmarkUrl=ref(''),bookmarkIntent=ref(''),bookmarkLoaded=ref(false);
-const devices=ref([]),deviceCursor=ref(null),devicesLoaded=ref(false),currentPassword=ref(''),newPassword=ref(''),confirmNewPassword=ref('');
-function clearSecurity(){devices.value=[];deviceCursor.value=null;devicesLoaded.value=false;currentPassword.value='';newPassword.value='';confirmNewPassword.value='';}
+const devices=ref([]),deviceCursor=ref(null),devicesLoaded=ref(false),currentPassword=ref(''),newPassword=ref(''),confirmNewPassword=ref(''),unlinkPassword=ref('');
+function clearSecurity(){unlinkPassword.value='';devices.value=[];deviceCursor.value=null;devicesLoaded.value=false;currentPassword.value='';newPassword.value='';confirmNewPassword.value='';}
 let pendingSave=null;
 function clearBookmarks(){clearSecurity();bookmarks.value=[];nextCursor.value=null;bookmarkUrl.value='';bookmarkIntent.value='';bookmarkLoaded.value=false;pendingSave=null;}
 let mounted=false;
@@ -192,6 +192,12 @@ const changePassword=()=>run(async()=>{
  currentPassword.value='';newPassword.value='';confirmNewPassword.value='';
  await finishSecurity('security/password-change',body,'密碼已變更，所有登入裝置已撤銷。請使用新密碼登入。','未確認密碼變更成功，可能遭拒絕或網路中斷。');
 });
+const unlinkGoogle=()=>run(async()=>{
+ if(!profile.value?.providers.includes('EMAIL')||!profile.value.providers.includes('GOOGLE')||!unlinkPassword.value)return;
+ if(!window.confirm('確定解除 Google 登入？收藏仍會保留，所有裝置須重新登入；之後請使用 Email 與密碼。'))return;
+ const password=unlinkPassword.value;unlinkPassword.value='';
+ await finishSecurity('security/unlink-google',{password},'Google 登入已解除，請使用 Email 與密碼重新登入。','未確認 Google 登入解除成功，可能遭拒絕或網路中斷。');
+});
 const logout=()=>run(async()=>{
  clearBookmarks();const result=await call('logout',{},csrf.value);
  if(!mounted)return;
@@ -304,6 +310,12 @@ onBeforeUnmount(()=>{mounted=false;clearBookmarks();clearEnrollment();csrf.value
       <label for="new-password">新密碼</label><input id="new-password" v-model="newPassword" type="password" autocomplete="new-password" required maxlength="512" :disabled="busy">
       <label for="confirm-new-password">確認新密碼</label><input id="confirm-new-password" v-model="confirmNewPassword" type="password" autocomplete="new-password" required maxlength="512" :disabled="busy">
       <button type="submit" :disabled="busy">變更密碼並登出所有裝置</button>
+     </form>
+     <form v-if="profile.providers.includes('EMAIL') && profile.providers.includes('GOOGLE')" @submit.prevent="unlinkGoogle">
+      <h3>解除 Google 登入</h3>
+      <p class="muted">保留 Email 登入及收藏，成功後撤銷全部登入裝置。需確認保留的 Email 密碼。</p>
+      <label for="unlink-password">目前 Email 密碼</label><input id="unlink-password" v-model="unlinkPassword" type="password" autocomplete="current-password" maxlength="512" required :disabled="busy">
+      <button type="submit" :disabled="busy">解除 Google 登入</button>
      </form>
      <button class="secondary" :disabled="busy" @click="logoutAll">登出所有裝置</button>
     </section>
