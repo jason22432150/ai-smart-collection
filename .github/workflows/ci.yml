@@ -91,6 +91,14 @@ jobs:
       - uses: actions/checkout@v6
       - name: Docker build (does not deploy)
         run: docker build --file apps/api/Dockerfile .
+      - name: Build Web runtime image (disabled auth by default)
+        run: docker build --file apps/web/Dockerfile --tag collection-web-ci .
+      - name: Verify non-root Web container and disabled routes
+        run: |
+          docker run --rm --entrypoint id collection-web-ci -u | grep -x 1000
+          cid="$(docker run --rm -d -p 127.0.0.1:3099:3000 collection-web-ci)"
+          trap 'docker stop "$cid" >/dev/null 2>&1 || true' EXIT
+          node scripts/ci/web-preview-smoke.mjs
   api-integration:
     name: NestJS + PostgreSQL E2E
     runs-on: ubuntu-latest

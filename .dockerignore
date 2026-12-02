@@ -9,3 +9,10 @@
 !.env.example
 *.log
 *.zip
+
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/.output
+**/.nuxt

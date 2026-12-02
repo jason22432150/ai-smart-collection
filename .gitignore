@@ -22,3 +22,6 @@ coverage/
 
 .nuxt/
 .output/
+
+# Private deployment settings are local-only; keep template tracked.
+!.env.example

@@ -15,3 +15,11 @@ assert.match(workflow, /docker build --file apps\/api\/Dockerfile \./);
 assert.match(ignore, /\*\*\/node_modules/);
 assert.match(ignore, /^\.env$/m);
 console.log('Docker uses workspace lockfile, root context, non-root runtime and safe build exclusions.');
+
+const web=fs.readFileSync('apps/web/Dockerfile','utf8');
+assert.match(web,/COPY apps\/web\/package\.json apps\/web\/package-lock\.json/);
+assert.match(web,/npm ci --workspaces=false/);
+assert.doesNotMatch(web,/\bnpm install\b/);
+assert.match(web,/USER node/);
+assert.match(web,/WEB_AUTH_PREVIEW=false WEB_GOOGLE_PREVIEW=false/);
+assert.match(workflow,/docker build --file apps\/web\/Dockerfile/);
