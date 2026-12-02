@@ -320,3 +320,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-06c5a 帳號切換與畫面競態防護
 
 [帳號生命週期防護](docs/architecture/auth-06c5a-account-lifecycle.md)：過期 Session、畫面焦點、裝置操作與分享部分寫入測試。
+
+## AUTH-06c5b1 跨裝置收藏下載基礎
+
+[帳號收藏下載](docs/architecture/auth-06c5b1-account-download.md)：最近 100 筆唯讀下載、保留本機待傳資料；完整分頁與 UI 尚未接入。

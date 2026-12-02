@@ -6,6 +6,7 @@ export interface AccountSql {
 }
 export type AccountScope=Readonly<{origin:string;userId:string}>;
 export type AccountBookmark=Readonly<{id:string;canonicalUrl:string;originalUrl:string;state:'QUEUED'|'SYNCED';remoteId:string|null;errorMessage:string|null;createdAt:string}>;
+export type ImportedBookmark=Readonly<{id:string;originalUrl:string;canonicalUrl:string;createdAt:string}>;
 export type QueueFailure='NETWORK'|'UNAUTHORIZED'|'CONFLICT'|'UNAVAILABLE';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const REQUEST=/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
@@ -51,6 +52,23 @@ export function createAccountStore(db:AccountSql,scope:AccountScope,normalize:(v
    if(!REQUEST.test(id))throw Error('invalid_request_id');
    await prepare();
    await db.runAsync('INSERT INTO account_outbox(origin,owner_id,id,canonical_url,original_url,created_at) VALUES (?,?,?,?,?,?) ON CONFLICT(origin,owner_id,canonical_url) DO NOTHING',...args,id,canonical,rawUrl,now().toISOString());
+  },
+  /** Insert new server rows only. Never rewrite a queued request, its URL, or a local error. */
+  async importRemote(rows:readonly ImportedBookmark[]){
+   if(!Array.isArray(rows)||rows.length>100)throw Error('invalid_remote_batch');
+   const ids=new Set<string>(),urls=new Set<string>();
+   for(const row of rows){
+    if(!UUID.test(row.id)||normalize(row.originalUrl)!==row.canonicalUrl||!Number.isFinite(Date.parse(row.createdAt))||ids.has(row.id.toLowerCase())||urls.has(row.canonicalUrl))throw Error('invalid_remote_batch');
+    ids.add(row.id.toLowerCase());urls.add(row.canonicalUrl);
+   }
+   await prepare();
+   let inserted=0,retained=0;
+   for(const row of rows){
+    const id=await makeId();if(!REQUEST.test(id))throw Error('invalid_request_id');
+    const result=await db.runAsync("INSERT INTO account_outbox(origin,owner_id,id,canonical_url,original_url,state,remote_id,created_at) VALUES (?,?,?,?,?,'SYNCED',?,?) ON CONFLICT(origin,owner_id,canonical_url) DO NOTHING",...args,id,row.canonicalUrl,row.originalUrl,row.id.toLowerCase(),new Date(row.createdAt).toISOString());
+    if(result.changes===1)inserted++;else retained++;
+   }
+   return {inserted,retained};
   },
   async list(){
    await prepare();

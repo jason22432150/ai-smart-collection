@@ -1,4 +1,5 @@
 /** Native session foundation, independent of Demo storage and sync. */
+import {normalizeSharedUrl} from './share-utils.ts';
 export type TokenPair=Readonly<{userId:string;sessionId:string;refreshFamilyId:string;accessToken:string;refreshToken:string;expiresAt:string;accessExpiresAt:string;confirmBy:string}>;
 export type Profile=Readonly<{userId:string;username:string;email:string|null;providers:readonly ('EMAIL'|'GOOGLE')[]}>;
 export type SessionView=Readonly<{userId:string;sessionId:string;profile:Profile;accessExpiresAt:string}>;
@@ -7,6 +8,8 @@ export type DevicePage=Readonly<{items:readonly DeviceSession[];nextCursor:strin
 export type AccountSessionKey=Readonly<{userId:string;sessionId:string}>;
 export type AccountUploadRow=Readonly<{id:string;originalUrl:string;canonicalUrl:string}>;
 export type AccountUploadResult=Readonly<{ok:true;remoteId:string}|{ok:false;error:'NETWORK'|'UNAUTHORIZED'|'CONFLICT'|'UNAVAILABLE'}>;
+export type RemoteBookmark=Readonly<{id:string;originalUrl:string;canonicalUrl:string;createdAt:string}>;
+export type AccountDownloadResult=Readonly<{ok:true;rows:readonly RemoteBookmark[];mayHaveMore:boolean}|{ok:false;error:'NETWORK'|'UNAUTHORIZED'|'UNAVAILABLE'}>;
 export interface CredentialStore {read():Promise<string|null>;write(value:string):Promise<void>;clear():Promise<void>}
 type ErrorKind='pending'|'invalid'|'unavailable'|'storage'|'configuration'|'signed_out'|'session_exists';
 export class AuthClientError extends Error {
@@ -130,6 +133,33 @@ export function createAuthClient(baseUrl:string,{http=fetch,allowLoopback=false,
    if(!currentPassword||!newPassword||currentPassword.length>512||newPassword.length>512||currentPassword===newPassword)return fail('invalid');
    const v=object(await call('auth/password/change',{currentPassword,newPassword},p.accessToken));
    if(v.accepted!==true||v.requiresLogin!==true)return fail('unavailable');
+  },
+  downloadAccountBookmarks:async(p:TokenPair):Promise<AccountDownloadResult>=>{
+   if(!origin.startsWith('https://')||p.userId.toLowerCase()==='00000000-0000-4000-8000-000000000001')return fail('configuration');
+   const url=origin+'/api/v1/bookmarks?limit=100';
+   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeoutMs);
+   try{
+    let res:Response;
+    try{res=await http(url,{method:'GET',headers:{Accept:'application/json',Authorization:'Bearer '+p.accessToken},credentials:'omit',redirect:'error',signal:controller.signal});}
+    catch{return {ok:false,error:'NETWORK'};}
+    if(res.redirected||(res.url&&res.url!==url))return {ok:false,error:'UNAVAILABLE'};
+    if(res.status===401)return {ok:false,error:'UNAUTHORIZED'};
+    if(res.status!==200)return {ok:false,error:'UNAVAILABLE'};
+    const raw=await res.text();if(raw.length>4000000)return {ok:false,error:'UNAVAILABLE'};
+    const v=object(JSON.parse(raw));
+    if(!Array.isArray(v.data)||v.data.length>100)return {ok:false,error:'UNAVAILABLE'};
+    const rows:RemoteBookmark[]=[],ids=new Set<string>(),urls=new Set<string>();
+    for(const value of v.data){
+     const row=object(value);
+     if(!uuid(row.id)||typeof row.originalUrl!=='string'||typeof row.canonicalUrl!=='string'||normalizeSharedUrl(row.originalUrl)!==row.canonicalUrl||!date(row.createdAt))return {ok:false,error:'UNAVAILABLE'};
+     const id=row.id.toLowerCase();
+     if(ids.has(id)||urls.has(row.canonicalUrl))return {ok:false,error:'UNAVAILABLE'};
+     ids.add(id);urls.add(row.canonicalUrl);
+     rows.push(Object.freeze({id,originalUrl:row.originalUrl,canonicalUrl:row.canonicalUrl,createdAt:new Date(row.createdAt).toISOString()}));
+    }
+    return {ok:true,rows:Object.freeze(rows),mayHaveMore:rows.length===100};
+   }catch{return {ok:false,error:'UNAVAILABLE'};}
+   finally{clearTimeout(timer);}
   },
   uploadAccountBookmark:async(p:TokenPair,row:AccountUploadRow):Promise<AccountUploadResult>=>{
    if(!origin.startsWith('https://')||p.userId==='00000000-0000-4000-8000-000000000001'||!opaque32(row.id)||typeof row.originalUrl!=='string'||row.originalUrl.length>2048||typeof row.canonicalUrl!=='string'||row.canonicalUrl.length>4096)return fail('configuration');
@@ -255,6 +285,20 @@ export function createSessionManager(client:AuthClient,store:CredentialStore,now
    if(!result.ok&&result.error==='UNAUTHORIZED')await clear();
    await finish(result);
    return {session:view,result};
+  }),
+  /** Download and persist within the same serialized account operation. */
+  accountDownload:<T>(expected:AccountSessionKey,merge:(origin:string,session:SessionView,rows:readonly RemoteBookmark[])=>Promise<T>):Promise<{session:SessionView|null;result:AccountDownloadResult;merged:T|null}>=>serial(async()=>{
+   await accountActor(expected);
+   const p=await activePair(expected.userId),session=view;
+   if(!session)return fail('signed_out');
+   const result=await client.downloadAccountBookmarks(p);
+   if(!result.ok){
+    if(result.error==='UNAUTHORIZED')await clear();
+    return {session:view,result,merged:null};
+   }
+   if(Date.parse(p.expiresAt)<=now()){await clear();return fail('signed_out');}
+   const merged=await merge(client.origin,session,result.rows);
+   return {session:view,result,merged};
   }),
   restore:()=>serial(restoreInternal),
   signIn:(email:string,password:string,deviceLabel?:string)=>serial(async()=>{

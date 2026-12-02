@@ -21,6 +21,18 @@ export function createAccountCollection(manager:Manager,openStore:OpenStore){
    for(const url of urls)await s.queue(url);
   }),
   list:(expected:AccountSessionKey)=>manager.accountLocal(expected,async(origin,session)=>(await scoped(origin,session)).list()),
+  download:async(expected:AccountSessionKey)=>{
+   if(syncing)throw Error('account_sync_busy');
+   syncing=true;
+   try{
+    const step=await manager.accountDownload(expected,async(origin,session,rows)=>(await scoped(origin,session)).importRemote(rows));
+    const current=manager.snapshot();
+    const session=step.session&&current&&current.userId===step.session.userId&&current.sessionId===step.session.sessionId?step.session:null;
+    if(!step.result.ok)return {session,inserted:0,retained:0,mayHaveMore:false,error:step.result.error};
+    if(!step.merged)throw Error('account_merge_missing');
+    return {session,...step.merged,mayHaveMore:step.result.mayHaveMore,error:null};
+   }finally{syncing=false;}
+  },
   sync:async(expected:AccountSessionKey)=>{
    if(syncing)throw Error('account_sync_busy');
    syncing=true;
