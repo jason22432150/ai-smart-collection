@@ -392,3 +392,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## AUTH-07f2d1 Web 解除 Email 連結後端
 
 [保留 Google 身分重驗證](docs/architecture/auth-07f2d1-web-unlink-email-backend.md)：獨立 Web Profile、原帳號保留及 Session 撤銷；Callback 與介面待整合。
+
+## AUTH-07f2d2 Web 解除 Email 連結介面
+
+[原 Google 身分重新驗證](docs/architecture/auth-07f2d2-web-unlink-email-ui.md)：獨立 Callback、精確 Session 綁定與手動解除；完整整合驗收尚待完成。

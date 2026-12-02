@@ -6,11 +6,14 @@ export const GOOGLE_LINK_CALLBACK='/api/web/security/link-google/callback';
 export const GOOGLE_LINK_ATTEMPT_COOKIE='__Host-smart_collection_google_link';
 export const EMAIL_LINK_CALLBACK='/api/web/security/link-email/callback';
 export const EMAIL_LINK_ATTEMPT_COOKIE='__Host-smart_collection_email_link';
+export const EMAIL_UNLINK_CALLBACK='/api/web/security/unlink-email/callback';
+export const EMAIL_UNLINK_ATTEMPT_COOKIE='__Host-smart_collection_email_unlink';
 const TTL=300000;
 function profile(purpose){
  if(purpose==='LOGIN')return {cookie:GOOGLE_WEB_ATTEMPT_COOKIE,callback:GOOGLE_WEB_CALLBACK};
  if(purpose==='LINK_GOOGLE')return {cookie:GOOGLE_LINK_ATTEMPT_COOKIE,callback:GOOGLE_LINK_CALLBACK};
  if(purpose==='LINK_EMAIL')return {cookie:EMAIL_LINK_ATTEMPT_COOKIE,callback:EMAIL_LINK_CALLBACK};
+ if(purpose==='UNLINK_EMAIL')return {cookie:EMAIL_UNLINK_ATTEMPT_COOKIE,callback:EMAIL_UNLINK_CALLBACK};
  throw new WebAuthError(503);
 }
 function validActor(v){
@@ -37,9 +40,9 @@ export function createGoogleWebAttempts({now=Date.now,maxAttempts=100,purpose='L
    if(!isOpaqueHandle(state)||!isOpaqueHandle(clientBinding)||(invitationToken!==undefined&&!isOpaqueHandle(invitationToken))||!Number.isSafeInteger(expiresAt)||expiresAt<=now()||attempts.size>=maxAttempts)throw new WebAuthError(503);
    if(purpose==='LOGIN'){
     if(actor!==undefined||grant!==undefined||email!==undefined)throw new WebAuthError(503);
-   }else if(!validActor(actor)||invitationToken!==undefined||(purpose==='LINK_GOOGLE'?(!isOpaqueHandle(grant)||email!==undefined):(grant!==undefined||typeof email!=='string'||email.length<3||email.length>254)))throw new WebAuthError(503);
+   }else if(!validActor(actor)||invitationToken!==undefined||(purpose==='LINK_GOOGLE'?(!isOpaqueHandle(grant)||email!==undefined):purpose==='LINK_EMAIL'?(grant!==undefined||typeof email!=='string'||email.length<3||email.length>254):(grant!==undefined||email!==undefined)))throw new WebAuthError(503);
    const handle=newHandle(),expiry=Math.min(expiresAt,now()+TTL);
-   attempts.set(handle,{state,clientBinding,invitationToken,expiresAt:expiry,...(purpose==='LOGIN'?{}:{actor:Object.freeze({...actor}),...(purpose==='LINK_GOOGLE'?{grant}:{email})})});
+   attempts.set(handle,{state,clientBinding,invitationToken,expiresAt:expiry,...(purpose==='LOGIN'?{}:{actor:Object.freeze({...actor}),...(purpose==='LINK_GOOGLE'?{grant}:purpose==='LINK_EMAIL'?{email}:{})})});
    return {handle,cookie:cookie+'='+handle+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age='+Math.max(1,Math.floor((expiry-now())/1000))};
   },
   discard(handle){if(isOpaqueHandle(handle))attempts.delete(handle);},

@@ -14,6 +14,7 @@ export function createWebAuthService({publicOrigin,apiOrigin,http=fetch,now=Date
  if(googleClientId!==null&&(typeof googleClientId!=='string'||! /^[A-Za-z0-9._-]{1,230}\.apps\.googleusercontent\.com$/.test(googleClientId)))throw new WebAuthError(503);
  const attempts=createGoogleWebAttempts({now}),linkAttempts=createGoogleWebAttempts({now,purpose:'LINK_GOOGLE'});
  const linkPurpose='LINK_GOOGLE',emailPurpose='LINK_EMAIL',emailAttempts=createGoogleWebAttempts({now,purpose:'LINK_EMAIL'}),mailboxes=createMailboxContinuations({now,max:maxSessions});
+ const unlinkPurpose='UNLINK_EMAIL',unlinkAttempts=createGoogleWebAttempts({now,purpose:unlinkPurpose});
  const actorFor=(handle,pair)=>({sessionKey:handleKey(handle),userId:pair.userId,sessionId:pair.sessionId});
  function requireGoogle(){if(!googleClientId)throw new WebAuthError(503);}
  function response(status,body,cookie){
@@ -74,7 +75,7 @@ export function createWebAuthService({publicOrigin,apiOrigin,http=fetch,now=Date
   });
  }
  function callbackResponse(success,link=false){
-  return {status:303,headers:{...privateResponseHeaders,Location:link==='email'?(success?'/?linkEmail=return':'/?linkEmail=failed'):link?(success?'/?linkGoogle=return':'/?linkGoogle=failed'):(success?'/?google=return':'/?google=failed'),'Content-Type':'application/json; charset=utf-8','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'"},body:{accepted:success}};
+  return {status:303,headers:{...privateResponseHeaders,Location:link==='unlinkEmail'?(success?'/?unlinkEmail=return':'/?unlinkEmail=failed'):link==='email'?(success?'/?linkEmail=return':'/?linkEmail=failed'):link?(success?'/?linkGoogle=return':'/?linkGoogle=failed'):(success?'/?google=return':'/?google=failed'),'Content-Type':'application/json; charset=utf-8','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'"},body:{accepted:success}};
  }
  // Destructive credential operations invalidate the local handle even when
  // the remote outcome is ambiguous. Never retry a password change automatically.
@@ -92,6 +93,46 @@ export function createWebAuthService({publicOrigin,apiOrigin,http=fetch,now=Date
   });
  }
  return Object.freeze({
+  unlinkEmailBegin:(headers,body)=>safe(async()=>{
+   requireGoogle();const handle=authorized('POST',headers);fields(body,[]);
+   const previous=readGoogleAttempt(headers,unlinkPurpose);
+   return vault.operate(handle,async session=>{
+    const pair=await current(session),clientBinding=newHandle();
+    const result=await upstream.unlinkEmailBegin(pair,clientBinding);
+    const parsed=validateGoogleAuthorization(result.authorizationUrl,{publicOrigin,clientId:googleClientId,purpose:unlinkPurpose});
+    const expiresAt=Math.min(Date.parse(result.expiresAt),Date.parse(pair.accessExpiresAt)-30000);
+    if(previous)unlinkAttempts.discard(previous);
+    const issued=unlinkAttempts.issue({state:parsed.state,clientBinding,actor:actorFor(handle,pair),expiresAt});
+    return response(200,{authorizationUrl:parsed.url},issued.cookie);
+   });
+  }),
+  unlinkEmailCallback:(headers,url)=>{
+   try{
+    requireGoogle();if(headers.has('authorization'))throw new WebAuthError(403);
+    const {state,code}=parseGoogleCallback(url,unlinkPurpose);
+    unlinkAttempts.capture(readGoogleAttempt(headers,unlinkPurpose),state,code);
+    return callbackResponse(true,'unlinkEmail');
+   }catch{return callbackResponse(false,'unlinkEmail');}
+  },
+  unlinkEmailFinish:(headers,body)=>safe(async()=>{
+   requireGoogle();const handle=authorized('POST',headers);fields(body,[]);
+   const attemptHandle=readGoogleAttempt(headers,unlinkPurpose);
+   return vault.operate(handle,async session=>{
+    // Never rotate the exact session bound to the retained Google proof.
+    const pair=session.pair,actor=actorFor(handle,pair);
+    let pending;
+    try{pending=unlinkAttempts.redeem(attemptHandle,actor);}
+    catch(e){if(e instanceof WebAuthError&&[401,409].includes(e.status))return response(409,{error:'link_expired'});throw e;}
+    const clear=clearGoogleWebAttempt(unlinkPurpose);
+    if(pending.code===null)return response(200,{cancelled:true},clear);
+    if(Date.parse(pair.accessExpiresAt)<=now()+30000)return response(409,{error:'link_expired'},clear);
+    let confirmed=false,status=503;
+    try{await upstream.unlinkEmailComplete(pair,pending);confirmed=true;status=200;}
+    catch(e){if(e instanceof WebAuthError&&e.status===401)status=401;}
+    finally{mailboxes.discard(actor);session.discard();}
+    return response(status,{signedOut:true,remoteConfirmed:confirmed,requiresLogin:true},[clearSessionCookie(),clear]);
+   });
+  }),
   linkEmailBegin:(headers,body)=>safe(async()=>{
    requireGoogle();const handle=authorized('POST',headers);fields(body,['email']);
    const email=linkEmailAddress(body.email),previous=readGoogleAttempt(headers,emailPurpose);

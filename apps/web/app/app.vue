@@ -4,9 +4,9 @@ const mode=ref('login'),invite=ref(''),proof=ref(''),username=ref(''),confirmPas
 function clearEnrollment(){invite.value='';proof.value='';username.value='';password.value='';confirmPassword.value='';}
 function chooseMode(next){if(busy.value)return;clearEnrollment();message.value='';mode.value=next;}
 const bookmarks=ref([]),nextCursor=ref(null),bookmarkUrl=ref(''),bookmarkIntent=ref(''),bookmarkLoaded=ref(false);
-const devices=ref([]),deviceCursor=ref(null),devicesLoaded=ref(false),currentPassword=ref(''),newPassword=ref(''),confirmNewPassword=ref(''),unlinkPassword=ref(''),linkPassword=ref(''),linkReturned=ref(false),linkEmailTarget=ref(''),emailReturned=ref(false),mailChallenge=ref(null),mailProof=ref(''),mailPassword=ref(''),mailConfirm=ref('');
+const devices=ref([]),deviceCursor=ref(null),devicesLoaded=ref(false),currentPassword=ref(''),newPassword=ref(''),confirmNewPassword=ref(''),unlinkPassword=ref(''),linkPassword=ref(''),linkReturned=ref(false),unlinkEmailReturned=ref(false),linkEmailTarget=ref(''),emailReturned=ref(false),mailChallenge=ref(null),mailProof=ref(''),mailPassword=ref(''),mailConfirm=ref('');
 function clearMailLink(){linkEmailTarget.value='';emailReturned.value=false;mailChallenge.value=null;mailProof.value='';mailPassword.value='';mailConfirm.value='';}
-function clearSecurity(){clearMailLink();linkPassword.value='';linkReturned.value=false;unlinkPassword.value='';devices.value=[];deviceCursor.value=null;devicesLoaded.value=false;currentPassword.value='';newPassword.value='';confirmNewPassword.value='';}
+function clearSecurity(){unlinkEmailReturned.value=false;clearMailLink();linkPassword.value='';linkReturned.value=false;unlinkPassword.value='';devices.value=[];deviceCursor.value=null;devicesLoaded.value=false;currentPassword.value='';newPassword.value='';confirmNewPassword.value='';}
 let pendingSave=null;
 function clearBookmarks(){clearSecurity();bookmarks.value=[];nextCursor.value=null;bookmarkUrl.value='';bookmarkIntent.value='';bookmarkLoaded.value=false;pendingSave=null;}
 let mounted=false;
@@ -257,6 +257,30 @@ const activateLinkEmail=()=>run(async()=>{
  else if(result.status===409){clearMailLink();message.value='驗證已過期或登入狀態已變更，請重新開始。';}
  else securityFailure(result);
 });
+const beginUnlinkEmail=()=>run(async()=>{
+ if(!profile.value?.providers.includes('EMAIL')||!profile.value.providers.includes('GOOGLE'))return;
+ unlinkEmailReturned.value=false;
+ const result=await call('security/unlink-email/begin',{},csrf.value);
+ if(!mounted)return;
+ if(result.status===200&&typeof result.data.authorizationUrl==='string'){
+  const url=new URL(result.data.authorizationUrl);
+  if(url.origin!=='https://accounts.google.com'||url.pathname!=='/o/oauth2/v2/auth'||url.username||url.password||url.hash||url.searchParams.get('redirect_uri')!==window.location.origin+'/api/web/security/unlink-email/callback')throw Error('invalid_unlink_email_url');
+  window.location.assign(url.href);return;
+ }
+ if(result.status===404)message.value='解除 Email 連結預覽尚未啟用。';else securityFailure(result);
+});
+const finishUnlinkEmail=()=>run(async()=>{
+ if(!unlinkEmailReturned.value||!profile.value?.providers.includes('EMAIL')||!profile.value.providers.includes('GOOGLE'))return;
+ if(!window.confirm('確定解除 Email 登入？收藏仍保留，但之後只能使用已連結的 Google 帳號，所有裝置須重新登入。'))return;
+ unlinkEmailReturned.value=false;
+ const result=await call('security/unlink-email/finish',{},csrf.value);
+ if(!mounted)return;
+ if(result.data?.signedOut===true){
+  signedOut();message.value=result.status===200&&result.data.remoteConfirmed===true?'Email 登入已解除，請使用 Google 重新登入。':'未確認 Email 解除連結成功，請重新登入後檢查。';
+ }else if(result.status===200&&result.data.cancelled===true)message.value='已取消 Google 授權，登入狀態不變。';
+ else if(result.status===409)message.value='原授權已過期或登入狀態已變更，請重新開始。';
+ else securityFailure(result);
+});
 const unlinkGoogle=()=>run(async()=>{
  if(!profile.value?.providers.includes('EMAIL')||!profile.value.providers.includes('GOOGLE')||!unlinkPassword.value)return;
  if(!window.confirm('確定解除 Google 登入？收藏仍會保留，所有裝置須重新登入；之後請使用 Email 與密碼。'))return;
@@ -273,7 +297,15 @@ const logout=()=>run(async()=>{
 });
 onMounted(()=>{
  mounted=true;
- const url=new URL(window.location.href),returned=url.searchParams.get('google'),link=url.searchParams.get('linkGoogle'),mail=url.searchParams.get('linkEmail');
+ const url=new URL(window.location.href),returned=url.searchParams.get('google'),link=url.searchParams.get('linkGoogle'),mail=url.searchParams.get('linkEmail'),unlink=url.searchParams.get('unlinkEmail');
+ if(unlink==='return'||unlink==='failed'){
+  window.history.replaceState(window.history.state,'',url.pathname);
+  void check().then(()=>{
+   if(!mounted)return;
+   if(unlink==='return'&&phase.value==='signedIn'&&profile.value?.providers.includes('EMAIL')&&profile.value.providers.includes('GOOGLE')){unlinkEmailReturned.value=true;message.value='已返回 Google 授權流程，請確認是否解除 Email 登入。';}
+   else message.value='解除 Email 連結未完成，請重新開始。';
+  });return;
+ }
  if(mail==='return'||mail==='failed'){
   window.history.replaceState(window.history.state,'',url.pathname);
   void check().then(()=>{
@@ -424,6 +456,13 @@ onBeforeUnmount(()=>{mounted=false;clearBookmarks();clearEnrollment();csrf.value
       <label for="unlink-password">目前 Email 密碼</label><input id="unlink-password" v-model="unlinkPassword" type="password" autocomplete="current-password" maxlength="512" required :disabled="busy">
       <button type="submit" :disabled="busy">解除 Google 登入</button>
      </form>
+     <section v-if="profile.providers.includes('EMAIL') && profile.providers.includes('GOOGLE')">
+      <h3>解除 Email 登入</h3>
+      <p class="muted">保留原本的 Google 登入及收藏。必須重新驗證已連結的 Google 身分，成功後所有裝置均須重新登入。</p>
+      <button v-if="!unlinkEmailReturned" class="secondary" :disabled="busy" @click="beginUnlinkEmail">重新驗證 Google 身分</button>
+      <button v-if="unlinkEmailReturned" :disabled="busy" @click="finishUnlinkEmail">確認解除 Email 登入</button>
+      <button v-if="unlinkEmailReturned" class="secondary" :disabled="busy" @click="unlinkEmailReturned=false">取消</button>
+     </section>
      <button class="secondary" :disabled="busy" @click="logoutAll">登出所有裝置</button>
     </section>
     <button :disabled="busy" @click="logout">登出目前裝置</button>

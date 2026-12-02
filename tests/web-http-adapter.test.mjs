@@ -103,3 +103,15 @@ test('Email link routes require Web and Google preview and exact methods',async(
   assert.equal((await on(req(method,method==='GET'?'':'{}'),action)).status,200);
  }
 });
+
+test('Email unlink routes require both Web flags and exact HTTP method',async()=>{
+ const off=createWebHttpAdapter({env:{WEB_AUTH_PREVIEW:'true'},makeService:()=>assert.fail()});
+ const actions=['unlinkEmailBegin','unlinkEmailCallback','unlinkEmailFinish'];
+ for(const action of actions)assert.equal((await off(req('POST','{}'),action)).status,404);
+ const on=createWebHttpAdapter({env:{WEB_AUTH_PREVIEW:'true',WEB_GOOGLE_PREVIEW:'true',WEB_GOOGLE_CLIENT_ID:'fixture.apps.googleusercontent.com'},makeService:()=>Object.fromEntries(actions.map(action=>[action,async()=>({status:200})]))});
+ for(const action of actions){
+  const method=action==='unlinkEmailCallback'?'GET':'POST';
+  assert.equal((await on(req(method==='GET'?'POST':'GET','{}'),action)).status,405);
+  assert.equal((await on(req(method,method==='GET'?'':'{}'),action)).status,200);
+ }
+});
