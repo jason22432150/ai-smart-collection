@@ -28,7 +28,7 @@ async function boundedJson(response){
 export function createWebUpstream({apiOrigin,http=fetch,now=Date.now,timeoutMs=15000}){
  const origin=configuredOrigin(apiOrigin);
  if(!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>30000)throw new WebAuthError(503);
- async function call(path,body,token){
+ async function call(path,body,token,expected=200){
   const url=origin+'/api/v1/'+path;
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeoutMs);
   try{
@@ -39,12 +39,32 @@ export function createWebUpstream({apiOrigin,http=fetch,now=Date.now,timeoutMs=1
    });
    if(response.redirected||(response.url&&response.url!==url))throw new WebAuthError(503);
    if(response.status===401)throw new WebAuthError(401);
-   if(response.status!==200)throw new WebAuthError(503);
+   if(response.status!==expected)throw new WebAuthError(503);
    return await boundedJson(response);
   }catch(e){if(e instanceof WebAuthError)throw e;throw new WebAuthError(503);}
   finally{clearTimeout(timer);}
  }
+ async function accepted(path,body,status){
+  if((await call(path,body,undefined,status)).accepted!==true)throw new WebAuthError(503);
+ }
  return Object.freeze({
+  async inviteRequest({email,invitationToken}){
+   if(!text(email,254)||!isOpaqueHandle(invitationToken))throw new WebAuthError(400);
+   await accepted('auth/invite/email/request',{email,invitationToken},202);
+  },
+  async inviteActivate({email,invitationToken,verificationToken,username,password}){
+   if(!text(email,254)||!isOpaqueHandle(invitationToken)||!isOpaqueHandle(verificationToken)||!text(username,40)||!text(password,512))throw new WebAuthError(400);
+   const v=await call('auth/invite/email/activate',{email,invitationToken,verificationToken,username,password});
+   if(typeof v.userId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v.userId)||!text(v.email,254)||v.requiresVerification!==false)throw new WebAuthError(503);
+  },
+  async forgotPassword({email}){
+   if(!text(email,254))throw new WebAuthError(400);
+   await accepted('auth/password/forgot',{email},202);
+  },
+  async resetPassword({resetToken,password}){
+   if(!isOpaqueHandle(resetToken)||!text(password,512))throw new WebAuthError(400);
+   await accepted('auth/password/reset',{resetToken,password},200);
+  },
   async login(email,password){
    if(!text(email,254)||!text(password,512))throw new WebAuthError(400);
    return validatedPair(await call('auth/login',{email,password,deviceLabel:'Web browser'}),now());

@@ -348,3 +348,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 ## AUTH-07b2 Nuxt 固定依賴建置
 
 Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後提交；僅使用 `npm ci` 安裝，保留 API/Mobile 根鎖檔不變。Nuxt 4.7.1 需要 Node 22.22.3 以上的 22.x 或其支援的較新版本。HTTP smoke 驗證仍待本次 CI。
+
+## AUTH-07c Web 私人邀請及密碼重設
+
+[私人邀請／密碼重設預覽](docs/architecture/auth-07c-web-enrollment.md)：固定 BFF 路由、受邀啟用及郵件重設介面；正式部署與實際瀏覽器驗收待完成。
