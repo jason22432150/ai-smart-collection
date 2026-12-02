@@ -104,6 +104,10 @@ onMounted(()=>{
   window.history.replaceState(window.history.state,'',url.pathname);
   if(returned==='return'){void googleFinish();return;}
  }
+ if(returned==='failed'){
+  void check().then(()=>{if(mounted&&phase.value==='anonymous')message.value='Google 授權已失效或未完成，請重新開始。';});
+  return;
+ }
  void check();
 });
 onBeforeUnmount(()=>{mounted=false;clearEnrollment();csrf.value='';profile.value=null;});

@@ -5,7 +5,7 @@ import {newHandle,COOKIE_NAME} from '../apps/web/server/lib/web-auth-policy.mjs'
 import {createWebAuthService} from '../apps/web/server/lib/web-auth-service.mjs';
 const origin='https://web.example.test',api='https://api.example.test';
 const start=Date.parse('2026-01-01T00:00:00Z');
-function fixture(){
+function fixture(googleClientId=null){
  let now=start,mode='normal',pair,refreshes=0;
  const userId=randomUUID(),family=randomUUID(),calls=[];
  const mint=()=>({userId,sessionId:randomUUID(),refreshFamilyId:family,accessToken:'eyJ.fixture.'+newHandle(),refreshToken:newHandle(),expiresAt:new Date(now+86400000).toISOString(),accessExpiresAt:new Date(now+900000).toISOString(),confirmBy:new Date(now+300000).toISOString()});
@@ -22,6 +22,11 @@ function fixture(){
    if(mode==='mailOffline')throw Error('private mail diagnostic');
    if(path.endsWith('/activate'))return json({userId,email:body.email,requiresVerification:false,secret:'private'});
    return json({accepted:true,secret:'private'},path.endsWith('/request')||path.endsWith('/forgot')?202:200);
+  }
+  if(path==='/api/v1/auth/web/google/begin'){
+   assert.ok(googleClientId);const u=new URL('https://accounts.google.com/o/oauth2/v2/auth');
+   u.search=new URLSearchParams({client_id:googleClientId,redirect_uri:origin+'/api/web/google/callback',response_type:'code',scope:'openid email',state:newHandle(),nonce:newHandle(),code_challenge:newHandle(),code_challenge_method:'S256',access_type:'online'});
+   return json({authorizationUrl:u.href,expiresAt:new Date(now+300000).toISOString()});
   }
   if(path==='/api/v1/auth/login'){
    assert.deepEqual(body,{email:'a@example.test',password:'fixture password',deviceLabel:'Web browser'});
@@ -45,7 +50,7 @@ function fixture(){
   }
   assert.fail('unexpected endpoint');
  };
- const service=createWebAuthService({publicOrigin:origin,apiOrigin:api,http,now:()=>now});
+ const service=createWebAuthService({publicOrigin:origin,apiOrigin:api,http,now:()=>now,googleClientId});
  return {service,calls,get pair(){return pair;},get refreshes(){return refreshes;},set time(v){now=v;},set mode(v){mode=v;}};
 }
 function headers(extra={}){return new Headers({'x-smart-collection-web':'1',origin,'sec-fetch-site':'same-origin','content-type':'application/json',...extra});}
@@ -186,8 +191,25 @@ test('Google callback captures only, same-origin finish confirms account and con
  assert.deepEqual(calls,['/api/v1/auth/web/google/begin','/api/v1/auth/web/google/complete','/api/v1/me']);
 });
 test('Google pending callback cannot replace an existing Web login at finish',async()=>{
- const f=fixture(),h=await login(f);
- // A disabled Google configuration fails closed, even with a live cookie.
- assert.equal((await f.service.googleBegin(headers(h),{})).status,503);
- assert.equal((await f.service.googleFinish(headers(h),{})).status,503);
+ const f=fixture('fixture.apps.googleusercontent.com');
+ const started=await f.service.googleBegin(headers(),{});assert.equal(started.status,200);
+ const cookie=started.headers['Set-Cookie'].split(';')[0],state=new URL(started.body.authorizationUrl).searchParams.get('state');
+ const h=await login(f);
+ const cb=f.service.googleCallback(new Headers({cookie}),'/api/web/google/callback?state='+state+'&code=fixture-code');
+ assert.equal(cb.headers.Location,'/?google=return');
+ const count=f.calls.length;
+ const finish=await f.service.googleFinish(headers({cookie:h.cookie+'; '+cookie}),{});
+ assert.equal(finish.status,409);assert.equal(finish.headers['Set-Cookie'],undefined);assert.equal(f.calls.length,count);
+ const still=await f.service.session(headers(h));assert.equal(still.status,200);assert.equal(still.body.profile.userId,f.pair.userId);
+});
+test('cancelled Google callback is consumed once without provider exchange',async()=>{
+ const f=fixture('fixture.apps.googleusercontent.com');
+ const started=await f.service.googleBegin(headers(),{});assert.equal(started.status,200);
+ const cookie=started.headers['Set-Cookie'].split(';')[0],state=new URL(started.body.authorizationUrl).searchParams.get('state');
+ const cb=f.service.googleCallback(new Headers({cookie}),'/api/web/google/callback?state='+state+'&error=access_denied');
+ assert.equal(cb.headers.Location,'/?google=return');
+ const result=await f.service.googleFinish(headers({cookie}),{});
+ assert.equal(result.status,401);assert.match(result.headers['Set-Cookie'],/Max-Age=0/);
+ assert.equal((await f.service.googleFinish(headers({cookie}),{})).status,401);
+ assert.deepEqual(f.calls,['/api/v1/auth/web/google/begin']);
 });
