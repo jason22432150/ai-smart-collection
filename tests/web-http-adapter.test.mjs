@@ -50,3 +50,13 @@ test('Google routes require independent opt-in and exact method',async()=>{
  assert.equal((await on(req('POST','{}'),'googleBegin')).status,200);
  assert.equal((await on(req('POST','{}'),'googleFinish')).status,200);
 });
+
+test('bookmark routes are disabled by default and require POST',async()=>{
+ const off=createWebHttpAdapter({env:{},makeService:()=>assert.fail()});
+ const on=createWebHttpAdapter({env:{WEB_AUTH_PREVIEW:'true'},makeService:()=>({listBookmarks:async()=>({status:200}),createBookmark:async()=>({status:200})})});
+ for(const action of ['listBookmarks','createBookmark']){
+  assert.equal((await off(req('POST','{}'),action)).status,404);
+  assert.equal((await on(req('GET'),action)).status,405);
+  assert.equal((await on(req('POST','{}'),action)).status,200);
+ }
+});

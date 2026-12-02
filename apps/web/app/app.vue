@@ -3,6 +3,9 @@ const phase=ref('checking'),profile=ref(null),csrf=ref(''),email=ref(''),passwor
 const mode=ref('login'),invite=ref(''),proof=ref(''),username=ref(''),confirmPassword=ref('');
 function clearEnrollment(){invite.value='';proof.value='';username.value='';password.value='';confirmPassword.value='';}
 function chooseMode(next){if(busy.value)return;clearEnrollment();message.value='';mode.value=next;}
+const bookmarks=ref([]),nextCursor=ref(null),bookmarkUrl=ref(''),bookmarkIntent=ref(''),bookmarkLoaded=ref(false);
+let pendingSave=null;
+function clearBookmarks(){bookmarks.value=[];nextCursor.value=null;bookmarkUrl.value='';bookmarkIntent.value='';bookmarkLoaded.value=false;pendingSave=null;}
 let mounted=false;
 async function call(path,body,token=''){
  const response=await fetch('/api/web/'+path,{
@@ -13,20 +16,20 @@ async function call(path,body,token=''){
  const data=await response.json();
  return {status:response.status,data};
 }
-function signedOut(){profile.value=null;csrf.value='';clearEnrollment();mode.value='login';phase.value='anonymous';}
+function signedOut(){clearBookmarks();profile.value=null;csrf.value='';clearEnrollment();mode.value='login';phase.value='anonymous';}
 function accept(data){
  if(!data?.profile||typeof data.csrfToken!=='string')throw Error('invalid_response');
- clearEnrollment();profile.value=data.profile;csrf.value=data.csrfToken;phase.value='signedIn';
+ clearEnrollment();clearBookmarks();profile.value=data.profile;csrf.value=data.csrfToken;phase.value='signedIn';
 }
 async function run(task){
  if(busy.value)return;
  busy.value=true;message.value='';
  try{await task();}
- catch{if(mounted){clearEnrollment();profile.value=null;csrf.value='';phase.value='recovery';message.value='目前無法確認登入狀態，請重新檢查。';}}
+ catch{if(mounted){clearBookmarks();clearEnrollment();profile.value=null;csrf.value='';phase.value='recovery';message.value='目前無法確認登入狀態，請重新檢查。';}}
  finally{if(mounted)busy.value=false;}
 }
 const check=()=>run(async()=>{
- phase.value='checking';profile.value=null;csrf.value='';
+ clearBookmarks();phase.value='checking';profile.value=null;csrf.value='';
  const result=await call('session');
  if(!mounted)return;
  if(result.status===200)accept(result.data);
@@ -88,8 +91,51 @@ const googleFinish=()=>run(async()=>{
  else phase.value='recovery';
  message.value='Google 登入未完成，請確認邀請資格或重新開始。';
 });
+function collectionFailure(result){
+ if(result.status===401){signedOut();message.value='登入已失效，請重新登入。';}
+ else if(result.status===403){clearBookmarks();profile.value=null;csrf.value='';phase.value='recovery';message.value='登入狀態已變更，請重新確認。';}
+ else if(result.status===400){message.value='網址或分頁資料無效，請確認輸入或重新載入。';}
+ else if(result.status===409){pendingSave=null;message.value='收藏請求衝突，請重新載入後再操作。';}
+ else message.value='目前無法確認收藏操作結果，請稍後手動重試。';
+}
+async function readBookmarks(after=null){
+ const result=await call('bookmarks/list',{after},csrf.value);
+ if(!mounted)return;
+ if(result.status!==200){collectionFailure(result);return;}
+ const {data,nextCursor:cursor}=result.data;
+ if(!Array.isArray(data)||(cursor!==null&&typeof cursor!=='string'))throw Error('invalid_bookmark_page');
+ if(after===null)bookmarks.value=data;
+ else{
+  const known=new Set(bookmarks.value.map(v=>v.id));
+  if(data.some(v=>known.has(v.id))){message.value='分頁資料已變更，請重新載入。';nextCursor.value=null;return;}
+  bookmarks.value=[...bookmarks.value,...data];
+ }
+ nextCursor.value=cursor;bookmarkLoaded.value=true;
+}
+const loadBookmarks=()=>run(()=>readBookmarks());
+const moreBookmarks=()=>run(async()=>{if(nextCursor.value)await readBookmarks(nextCursor.value);});
+function newRequestId(){
+ const bytes=crypto.getRandomValues(new Uint8Array(32));
+ return btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+}
+const saveBookmark=()=>run(async()=>{
+ const url=bookmarkUrl.value.trim(),intent=bookmarkIntent.value.trim();
+ if(!url)return;
+ if(!pendingSave||pendingSave.url!==url||pendingSave.intent!==intent)pendingSave={url,intent,clientRequestId:newRequestId()};
+ // No automatic retry. Preserve the same request ID for an explicit retry.
+ let result;
+ try{result=await call('bookmarks/create',pendingSave,csrf.value);}
+ catch{if(mounted)message.value='無法確認是否已保存，請保持原輸入並手動重試。';return;}
+ if(!mounted)return;
+ if(result.status!==200){collectionFailure(result);return;}
+ const saved=result.data;
+ pendingSave=null;bookmarkUrl.value='';bookmarkIntent.value='';
+ message.value=saved.alreadySaved?'此網址已存在，未重複新增。':'已保存至伺服器收藏。';
+ // Reload newest page only; no optimistic display of an unconfirmed record.
+ try{await readBookmarks();}catch{if(mounted)message.value+=' 收藏列表尚未更新，請重新載入。';}
+});
 const logout=()=>run(async()=>{
- const result=await call('logout',{},csrf.value);
+ clearBookmarks();const result=await call('logout',{},csrf.value);
  if(!mounted)return;
  if(result.status===200&&result.data.signedOut===true){
   signedOut();message.value=result.data.remoteRevoked?'已登出。':'本機 Web Session 已失效，無法確認遠端撤銷。';
@@ -110,7 +156,7 @@ onMounted(()=>{
  }
  void check();
 });
-onBeforeUnmount(()=>{mounted=false;clearEnrollment();csrf.value='';profile.value=null;});
+onBeforeUnmount(()=>{mounted=false;clearBookmarks();clearEnrollment();csrf.value='';profile.value=null;});
 </script>
 
 <template>
@@ -163,7 +209,24 @@ onBeforeUnmount(()=>{mounted=false;clearEnrollment();csrf.value='';profile.value
    </form>
    <section v-if="phase==='signedIn' && profile">
     <h2>已登入</h2><p>{{ profile.username }}</p><p>{{ profile.email || '未設定 Email' }}</p>
-    <p class="muted">收藏管理將於後續階段加入。</p>
+    <section class="collection">
+     <h2>我的收藏</h2>
+     <form @submit.prevent="saveBookmark">
+      <label for="bookmark-url">收藏網址</label><input id="bookmark-url" v-model="bookmarkUrl" type="url" required maxlength="2048" placeholder="https://example.com" :disabled="busy">
+      <label for="bookmark-intent">收藏備註（選填）</label><input id="bookmark-intent" v-model="bookmarkIntent" maxlength="500" :disabled="busy">
+      <button type="submit" :disabled="busy || !bookmarkUrl.trim()">新增收藏</button>
+     </form>
+     <button class="secondary" :disabled="busy" @click="loadBookmarks">{{ bookmarkLoaded?'重新載入收藏':'載入我的收藏' }}</button>
+     <p v-if="bookmarkLoaded && !bookmarks.length" class="muted">目前沒有收藏。</p>
+     <article v-for="item in bookmarks" :key="item.id" class="bookmark">
+      <a :href="item.canonicalUrl" target="_blank" rel="noopener noreferrer">{{ item.originalUrl }}</a>
+      <p v-if="item.intent">{{ item.intent }}</p>
+      <p class="muted">{{ new Date(item.createdAt).toLocaleString('zh-TW') }} · {{ ({UNREAD:'未讀',IN_PROGRESS:'閱讀中',DONE:'已讀',ARCHIVED:'封存'})[item.status] }}</p>
+     </article>
+     <button v-if="nextCursor" class="secondary" :disabled="busy" @click="moreBookmarks">載入較舊收藏</button>
+     <p v-if="bookmarkLoaded" class="muted">已載入 {{ bookmarks.length }} 筆；{{ nextCursor?'尚有更多收藏':'已到本次分頁末端' }}。</p>
+     <p class="muted">與手機共用伺服器收藏。暫不支援刪除、編輯、離線儲存或自動抓取內容。</p>
+    </section>
     <button :disabled="busy" @click="logout">登出</button>
     <button class="secondary" :disabled="busy" @click="check">重新確認登入狀態</button>
    </section>
@@ -175,4 +238,5 @@ onBeforeUnmount(()=>{mounted=false;clearEnrollment();csrf.value='';profile.value
 
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f1f5f9;color:#0f172a;font-family:system-ui,sans-serif}.shell{min-height:100vh;display:grid;place-items:center;padding:24px}.card{width:min(100%,420px);background:#fff;border:1px solid #cbd5e1;border-radius:16px;padding:28px;box-shadow:0 12px 32px #0f172a0c}.eyebrow{font-size:12px;font-weight:700;letter-spacing:.1em;color:#1d4ed8}h1{font-size:28px;margin:8px 0}.muted{color:#475569;font-size:14px;line-height:1.6}form{display:grid;gap:10px;margin-top:24px}label{font-weight:600}input,button{width:100%;font:inherit;border-radius:8px;padding:12px}input{border:1px solid #94a3b8}button{border:0;background:#1d4ed8;color:white;font-weight:600;margin-top:8px;cursor:pointer}button.secondary{background:#e2e8f0;color:#0f172a}button:disabled{opacity:.5;cursor:default}.message{line-height:1.6;overflow-wrap:anywhere}
+.collection{margin:24px 0;border-top:1px solid #cbd5e1;padding-top:12px}.bookmark{padding:12px 0;border-bottom:1px solid #e2e8f0;overflow-wrap:anywhere}.bookmark a{color:#1d4ed8}.bookmark p{white-space:pre-wrap}
 </style>
