@@ -79,3 +79,14 @@ test('Web Google unlink requires both preview flags and POST',async()=>{
  assert.equal((await on(req('GET'),'unlinkGoogle')).status,405);
  assert.equal((await on(req('POST','{}'),'unlinkGoogle')).status,200);
 });
+
+test('Google link routes require both preview flags and exact methods',async()=>{
+ const off=createWebHttpAdapter({env:{WEB_AUTH_PREVIEW:'true'},makeService:()=>assert.fail()});
+ for(const action of ['linkGoogleBegin','linkGoogleCallback','linkGoogleFinish'])assert.equal((await off(req('POST','{}'),action)).status,404);
+ const on=createWebHttpAdapter({env:{WEB_AUTH_PREVIEW:'true',WEB_GOOGLE_PREVIEW:'true',WEB_GOOGLE_CLIENT_ID:'fixture.apps.googleusercontent.com'},makeService:()=>({linkGoogleBegin:async()=>({status:200}),linkGoogleCallback:async(h,u)=>({status:303,url:u}),linkGoogleFinish:async()=>({status:200})})});
+ const callback=req('GET');callback.url='/api/web/security/link-google/callback?state=fixture';
+ assert.equal((await on(callback,'linkGoogleCallback')).url,callback.url);
+ assert.equal((await on(req('POST','{}'),'linkGoogleCallback')).status,405);
+ assert.equal((await on(req('POST','{}'),'linkGoogleBegin')).status,200);
+ assert.equal((await on(req('POST','{}'),'linkGoogleFinish')).status,200);
+});

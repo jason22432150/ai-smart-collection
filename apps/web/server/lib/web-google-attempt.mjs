@@ -2,25 +2,40 @@ import {configuredOrigin,isOpaqueHandle,newHandle,WebAuthError} from './web-auth
 import {timingSafeEqual} from 'node:crypto';
 export const GOOGLE_WEB_CALLBACK='/api/web/google/callback';
 export const GOOGLE_WEB_ATTEMPT_COOKIE='__Host-smart_collection_google';
+export const GOOGLE_LINK_CALLBACK='/api/web/security/link-google/callback';
+export const GOOGLE_LINK_ATTEMPT_COOKIE='__Host-smart_collection_google_link';
 const TTL=300000;
+function profile(purpose){
+ if(purpose==='LOGIN')return {cookie:GOOGLE_WEB_ATTEMPT_COOKIE,callback:GOOGLE_WEB_CALLBACK};
+ if(purpose==='LINK_GOOGLE')return {cookie:GOOGLE_LINK_ATTEMPT_COOKIE,callback:GOOGLE_LINK_CALLBACK};
+ throw new WebAuthError(503);
+}
+function validActor(v){
+ return v&&typeof v.sessionKey==='string'&&/^[a-f0-9]{64}$/.test(v.sessionKey)&&[v.sessionId,v.userId].every(id=>typeof id==='string'&&/^[a-f0-9-]{36}$/.test(id));
+}
+function sameActor(a,b){return validActor(a)&&validActor(b)&&a.sessionKey===b.sessionKey&&a.sessionId===b.sessionId&&a.userId===b.userId;}
 export function webGoogleRedirect(origin){return configuredOrigin(origin)+GOOGLE_WEB_CALLBACK;}
-export function validateGoogleAuthorization(value,{publicOrigin,clientId}){
+export function validateGoogleAuthorization(value,{publicOrigin,clientId,purpose='LOGIN'}){
+ const {callback}=profile(purpose);
  let u;try{u=new URL(value);}catch{throw new WebAuthError(503);}
  const p=u.searchParams,keys=['client_id','redirect_uri','response_type','scope','state','nonce','code_challenge','code_challenge_method','access_type'];
- if(u.origin!=='https://accounts.google.com'||u.pathname!=='/o/oauth2/v2/auth'||u.username||u.password||u.hash||[...p.keys()].length!==keys.length||keys.some(k=>p.getAll(k).length!==1)||typeof clientId!=='string'||!clientId.endsWith('.apps.googleusercontent.com')||p.get('client_id')!==clientId||p.get('redirect_uri')!==webGoogleRedirect(publicOrigin)||p.get('response_type')!=='code'||p.get('scope')!=='openid email'||p.get('access_type')!=='online'||p.get('code_challenge_method')!=='S256'||!['state','nonce','code_challenge'].every(k=>isOpaqueHandle(p.get(k))))throw new WebAuthError(503);
+ if(purpose==='LINK_GOOGLE')keys.push('prompt');
+ if(u.origin!=='https://accounts.google.com'||u.pathname!=='/o/oauth2/v2/auth'||u.username||u.password||u.hash||[...p.keys()].length!==keys.length||keys.some(k=>p.getAll(k).length!==1)||typeof clientId!=='string'||!clientId.endsWith('.apps.googleusercontent.com')||p.get('client_id')!==clientId||p.get('redirect_uri')!==configuredOrigin(publicOrigin)+callback||(purpose==='LINK_GOOGLE'&&p.get('prompt')!=='select_account')||p.get('response_type')!=='code'||p.get('scope')!=='openid email'||p.get('access_type')!=='online'||p.get('code_challenge_method')!=='S256'||!['state','nonce','code_challenge'].every(k=>isOpaqueHandle(p.get(k))))throw new WebAuthError(503);
  return {url:u.href,state:p.get('state')};
 }
-export function createGoogleWebAttempts({now=Date.now,maxAttempts=100}={}){
+export function createGoogleWebAttempts({now=Date.now,maxAttempts=100,purpose='LOGIN'}={}){
+ const {cookie}=profile(purpose);
  if(!Number.isSafeInteger(maxAttempts)||maxAttempts<1||maxAttempts>1000)throw new WebAuthError(503);
  const attempts=new Map();
  function prune(){for(const [key,v] of attempts)if(v.expiresAt<=now())attempts.delete(key);}
  return Object.freeze({
-  issue({state,clientBinding,invitationToken,expiresAt}){
+  issue({state,clientBinding,invitationToken,expiresAt,actor,grant}){
    prune();
    if(!isOpaqueHandle(state)||!isOpaqueHandle(clientBinding)||(invitationToken!==undefined&&!isOpaqueHandle(invitationToken))||!Number.isSafeInteger(expiresAt)||expiresAt<=now()||attempts.size>=maxAttempts)throw new WebAuthError(503);
+   if(purpose==='LINK_GOOGLE'?(!validActor(actor)||!isOpaqueHandle(grant)||invitationToken!==undefined):(actor!==undefined||grant!==undefined))throw new WebAuthError(503);
    const handle=newHandle(),expiry=Math.min(expiresAt,now()+TTL);
-   attempts.set(handle,{state,clientBinding,invitationToken,expiresAt:expiry});
-   return {handle,cookie:GOOGLE_WEB_ATTEMPT_COOKIE+'='+handle+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age='+Math.max(1,Math.floor((expiry-now())/1000))};
+   attempts.set(handle,{state,clientBinding,invitationToken,expiresAt:expiry,...(purpose==='LINK_GOOGLE'?{actor:Object.freeze({...actor}),grant}:{})});
+   return {handle,cookie:cookie+'='+handle+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age='+Math.max(1,Math.floor((expiry-now())/1000))};
   },
   discard(handle){if(isOpaqueHandle(handle))attempts.delete(handle);},
   capture(handle,state,code){
@@ -30,15 +45,17 @@ export function createGoogleWebAttempts({now=Date.now,maxAttempts=100}={}){
    if(!v||Object.hasOwn(v,'code')||!timingSafeEqual(Buffer.from(v.state),Buffer.from(state)))throw new WebAuthError(401);
    v.code=code;
   },
-  redeem(handle){
+  redeem(handle,actor){
    prune();
    if(!isOpaqueHandle(handle))throw new WebAuthError(401);
    const v=attempts.get(handle);
    if(!v||!Object.hasOwn(v,'code'))throw new WebAuthError(401);
+   if(purpose==='LINK_GOOGLE'&&!sameActor(v.actor,actor))throw new WebAuthError(409);
    attempts.delete(handle);
    return Object.freeze({...v});
   },
   consume(handle,state){
+   if(purpose!=='LOGIN')throw new WebAuthError(403);
    prune();
    if(!isOpaqueHandle(handle)||!isOpaqueHandle(state))throw new WebAuthError(401);
    const v=attempts.get(handle);
@@ -47,23 +64,25 @@ export function createGoogleWebAttempts({now=Date.now,maxAttempts=100}={}){
   }
  });
 }
-export function clearGoogleWebAttempt(){return GOOGLE_WEB_ATTEMPT_COOKIE+'=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0';}
+export function clearGoogleWebAttempt(purpose='LOGIN'){return profile(purpose).cookie+'=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0';}
 
 const validCode=code=>typeof code==='string'&&code.length>0&&code.length<=4096&&/^[\x21-\x7e]+$/.test(code);
-export function readGoogleAttempt(headers){
+export function readGoogleAttempt(headers,purpose='LOGIN'){
+ const cookie=profile(purpose).cookie;
  const raw=headers.get('cookie');
  if(raw===null)return null;
  if(raw.length>8192)throw new WebAuthError(400);
- const found=raw.split(';').map(v=>v.trim()).filter(v=>v.split('=',1)[0].trim()===GOOGLE_WEB_ATTEMPT_COOKIE);
+ const found=raw.split(';').map(v=>v.trim()).filter(v=>v.split('=',1)[0].trim()===cookie);
  if(found.length===0)return null;
- if(found.length!==1||!found[0].startsWith(GOOGLE_WEB_ATTEMPT_COOKIE+'='))throw new WebAuthError(400);
- const handle=found[0].slice(GOOGLE_WEB_ATTEMPT_COOKIE.length+1);
+ if(found.length!==1||!found[0].startsWith(cookie+'='))throw new WebAuthError(400);
+ const handle=found[0].slice(cookie.length+1);
  if(!isOpaqueHandle(handle))throw new WebAuthError(400);
  return handle;
 }
-export function parseGoogleCallback(raw){
- if(typeof raw!=='string'||raw.length>8192||!raw.startsWith(GOOGLE_WEB_CALLBACK+'?')||raw.includes('#'))throw new WebAuthError(400);
- const query=new URLSearchParams(raw.slice(GOOGLE_WEB_CALLBACK.length+1));
+export function parseGoogleCallback(raw,purpose='LOGIN'){
+ const {callback}=profile(purpose);
+ if(typeof raw!=='string'||raw.length>8192||!raw.startsWith(callback+'?')||raw.includes('#'))throw new WebAuthError(400);
+ const query=new URLSearchParams(raw.slice(callback.length+1));
  const allowed=['state','code','error','error_description','scope','authuser','prompt','hd','iss'];
  for(const [k,v] of query)if(!allowed.includes(k)||query.getAll(k).length!==1||v.length>4096)throw new WebAuthError(400);
  const state=query.get('state'),code=query.get('code'),error=query.get('error');

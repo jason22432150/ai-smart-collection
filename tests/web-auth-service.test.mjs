@@ -6,7 +6,7 @@ import {createWebAuthService} from '../apps/web/server/lib/web-auth-service.mjs'
 const origin='https://web.example.test',api='https://api.example.test';
 const start=Date.parse('2026-01-01T00:00:00Z');
 function fixture(googleClientId=null){
- let now=start,mode='normal',pair,refreshes=0;
+ let now=start,mode='normal',pair,refreshes=0,linkGrant,linkBinding,linkState;
  const userId=randomUUID(),family=randomUUID(),calls=[],bookmarkRows=Array.from({length:21},(_,i)=>({id:randomUUID(),originalUrl:'https://example.test/'+i+'?utm_source=fixture',canonicalUrl:'https://example.test/'+i,intent:null,status:'UNREAD',createdAt:new Date(start-i*1000).toISOString()}));
  const deviceRows=[family,...Array.from({length:20},()=>randomUUID())].sort().map(id=>({familyId:id,deviceLabel:id===family?'Web browser':'Test device',createdAt:new Date(start).toISOString(),lastRefreshAt:new Date(start).toISOString(),expiresAt:new Date(start+86400000).toISOString(),current:id===family}));
  const mint=()=>({userId,sessionId:randomUUID(),refreshFamilyId:family,accessToken:'eyJ.fixture.'+newHandle(),refreshToken:newHandle(),expiresAt:new Date(now+86400000).toISOString(),accessExpiresAt:new Date(now+900000).toISOString(),confirmBy:new Date(now+300000).toISOString()});
@@ -49,6 +49,23 @@ function fixture(googleClientId=null){
   if(path==='/api/v1/auth/sessions/revoke'){
    assert.notEqual(body.familyId,family);
    return json({accepted:true,secret:'private'});
+  }
+  if(path==='/api/v1/auth/web/link/google/reauth'){
+   assert.deepEqual(body,{password:'fixture password'});
+   if(mode==='securityDenied')return json({},401);
+   linkGrant=newHandle();return json({grant:linkGrant,expiresAt:new Date(now+300000).toISOString()});
+  }
+  if(path==='/api/v1/auth/web/link/google/begin'){
+   assert.equal(body.grant,linkGrant);linkBinding=body.clientBinding;linkState=newHandle();
+   const u=new URL('https://accounts.google.com/o/oauth2/v2/auth');
+   u.search=new URLSearchParams({client_id:googleClientId,redirect_uri:origin+'/api/web/security/link-google/callback',response_type:'code',scope:'openid email',state:linkState,nonce:newHandle(),code_challenge:newHandle(),code_challenge_method:'S256',access_type:'online',prompt:'select_account'});
+   return json({authorizationUrl:u.href,expiresAt:new Date(now+300000).toISOString()});
+  }
+  if(path==='/api/v1/auth/web/link/google/complete'){
+   assert.deepEqual(body,{grant:linkGrant,clientBinding:linkBinding,state:linkState,code:'fixture-code'});
+   if(mode==='securityOffline')throw Error('private security diagnostic');
+   if(mode==='securityDenied')return json({},401);
+   return json({userId:mode==='wrongOwner'?randomUUID():userId,provider:'GOOGLE',requiresLogin:true});
   }
   if(path==='/api/v1/auth/web/unlink/google'){
    assert.deepEqual(body,{password:'fixture password'});
@@ -337,4 +354,58 @@ test('Web Google unlink requires retained password and CSRF, confirms exact owne
  const off=fixture(),h=await login(off),count=off.calls.length;
  assert.equal((await off.service.unlinkGoogle(headers(h),{password:'fixture password'})).status,503);
  assert.equal(off.calls.length,count);
+});
+
+async function beginLink(f,h){
+ const result=await f.service.linkGoogleBegin(headers(h),{password:'fixture password'});
+ assert.equal(result.status,200);assert.deepEqual(Object.keys(result.body),['authorizationUrl']);
+ assert.match(result.headers['Set-Cookie'],/^__Host-smart_collection_google_link=/);
+ const cookie=result.headers['Set-Cookie'].split(';')[0],state=new URL(result.body.authorizationUrl).searchParams.get('state');
+ return {h:{...h,cookie:h.cookie+'; '+cookie},cookie,state,url:'/api/web/security/link-google/callback?state='+state+'&code=fixture-code'};
+}
+test('Google link uses isolated callback, captured once, exact cookie/CSRF and explicit finish',async()=>{
+ const f=fixture('fixture.apps.googleusercontent.com'),h=await login(f),count=f.calls.length;
+ assert.equal((await f.service.linkGoogleBegin(headers({...h,'x-csrf-token':newHandle()}),{password:'fixture password'})).status,403);
+ assert.equal(f.calls.length,count);
+ const link=await beginLink(f,h);
+ assert.equal((await f.service.linkGoogleFinish(headers(link.h),{})).status,409);
+ assert.equal(f.service.googleCallback(new Headers({cookie:link.cookie}),link.url).headers.Location,'/?google=failed');
+ assert.equal(f.service.linkGoogleCallback(new Headers({cookie:link.cookie}),link.url+'&state='+link.state).headers.Location,'/?linkGoogle=failed');
+ assert.equal(f.service.linkGoogleCallback(new Headers({cookie:link.cookie}),link.url).headers.Location,'/?linkGoogle=return');
+ assert.equal(f.service.linkGoogleCallback(new Headers({cookie:link.cookie}),link.url).headers.Location,'/?linkGoogle=failed');
+ assert.equal((await f.service.linkGoogleFinish(headers({...link.h,origin:'https://evil.test'}),{})).status,403);
+ const other=await login(f);
+ assert.equal((await f.service.linkGoogleFinish(headers({...other,cookie:other.cookie+'; '+link.cookie}),{})).status,409);
+ // Restore a fresh fixture for success; the other login changes the mock pair.
+ const g=fixture('fixture.apps.googleusercontent.com'),gh=await login(g),good=await beginLink(g,gh);
+ assert.equal(g.service.linkGoogleCallback(new Headers({cookie:good.cookie}),good.url).headers.Location,'/?linkGoogle=return');
+ const result=await g.service.linkGoogleFinish(headers(good.h),{});
+ assert.equal(result.status,200);assert.deepEqual(result.body,{signedOut:true,remoteConfirmed:true,requiresLogin:true});
+ assert.equal(result.headers['Set-Cookie'].length,2);assert.ok(result.headers['Set-Cookie'].every(v=>v.includes('Max-Age=0')));
+ assert.equal((await g.service.linkGoogleFinish(headers(good.h),{})).status,401);
+});
+test('Google link cancellation does not revoke current session; rotation cannot move a pending grant',async()=>{
+ const f=fixture('fixture.apps.googleusercontent.com'),h=await login(f),link=await beginLink(f,h);
+ const url='/api/web/security/link-google/callback?state='+link.state+'&error=access_denied';
+ assert.equal(f.service.linkGoogleCallback(new Headers({cookie:link.cookie}),url).headers.Location,'/?linkGoogle=return');
+ assert.deepEqual((await f.service.linkGoogleFinish(headers(link.h),{})).body,{cancelled:true});
+ assert.equal((await f.service.session(headers(h))).status,200);
+ const g=fixture('fixture.apps.googleusercontent.com'),gh=await login(g);
+ g.time=start+600000;const pending=await beginLink(g,gh);
+ assert.equal(g.service.linkGoogleCallback(new Headers({cookie:pending.cookie}),pending.url).headers.Location,'/?linkGoogle=return');
+ g.time=start+875000;assert.equal((await g.service.session(headers(gh))).status,200);assert.equal(g.refreshes,1);
+ const before=g.calls.length;
+ assert.equal((await g.service.linkGoogleFinish(headers(pending.h),{})).status,409);
+ assert.equal(g.calls.length,before);
+});
+test('Google link ambiguous exchange or invalid returned owner invalidates local session without retry',async()=>{
+ for(const mode of ['securityOffline','securityDenied','wrongOwner']){
+  const f=fixture('fixture.apps.googleusercontent.com'),h=await login(f),link=await beginLink(f,h);
+  f.service.linkGoogleCallback(new Headers({cookie:link.cookie}),link.url);
+  f.mode=mode;const result=await f.service.linkGoogleFinish(headers(link.h),{});
+  assert.equal(result.status,mode==='securityDenied'?401:503);
+  assert.deepEqual(result.body,{signedOut:true,remoteConfirmed:false,requiresLogin:true});
+  assert.equal((await f.service.session(headers(h))).status,401);
+  assert.equal(f.calls.filter(v=>v.endsWith('/link/google/complete')).length,1);
+ }
 });

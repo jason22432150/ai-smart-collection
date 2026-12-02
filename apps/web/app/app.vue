@@ -4,8 +4,8 @@ const mode=ref('login'),invite=ref(''),proof=ref(''),username=ref(''),confirmPas
 function clearEnrollment(){invite.value='';proof.value='';username.value='';password.value='';confirmPassword.value='';}
 function chooseMode(next){if(busy.value)return;clearEnrollment();message.value='';mode.value=next;}
 const bookmarks=ref([]),nextCursor=ref(null),bookmarkUrl=ref(''),bookmarkIntent=ref(''),bookmarkLoaded=ref(false);
-const devices=ref([]),deviceCursor=ref(null),devicesLoaded=ref(false),currentPassword=ref(''),newPassword=ref(''),confirmNewPassword=ref(''),unlinkPassword=ref('');
-function clearSecurity(){unlinkPassword.value='';devices.value=[];deviceCursor.value=null;devicesLoaded.value=false;currentPassword.value='';newPassword.value='';confirmNewPassword.value='';}
+const devices=ref([]),deviceCursor=ref(null),devicesLoaded=ref(false),currentPassword=ref(''),newPassword=ref(''),confirmNewPassword=ref(''),unlinkPassword=ref(''),linkPassword=ref(''),linkReturned=ref(false);
+function clearSecurity(){linkPassword.value='';linkReturned.value=false;unlinkPassword.value='';devices.value=[];deviceCursor.value=null;devicesLoaded.value=false;currentPassword.value='';newPassword.value='';confirmNewPassword.value='';}
 let pendingSave=null;
 function clearBookmarks(){clearSecurity();bookmarks.value=[];nextCursor.value=null;bookmarkUrl.value='';bookmarkIntent.value='';bookmarkLoaded.value=false;pendingSave=null;}
 let mounted=false;
@@ -192,6 +192,32 @@ const changePassword=()=>run(async()=>{
  currentPassword.value='';newPassword.value='';confirmNewPassword.value='';
  await finishSecurity('security/password-change',body,'密碼已變更，所有登入裝置已撤銷。請使用新密碼登入。','未確認密碼變更成功，可能遭拒絕或網路中斷。');
 });
+const linkGoogle=()=>run(async()=>{
+ if(!profile.value?.providers.includes('EMAIL')||profile.value.providers.includes('GOOGLE')||!linkPassword.value)return;
+ const password=linkPassword.value;linkPassword.value='';linkReturned.value=false;
+ const result=await call('security/link-google/begin',{password},csrf.value);
+ if(!mounted)return;
+ if(result.status===200&&typeof result.data.authorizationUrl==='string'){
+  const url=new URL(result.data.authorizationUrl);
+  if(url.origin!=='https://accounts.google.com'||url.pathname!=='/o/oauth2/v2/auth'||url.username||url.password||url.hash||url.searchParams.get('redirect_uri')!==window.location.origin+'/api/web/security/link-google/callback')throw Error('invalid_google_link_url');
+  window.location.assign(url.href);return;
+ }
+ if(result.status===401){message.value='密碼或登入驗證未通過，請重新確認登入狀態。';}
+ else if(result.status===404)message.value='Google 帳號連結預覽尚未啟用。';
+ else securityFailure(result);
+});
+const finishLinkGoogle=()=>run(async()=>{
+ if(!linkReturned.value||!profile.value?.providers.includes('EMAIL')||profile.value.providers.includes('GOOGLE'))return;
+ if(!window.confirm('確定將剛才授權的 Google 帳號連結至目前帳號？成功後所有裝置需要重新登入。'))return;
+ linkReturned.value=false;
+ const result=await call('security/link-google/finish',{},csrf.value);
+ if(!mounted)return;
+ if(result.data?.signedOut===true){
+  signedOut();message.value=result.status===200&&result.data.remoteConfirmed===true?'Google 帳號已連結，請重新登入。':'未確認 Google 連結成功，請重新登入後檢查。';
+ }else if(result.status===200&&result.data.cancelled===true)message.value='已取消 Google 授權，登入狀態不變。';
+ else if(result.status===409)message.value='原授權已過期或登入狀態已變更，請重新開始。';
+ else securityFailure(result);
+});
 const unlinkGoogle=()=>run(async()=>{
  if(!profile.value?.providers.includes('EMAIL')||!profile.value.providers.includes('GOOGLE')||!unlinkPassword.value)return;
  if(!window.confirm('確定解除 Google 登入？收藏仍會保留，所有裝置須重新登入；之後請使用 Email 與密碼。'))return;
@@ -208,7 +234,17 @@ const logout=()=>run(async()=>{
 });
 onMounted(()=>{
  mounted=true;
- const url=new URL(window.location.href),returned=url.searchParams.get('google');
+ const url=new URL(window.location.href),returned=url.searchParams.get('google'),link=url.searchParams.get('linkGoogle');
+ if(link==='return'||link==='failed'){
+  window.history.replaceState(window.history.state,'',url.pathname);
+  void check().then(()=>{
+   if(!mounted)return;
+   if(link==='return'&&phase.value==='signedIn'&&profile.value?.providers.includes('EMAIL')&&!profile.value.providers.includes('GOOGLE')){
+    linkReturned.value=true;message.value='已返回 Google 授權流程，請確認是否完成帳號連結。';
+   }else message.value='Google 連結未完成，請重新開始。';
+  });
+  return;
+ }
  if(returned==='return'||returned==='failed'){
   // Only a fixed non-secret result marker is removed, never OAuth code/state.
   window.history.replaceState(window.history.state,'',url.pathname);
@@ -311,6 +347,13 @@ onBeforeUnmount(()=>{mounted=false;clearBookmarks();clearEnrollment();csrf.value
       <label for="confirm-new-password">確認新密碼</label><input id="confirm-new-password" v-model="confirmNewPassword" type="password" autocomplete="new-password" required maxlength="512" :disabled="busy">
       <button type="submit" :disabled="busy">變更密碼並登出所有裝置</button>
      </form>
+     <form v-if="profile.providers.includes('EMAIL') && !profile.providers.includes('GOOGLE')" @submit.prevent="linkGoogle">
+      <h3>連結 Google 帳號</h3>
+      <p class="muted">需再次驗證 Email 密碼。連結成功後所有裝置均須重新登入，收藏仍保留。</p>
+      <label for="link-password">目前 Email 密碼</label><input id="link-password" v-model="linkPassword" type="password" autocomplete="current-password" maxlength="512" required :disabled="busy">
+      <button type="submit" :disabled="busy">前往 Google 授權</button>
+     </form>
+     <button v-if="linkReturned" class="secondary" :disabled="busy" @click="finishLinkGoogle">確認完成 Google 連結</button>
      <form v-if="profile.providers.includes('EMAIL') && profile.providers.includes('GOOGLE')" @submit.prevent="unlinkGoogle">
       <h3>解除 Google 登入</h3>
       <p class="muted">保留 Email 登入及收藏，成功後撤銷全部登入裝置。需確認保留的 Email 密碼。</p>

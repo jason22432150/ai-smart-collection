@@ -52,6 +52,22 @@ export function createWebUpstream({apiOrigin,http=fetch,now=Date.now,timeoutMs=1
   if((await call(path,body,undefined,status)).accepted!==true)throw new WebAuthError(503);
  }
  return Object.freeze({
+  async linkGoogleReauth(pair,password){
+   if(!text(password,512))throw new WebAuthError(400);
+   const result=await call('auth/web/link/google/reauth',{password},pair.accessToken);
+   const expiresAt=Date.parse(result.expiresAt);
+   if(!isOpaqueHandle(result.grant)||!Number.isSafeInteger(expiresAt)||expiresAt<=now())throw new WebAuthError(503);
+   return {grant:result.grant,expiresAt};
+  },
+  async linkGoogleBegin(pair,grant,clientBinding){
+   if(!isOpaqueHandle(grant)||!isOpaqueHandle(clientBinding))throw new WebAuthError(503);
+   return call('auth/web/link/google/begin',{grant,clientBinding},pair.accessToken);
+  },
+  async linkGoogleComplete(pair,{grant,clientBinding,state,code}){
+   if(![grant,clientBinding,state].every(isOpaqueHandle)||!text(code,4096))throw new WebAuthError(503);
+   const result=await call('auth/web/link/google/complete',{grant,clientBinding,state,code},pair.accessToken);
+   if(result.userId!==pair.userId||result.provider!=='GOOGLE'||result.requiresLogin!==true)throw new WebAuthError(503);
+  },
   async unlinkGoogle(pair,password){
    if(!text(password,512))throw new WebAuthError(400);
    const result=await call('auth/web/unlink/google',{password},pair.accessToken);
