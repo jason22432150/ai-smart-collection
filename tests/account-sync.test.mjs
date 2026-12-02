@@ -105,3 +105,20 @@ test('share batch is scoped to the exact confirmed session and persists offline 
   assert.equal(f.calls.length,0);
  }finally{f.close();}
 });
+
+test('partial share write preserves durable prefix, retry deduplicates, other account sees nothing',async()=>{
+ const f=fixture();try{
+  const s=await f.manager.signIn('a@example.test','password');const urls=['https://example.org/first','https://example.org/second'];
+  let n=0;
+  const failing=createAccountCollection(f.manager,async(o,v)=>{
+   const real=await f.open(o,v);
+   return {...real,queue:async(url)=>{if(++n===2)throw Error('SQLITE_FULL');await real.queue(url);}};
+  });
+  await assert.rejects(failing.queueMany(s,urls),/SQLITE_FULL/);
+  const prefix=await f.collection.list(s);assert.equal(prefix.length,1);
+  await f.collection.queueMany(s,urls);const rows=await f.collection.list(s);assert.equal(rows.length,2);assert.ok(rows.some(r=>r.id===prefix[0].id));assert.equal(f.calls.length,0);
+  await f.manager.logout();f.owner=b;const other=await f.manager.signIn('b@example.test','password');
+  assert.equal((await f.collection.list(other)).length,0);
+  await assert.rejects(f.collection.queueMany(s,urls),/signed_out/);
+ }finally{f.close();}
+});

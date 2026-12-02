@@ -452,3 +452,25 @@ test('password change cannot race an outstanding account link or unlink',async()
  const e=unlinkEmailFixture(),n=e.manager();await n.signIn('user@example.test','password');await n.beginEmailUnlink(owner,entropy);
  await assert.rejects(n.changePassword(owner,'old password fixture','new password fixture'),/session_exists/);
 });
+
+test('device operations bind exact displayed session and report the verified rotated session',async()=>{
+ const f=fixture(),m=f.manager(),s=await m.signIn('user@example.test','fixture password');
+ f.time=start+890000;
+ const result=await m.devicesForSession(s);
+ assert.equal(result.session.sessionId,f.second.sessionId);
+ assert.deepEqual(result.page,{items:[],nextCursor:null});
+ const count=f.events.filter(e=>e.startsWith('auth/sessions?')).length;
+ await assert.rejects(m.devicesForSession(s),/signed_out/);
+ await assert.rejects(m.revokeDeviceForSession(s,randomUUID()),/signed_out/);
+ assert.equal(f.events.filter(e=>e.startsWith('auth/sessions?')).length,count);
+ assert.equal(f.revoked.length,0);
+ const target=randomUUID();assert.equal((await m.revokeDeviceForSession(result.session,target)).sessionId,result.session.sessionId);
+ assert.deepEqual(f.revoked,[{familyId:target}]);
+});
+test('expired refresh lifetime hides snapshot even before next async local operation',async()=>{
+ const f=fixture(),m=f.manager(),s=await m.signIn('user@example.test','fixture password');
+ f.time=start+86400001;
+ assert.equal(m.snapshot(),null);
+ await assert.rejects(m.accountLocal(s,async()=>{throw Error('must not read');}),/signed_out/);
+ assert.equal(f.raw,null);assert.equal(f.events.filter(e=>e==='auth/refresh').length,0);
+});

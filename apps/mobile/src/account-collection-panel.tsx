@@ -24,18 +24,18 @@ export default function AccountCollectionPanel({session,manager,collection,busy,
  const mounted=useRef(false);
  const active=()=>mounted.current&&sameAccountSession(session,manager.snapshot());
  async function reload(){
-  const ticket=gate.begin();setLoading(true);
+  const ticket=gate.begin();setLoading(true);setLoaded(false);setItems([]);
   try{
    const rows=await collection.list(session);
    if(mounted.current&&gate.accepts(ticket,session,manager.snapshot())){setItems(rows);setLoaded(true);}
-   else if(mounted.current&&!sameAccountSession(session,manager.snapshot()))onRecovery();
+   else if(mounted.current&&gate.current(ticket)&&!sameAccountSession(session,manager.snapshot()))onRecovery();
   }catch{
    if(mounted.current&&gate.accepts(ticket,session,manager.snapshot())){setItems([]);setLoaded(false);onMessage('無法讀取本機收藏，請重新整理。');}
-   else if(mounted.current&&!sameAccountSession(session,manager.snapshot()))onRecovery();
+   else if(mounted.current&&gate.current(ticket)&&!sameAccountSession(session,manager.snapshot()))onRecovery();
   }finally{if(mounted.current&&gate.accepts(ticket,session,manager.snapshot()))setLoading(false);}
  }
  useFocusEffect(useCallback(()=>{
-  mounted.current=true;void reload();
+  mounted.current=true;setUrl('');setItems([]);setLoaded(false);void reload();
   return()=>{mounted.current=false;gate.cancel();};
  },[session.userId,session.sessionId,manager,collection]));
  function failed(){
@@ -44,17 +44,19 @@ export default function AccountCollectionPanel({session,manager,collection,busy,
  }
  const save=()=>void run(async()=>{
   if(!active()){failed();return;}
-  const value=url.trim();
+  const ticket=gate.begin(),value=url.trim();
   try{normalizeSharedUrl(value);}catch{onMessage('請輸入有效的 HTTP 或 HTTPS 網址。');return;}
   await collection.queue(session,value);
+  if(!mounted.current||!gate.current(ticket))return;
   if(!active()){failed();return;}
   setUrl('');onMessage('網址已保存於手機（如已存在則保留原收藏）。尚未同步的收藏可稍後傳送。');
   await reload();
  },failed);
  const sync=()=>void run(async()=>{
   if(!active()){failed();return;}
+  const ticket=gate.begin();
   const result=await collection.sync(session);
-  if(!mounted.current)return;
+  if(!mounted.current||!gate.current(ticket))return;
   if(!result.session||result.session.userId!==session.userId||!sameAccountSession(result.session,manager.snapshot())){failed();return;}
   const text='本批同步：成功 '+result.done+' 筆，失敗 '+result.failed+' 筆。'+(result.stopped?'同步已暫停，未完成收藏仍保留於手機。':'每批最多 20 筆。');
   if(!sameAccountSession(session,result.session)){
@@ -85,12 +87,12 @@ export default function AccountCollectionPanel({session,manager,collection,busy,
   {button('同步待傳收藏（最多 20 筆）',sync,!loaded||queued===0)}
   {loading?<Text style={styles.caption}>讀取中…</Text>:loaded?<Text style={styles.caption}>共 {items.length} 筆，待同步 {queued} 筆</Text>:<Text style={styles.caption}>尚未成功讀取收藏。</Text>}
   {loaded&&!loading&&items.length===0&&<Text style={styles.caption}>此裝置尚無本機收藏。</Text>}
-  {items.slice(0,limit).map(item=><View key={item.id} style={styles.item}>
+  {loaded&&!loading&&items.slice(0,limit).map(item=><View key={item.id} style={styles.item}>
    <Text numberOfLines={3} style={styles.link}>{item.originalUrl}</Text>
    <Text style={styles.caption}>{bookmarkStatus(item)}</Text>
    {button('開啟原始網址',()=>open(item),false,true)}
   </View>)}
-  {items.length>limit&&button('顯示更多收藏',()=>setLimit(v=>v+20),false,true)}
+  {loaded&&!loading&&items.length>limit&&button('顯示更多收藏',()=>setLimit(v=>v+20),false,true)}
  </View>;
 }
 const styles=StyleSheet.create({
