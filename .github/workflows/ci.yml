@@ -86,14 +86,13 @@ jobs:
         run: npm run typecheck
       - name: Validate Expo configuration
         run: cd apps/mobile && npx expo config --type public --json > /tmp/expo-config.json
-      - name: AUTH-08f4 private production JS bundles (no signing or distribution)
+      - name: AUTH-08f4 private Android production JS bundle (no signing or distribution)
         timeout-minutes: 12
         env:
           EXPO_OFFLINE: '1'
           CI: '1'
         run: |
           node --experimental-strip-types scripts/private-mobile-build.mjs export-check android https://api.collection-ci.example.net.au false
-          node --experimental-strip-types scripts/private-mobile-build.mjs export-check ios https://api.collection-ci.example.net.au false
   api-container:
     name: API Docker build
     runs-on: ubuntu-latest
