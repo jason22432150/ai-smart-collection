@@ -23,3 +23,12 @@ assert.doesNotMatch(web,/\bnpm install\b/);
 assert.match(web,/USER node/);
 assert.match(web,/WEB_AUTH_PREVIEW=false WEB_GOOGLE_PREVIEW=false/);
 assert.match(workflow,/docker build --file apps\/web\/Dockerfile/);
+
+// Both images preserve lockfile installs, isolate cache attempts and fail after bounded retries.
+for(const file of [docker,web]){
+ assert.match(file,/for attempt in 1 2; do/);
+ assert.match(file,/cache="\$\(mktemp -d\)"/);
+ assert.match(file,/--cache "\$cache" --fetch-retries=2 --fetch-timeout=120000/);
+ assert.match(file,/done; exit 1/);
+ assert.doesNotMatch(file,/npm (?:ci|cache clean)[^\n]*--force/);
+}

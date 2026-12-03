@@ -5,7 +5,16 @@ WORKDIR /workspace
 COPY package.json package-lock.json ./
 COPY apps/api/package.json ./apps/api/package.json
 COPY apps/mobile/package.json ./apps/mobile/package.json
-RUN npm ci --workspace @smart-collection/api --include-workspace-root --no-audit --no-fund
+# Fresh per-attempt cache, bounded retries for transient registry/cache errors.
+RUN set -eu; \
+    for attempt in 1 2; do \
+      cache="$(mktemp -d)"; \
+      if npm ci --workspace @smart-collection/api --include-workspace-root --no-audit --no-fund --cache "$cache" --fetch-retries=2 --fetch-timeout=120000 --fetch-retry-mintimeout=1000 --fetch-retry-maxtimeout=10000; then \
+        rm -rf "$cache"; exit 0; \
+      fi; \
+      rm -rf "$cache"; \
+      echo "Locked dependency installation failed (attempt $attempt)" >&2; \
+    done; exit 1
 COPY apps/api/tsconfig.json apps/api/tsconfig.build.json ./apps/api/
 COPY apps/api/src ./apps/api/src
 RUN npm run build --workspace @smart-collection/api \
@@ -49,8 +58,16 @@ WORKDIR /workspace
 COPY package.json package-lock.json ./
 COPY apps/api/package.json ./apps/api/package.json
 COPY apps/mobile/package.json ./apps/mobile/package.json
-RUN npm ci --workspace @smart-collection/api --include-workspace-root --omit=dev --no-audit --no-fund \
- && npm cache clean --force
+# Fresh per-attempt cache, bounded retries for transient registry/cache errors.
+RUN set -eu; \
+    for attempt in 1 2; do \
+      cache="$(mktemp -d)"; \
+      if npm ci --workspace @smart-collection/api --include-workspace-root --omit=dev --no-audit --no-fund --cache "$cache" --fetch-retries=2 --fetch-timeout=120000 --fetch-retry-mintimeout=1000 --fetch-retry-maxtimeout=10000; then \
+        rm -rf "$cache"; exit 0; \
+      fi; \
+      rm -rf "$cache"; \
+      echo "Locked dependency installation failed (attempt $attempt)" >&2; \
+    done; exit 1
 COPY --from=build /workspace/apps/api/dist ./apps/api/dist
 USER node
 EXPOSE 3000
