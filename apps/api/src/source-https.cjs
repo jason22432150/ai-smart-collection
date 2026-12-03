@@ -52,6 +52,16 @@ async function pinnedAddress(host,resolveHost,signal){
  return Object.freeze({address:selected.address,family:selected.family});
 }
 const REDIRECTS=new Set([301,302,303,307,308]);
+function parseTextType(type){
+ if(typeof type!=='string')fail('source_type_blocked');
+ // Conservative grammar: accept a single optional charset parameter, never
+ // silently strip conflicting or unsupported declarations.
+ const match=/^(text\/html|application\/xhtml\+xml|text\/plain)(?:\s*;\s*charset\s*=\s*(?:"([a-z0-9_-]+)"|([a-z0-9_-]+)))?\s*$/i.exec(type);
+ if(!match)fail('source_type_blocked');
+ const charset=(match[2]??match[3]??null)?.toLowerCase()??null;
+ if(charset!==null&&!['utf-8','utf8'].includes(charset))fail('source_encoding_blocked');
+ return {contentType:match[1].toLowerCase(),charset};
+}
 function getOnce(url,pin,send,signal){
  return new Promise((resolve,reject)=>{
   let req,res,done=false;
@@ -88,8 +98,7 @@ function getOnce(url,pin,send,signal){
      if(res.statusCode!==200){finish('source_http_status');return;}
      const encoding=res.headers['content-encoding'];
      if(encoding!==undefined&&(typeof encoding!=='string'||encoding.toLowerCase()!=='identity')){finish('source_encoding_blocked');return;}
-     const type=res.headers['content-type'];
-     if(typeof type!=='string'||! /^(?:text\/html|application\/xhtml\+xml|text\/plain)(?:\s*;|$)/i.test(type)){finish('source_type_blocked');return;}
+     let type;try{type=parseTextType(res.headers['content-type']);}catch(e){finish(e.message);return;}
      const length=res.headers['content-length'];
      if(length!==undefined&&(typeof length!=='string'||!/^\d{1,10}$/.test(length)||Number(length)>MAX_BYTES)){finish('source_body_limit');return;}
      let count=0;const chunks=[];
@@ -104,7 +113,7 @@ function getOnce(url,pin,send,signal){
      res.on('close',()=>{if(!done)finish('source_response_failed');});
      res.on('end',()=>{
       if(!res.complete||(length!==undefined&&Number(length)!==count)){finish('source_response_failed');return;}
-      finish(null,{body:Buffer.concat(chunks,count),contentType:type.split(';')[0].trim().toLowerCase()});
+      finish(null,{body:Buffer.concat(chunks,count),...type});
      });
     }catch{finish('source_response_failed');}
    });
@@ -116,7 +125,8 @@ function getOnce(url,pin,send,signal){
 function createPublicWebTransport({resolveHost=lookup,send=request}={}){
  if(typeof resolveHost!=='function'||typeof send!=='function')throw TypeError('invalid_source_transport_configuration');
  let active=0;
- return async function fetchPublicWeb(value){
+ return async function fetchPublicWeb(value,{beforeRequest=null}={}){
+  if(beforeRequest!==null&&typeof beforeRequest!=='function')fail('source_authorization_blocked');
   let url=target(value);
   const origin=url.origin;
   if(active>=MAX_ACTIVE)fail('source_busy');
@@ -124,7 +134,14 @@ function createPublicWebTransport({resolveHost=lookup,send=request}={}){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),DEADLINE_MS);
   try{
    for(let redirects=0;;redirects++){
+    async function authorize(){
+     if(!beforeRequest)return;
+     try{if(await until(Promise.resolve().then(()=>beforeRequest(url.href)),controller.signal)!==true)fail('source_authorization_blocked');}
+     catch{fail(controller.signal.aborted?'source_timeout':'source_authorization_blocked');}
+    }
+    await authorize();
     const pin=await pinnedAddress(url.hostname,resolveHost,controller.signal);
+    await authorize();
     const result=await getOnce(url,pin,send,controller.signal);
     if(!Object.hasOwn(result,'location'))return Object.freeze({...result,finalUrl:url.href,redirects});
     if(redirects>=MAX_REDIRECTS)fail('source_redirect_limit');

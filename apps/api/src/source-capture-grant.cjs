@@ -63,7 +63,7 @@ function createCaptureGrantService({pool,accessTokens,now=Date.now}={}){
   grants.set(key,Object.freeze({...f,userId:a.userId,sessionId:a.sessionId,urlHash:hash(source.url),expiresAt}));
   return Object.freeze({grant:token,expiresAt:new Date(expiresAt).toISOString(),operation:f.operation,stage:f.stage});
  }
- async function consume(input){
+ async function claim(input){
   const f=fields(input),key=grantHash(input?.grant),a=await actor(input.accessToken);
   const t=clock();prune(t);
   const g=grants.get(key);
@@ -75,8 +75,26 @@ function createCaptureGrantService({pool,accessTokens,now=Date.now}={}){
   if(g.expiresAt<=clock()||hash(source.url)!==g.urlHash)reject();
   // Internal decision only. A later transport must separately recheck authority,
   // source policy, rights and SSRF; never treat this as durable worker authority.
-  return Object.freeze({userId:a.userId,sessionId:a.sessionId,bookmarkId:f.bookmarkId,operation:f.operation,stage:f.stage,route:source.route,platform:source.platform,networkEnabled:false});
+  const decision=Object.freeze({userId:a.userId,sessionId:a.sessionId,bookmarkId:f.bookmarkId,operation:f.operation,stage:f.stage,route:source.route,platform:source.platform,networkEnabled:false});
+  const token=input.accessToken;
+  async function recheck(){
+   if(g.expiresAt<=clock())reject();
+   const current=await actor(token);
+   if(current.userId!==a.userId||current.sessionId!==a.sessionId)reject();
+   const next=await ownedSource(current,f);
+   if(g.expiresAt<=clock()||hash(next.url)!==g.urlHash)reject();
+   return next.url;
+  }
+  return {decision,url:source.url,recheck};
  }
- return Object.freeze({issue,consume});
+ async function consume(input){return (await claim(input)).decision;}
+ // Trusted internal caller only: URL and live guard never enter an HTTP response.
+ async function consumeForArticle(input){
+  if(input?.stage!=='ARTICLE')reject();
+  const result=await claim(input);
+  if(result.decision.route!=='PUBLIC_WEB')reject();
+  return Object.freeze(result);
+ }
+ return Object.freeze({issue,consume,consumeForArticle});
 }
 module.exports={createCaptureGrantService,CaptureRejectedError,CaptureUnavailableError};

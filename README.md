@@ -486,3 +486,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-02a 一般網頁文章與 Metadata
 
 [離線 UTF-8 HTML / 純文字解析](docs/architecture/source-02a-article.md)：固定 HTML Parser、保守語意本文選擇、來源 Metadata、無證據不推測及資源限制。尚未啟用外部擷取、資料庫保存或 AI。
+
+## SOURCE-02b 內部文章擷取協調器
+
+[一次性授權、安全 HTTPS、來源權利與 UTF-8 Parser 整合](docs/architecture/source-02b-web-capture.md)：離線整合 fixture；未啟用正式擷取、快照、AI 或背景工作。
