@@ -25,3 +25,9 @@ coverage/
 
 # Private deployment settings are local-only; keep template tracked.
 !.env.example
+
+# Private database backups must never enter Git.
+*.pgdump
+*.pgdump.*
+collection-20*/
+.collection-partial-*/

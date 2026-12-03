@@ -432,3 +432,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## AUTH-08d 正式管理員 CLI
 
 [私人邀請、帳號核准與 Session 撤銷操作](docs/architecture/auth-08d-private-operator.md)：正式環境專用操作入口、單一帳號查詢及獨立撤銷稽核；正式部署仍待驗收。
+
+## AUTH-08e1 PostgreSQL 備份與隔離還原
+
+[備份、完整性驗證與還原演練](docs/architecture/auth-08e1-private-backup.md)：正式資料庫唯讀備份，僅於無網路臨時容器還原；不提供覆蓋正式資料庫或自動刪除備份。
