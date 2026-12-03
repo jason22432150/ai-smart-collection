@@ -20,5 +20,13 @@ BEGIN
  ) THEN
   RAISE EXCEPTION 'password change audit constraint lost across migration restart';
  END IF;
+ IF NOT EXISTS (
+   SELECT 1 FROM pg_constraint WHERE conrelid='auth_security_events'::regclass
+   AND conname='auth_security_events_type_v2_check' AND pg_get_constraintdef(oid) LIKE '%OPERATOR_SESSIONS_REVOKED%'
+ ) OR NOT EXISTS (
+   SELECT 1 FROM pg_constraint WHERE conrelid='auth_security_events'::regclass
+   AND conname='auth_security_events_shape_v2_check' AND pg_get_constraintdef(oid) LIKE '%OPERATOR_SESSIONS_REVOKED%'
+ ) THEN RAISE EXCEPTION 'operator revoke audit constraint lost across migration restart';
+ END IF;
 END $test$;
 SELECT 'AUTH-03c3 audit event survived migration restart' AS result;

@@ -2,11 +2,11 @@
 // Local trusted operator CLI. Docker/host access is the administrative boundary.
 const {Pool}=require('pg');
 const {issueInvitation,revokeInvitation}=require('./auth-invitations.cjs');
-const {approveAccount,suspendAccount}=require('./auth-admission.cjs');
+const {approveAccount,suspendAccount,revokeAccountSessions}=require('./auth-admission.cjs');
 const {pruneAuthRetention}=require('./auth-retention.cjs');
 const {pruneExpiredAuth}=require('./auth-ephemeral-retention.cjs');
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const HELP='Commands: invite EMAIL|GOOGLE address [ttlSeconds]; invitations [limit] [afterUUID]; users [limit] [afterUUID]; revoke-invite UUID; approve UUID; suspend UUID; prune-expired [batchSize]; prune-sessions [batchSize]';
+const HELP='Commands: invite EMAIL|GOOGLE address [ttlSeconds]; invitations [limit] [afterUUID]; users [limit] [afterUUID]; user UUID; revoke-invite UUID; approve UUID; suspend UUID; revoke-sessions UUID; prune-expired [batchSize]; prune-sessions [batchSize]';
 class UsageError extends Error{constructor(){super('invalid_command');}}
 function parse(args){
  const [command,...rest]=args;
@@ -26,7 +26,7 @@ function parse(args){
    if(!Number.isSafeInteger(limit)||limit<1||limit>100||(rest[0]!==undefined&&!/^\d+$/.test(rest[0]))||(after!==null&&!UUID.test(after)))throw new UsageError();
    return {command,limit,after};
  }
- if(['approve','suspend','revoke-invite'].includes(command)&&rest.length===1&&UUID.test(rest[0]))return {command,id:rest[0]};
+ if(['approve','suspend','revoke-invite','user','revoke-sessions'].includes(command)&&rest.length===1&&UUID.test(rest[0]))return {command,id:rest[0]};
  throw new UsageError();
 }
 async function execute(pool,cmd){
@@ -36,6 +36,12 @@ async function execute(pool,cmd){
  case 'invite':return issueInvitation(pool,{provider:cmd.provider,email:cmd.email},{ttlSeconds:cmd.ttl});
  case 'approve':return approveAccount(pool,cmd.id);
  case 'suspend':return suspendAccount(pool,cmd.id);
+ case 'revoke-sessions':return revokeAccountSessions(pool,cmd.id);
+ case 'user':{
+   const result=await pool.query("SELECT u.id,u.username,u.primary_email::text AS email,u.status,u.admission_status,u.created_at,u.email_verified_at,ARRAY(SELECT DISTINCT i.provider FROM auth_identities i WHERE i.user_id=u.id AND i.provider IN ('EMAIL','GOOGLE') ORDER BY i.provider) AS providers,(SELECT count(DISTINCT s.refresh_family_id)::int FROM auth_sessions s WHERE s.user_id=u.id AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND (s.delivery_deadline IS NULL OR s.delivery_confirmed_at IS NOT NULL OR s.delivery_deadline>clock_timestamp())) AS active_device_count FROM auth_users u WHERE u.id=$1",[cmd.id]);
+   if(result.rowCount!==1)throw new UsageError();
+   return result.rows[0];
+ }
  case 'revoke-invite':return revokeInvitation(pool,cmd.id);
  case 'users':
  case 'invitations':{
@@ -56,6 +62,13 @@ async function main(){
    if(cmd.command==='help'){process.stdout.write(HELP+'\n');return;}
    // Explicit opt-in helps avoid accidental invocation from a service process.
    if(process.env.AUTH_OPERATOR_LOCAL!=='1'||!process.env.DATABASE_URL)throw new UsageError();
+   if(process.env.AUTH_OPERATOR_PRIVATE!==undefined&&process.env.AUTH_OPERATOR_PRIVATE!=='1')throw new UsageError();
+   if(process.env.AUTH_OPERATOR_PRIVATE==='1'){
+     // Use the same compiled runtime contract, including the exact DB URL.
+     let mode;try{mode=require('./auth-mode.js').readAuthMode(process.env);}catch{throw new UsageError();}
+     if(mode.kind!=='private')throw new UsageError();
+     if(cmd.command==='invite'&&cmd.provider==='GOOGLE'&&!mode.config.nativeGoogle)throw new UsageError();
+   }
    pool=new Pool({connectionString:process.env.DATABASE_URL,max:1,connectionTimeoutMillis:3000,statement_timeout:5000,lock_timeout:2000,query_timeout:8000});
    const result=await execute(pool,cmd);
    process.stdout.write(JSON.stringify(result)+'\n');

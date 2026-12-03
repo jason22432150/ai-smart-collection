@@ -30,4 +30,20 @@ async function changeAdmission(pool,userId,next){
 }
 const approveAccount=(pool,userId)=>changeAdmission(pool,userId,'APPROVED');
 const suspendAccount=(pool,userId)=>changeAdmission(pool,userId,'SUSPENDED');
-module.exports={approveAccount,suspendAccount,AdmissionRejectedError,AdmissionUnavailableError};
+// Operator-only security operation. The account lock precedes every session
+// update, matching login, refresh, password changes and admission transitions.
+async function revokeAccountSessions(pool,userId){
+ if(typeof userId!=='string'||!UUID.test(userId))throw new AdmissionRejectedError();
+ let c;
+ try{
+  c=await pool.connect();await c.query('BEGIN');
+  await c.query("SET LOCAL lock_timeout='2s'");await c.query("SET LOCAL statement_timeout='5s'");
+  const owner=await c.query("SELECT id FROM auth_users WHERE id=$1 AND status<>'DELETION_PENDING' FOR UPDATE",[userId]);
+  if(owner.rowCount!==1)throw new AdmissionRejectedError();
+  const changed=await c.query('UPDATE auth_sessions SET revoked_at=clock_timestamp() WHERE user_id=$1 AND revoked_at IS NULL',[userId]);
+  if(changed.rowCount>0)await recordSecurityEvent(c,'OPERATOR_SESSIONS_REVOKED',userId);
+  await c.query('COMMIT');return Object.freeze({userId,revokedSessions:changed.rowCount});
+ }catch(e){if(c){try{await c.query('ROLLBACK');}catch{}}if(e instanceof AdmissionRejectedError)throw e;throw new AdmissionUnavailableError();}
+ finally{if(c)c.release();}
+}
+module.exports={approveAccount,suspendAccount,revokeAccountSessions,AdmissionRejectedError,AdmissionUnavailableError};
