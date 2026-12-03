@@ -22,3 +22,5 @@ PATH=/usr/local/bin:/usr/bin:/bin
 ```
 
 每日主機時間 03:15 執行備份；cron 須確認失敗通知及 Docker/Node 環境。macOS 可用 launchd（Docker Desktop 必須已執行），不假設 cron 路徑適用所有設備。沒有自動安裝排程、無永久刪除、無雲端上傳；備份仍為未加密 PostgreSQL archive，應放在加密磁碟並保留獨立離線副本。短期授權清理與災難復原仍需後續操作規格。測試使用合成目錄驗證最少保留、最近時間、checksum、symlink、額外檔案、重入與失敗解鎖；真正 pg_dump/pg_restore 仍沿用 AUTH-08e1 CI。
+
+安全更新及授權回溯防護請參考 [AUTH-08e3](auth-08e3-private-recovery.md)。

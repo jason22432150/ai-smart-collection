@@ -440,3 +440,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## AUTH-08e2 定期備份及保留政策
 
 [主機排程與非破壞性輪替](docs/architecture/auth-08e2-private-maintenance.md)：每日備份、至少 7 份且保留最近 30 天、唯讀輪替計畫及明確操作的隔離搬移；不自動刪除。
+
+## AUTH-08e3 災難復原隔離演練
+
+[災難復原安全防護及更新手冊](docs/architecture/auth-08e3-private-recovery.md)：在獨立還原副本撤銷舊授權、停權帳號並保留持久資料；不提供正式資料庫覆蓋或自動回退。
