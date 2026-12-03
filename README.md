@@ -436,3 +436,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## AUTH-08e1 PostgreSQL 備份與隔離還原
 
 [備份、完整性驗證與還原演練](docs/architecture/auth-08e1-private-backup.md)：正式資料庫唯讀備份，僅於無網路臨時容器還原；不提供覆蓋正式資料庫或自動刪除備份。
+
+## AUTH-08e2 定期備份及保留政策
+
+[主機排程與非破壞性輪替](docs/architecture/auth-08e2-private-maintenance.md)：每日備份、至少 7 份且保留最近 30 天、唯讀輪替計畫及明確操作的隔離搬移；不自動刪除。
