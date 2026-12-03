@@ -27,8 +27,8 @@ export function inspectOverlap(networks,routes){
  if(!Array.isArray(networks)||!Array.isArray(routes))fail('invalid_network_inventory');
  const conflicts=[],ownBridges=new Set();
  for(const n of networks){
-  if(!n||typeof n.Id!=='string'||!/^[0-9a-f]{64}$/.test(n.Id)||typeof n.Name!=='string'||!Array.isArray(n.IPAM?.Config))fail('invalid_docker_network');
-  const subnets=n.IPAM.Config.map(v=>v.Subnet).filter(v=>typeof v==='string'&&v.includes('.')&&!v.includes(':'));
+  if(!n||typeof n.Id!=='string'||!/^[0-9a-f]{64}$/.test(n.Id)||typeof n.Name!=='string'||!(Array.isArray(n.IPAM?.Config)||(['host','null'].includes(n.Driver)&&n.IPAM?.Config==null)))fail('invalid_docker_network');
+  const subnets=(n.IPAM?.Config??[]).map(v=>v.Subnet).filter(v=>typeof v==='string'&&v.includes('.')&&!v.includes(':'));
   const own=n.Name===PROJECT+'_ingress'&&n.Labels?.['com.docker.compose.project']===PROJECT&&n.Labels?.['com.docker.compose.network']==='ingress'&&n.Internal===true&&n.Driver==='bridge'&&subnets.length===1&&subnets[0]===INGRESS;
   if(own){ownBridges.add('br-'+n.Id.slice(0,12));continue;}
   for(const subnet of subnets)if(overlaps(subnet,INGRESS))conflicts.push({kind:'docker',network:n.Name,subnet});

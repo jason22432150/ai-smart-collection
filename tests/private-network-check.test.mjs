@@ -12,6 +12,7 @@ test('IPv4 overlap handles CIDR boundaries and broad VPN routes',()=>{
 });
 test('own exact ingress and its routes allowed, other network and host route blocked',()=>{
  assert.equal(inspectOverlap([own],[{dst:'default'},{dst:'172.30.239.0/28',dev:'br-aaaaaaaaaaaa'},{dst:'172.30.239.1',dev:'br-aaaaaaaaaaaa'}]).clear,true);
+ assert.equal(inspectOverlap([{Id:'c'.repeat(64),Name:'host',Driver:'host',IPAM:{Config:null}},{Id:'d'.repeat(64),Name:'none',Driver:'null',IPAM:{Config:[]}}],[]).clear,true);
  const foreign={...own,Id:'b'.repeat(64),Name:'other',Labels:{}};
  const r=inspectOverlap([own,foreign],[{dst:'172.30.0.0/16',dev:'wg0'}]);
  assert.equal(r.clear,false);assert.equal(r.conflicts.length,2);
