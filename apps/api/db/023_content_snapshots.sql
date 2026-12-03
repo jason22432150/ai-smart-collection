@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS content_snapshots (
   REFERENCES bookmarks(owner_id,id,canonical_url) ON DELETE CASCADE,
  CONSTRAINT content_snapshots_private_version_unique UNIQUE(owner_id,bookmark_id,raw_content_sha256,parser_version),
  CONSTRAINT content_snapshots_retention_check CHECK (isfinite(captured_at) AND isfinite(retention_until) AND retention_until>captured_at AND retention_until<=captured_at+interval '30 days'),
- CONSTRAINT content_snapshots_coverage_check CHECK (
+ CONSTRAINT content_snapshots_coverage_consistency_check CHECK (
   (coverage='PARTIAL' AND article_text IS NOT NULL AND capture_method IN ('HTML_ARTICLE','HTML_MAIN','PLAIN_TEXT'))
   OR (coverage='NONE' AND article_text IS NULL AND capture_method='METADATA_ONLY' AND NOT truncated AND (title IS NOT NULL OR description IS NOT NULL OR author IS NOT NULL OR source_published_at IS NOT NULL))
  )
