@@ -416,3 +416,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## AUTH-08b 正式 API Runtime（僅 loopback）
 
 [獨立 private 模式](docs/architecture/auth-08b-private-runtime.md)：正式 JWT／OAuth／Redis 命名空間、共享設定驗證與拒絕降級；尚未接上正式 Web／Gateway，禁止直接公開部署。
+
+## AUTH-08c1 私人 Docker Compose（隔離測試）
+
+[獨立資料卷與 Redis ACL](docs/architecture/auth-08c1-private-compose.md)：不映射主機連接埠，正向正式 Runtime 驗收；尚無對外 Gateway，請勿用於實際部署。
