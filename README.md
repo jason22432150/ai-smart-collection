@@ -460,3 +460,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## AUTH-08f4 私人 Mobile 建置與驗收準備
 
 [正式 App 識別碼、production bundle 檢查與私人安裝手冊](docs/architecture/auth-08f4-private-mobile-release.md)：本機 CNG 準備、Android/iOS 簽署及正式部署驗收；尚無已簽署正式安裝包。
+
+## AUTH-08f5 私人部署整合驗收
+
+[唯讀整合驗收與去識別報告](docs/architecture/auth-08f5-private-acceptance.md)：固定 Compose 服務狀態、連接埠、公開設定一致性、路由、DNS 與選用匿名 HTTPS；不啟動或修改服務，正式驗收仍需人工證據。
