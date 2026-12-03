@@ -468,3 +468,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## SOURCE-01a 來源 Resolver 與能力矩陣
 
 [離線來源分類及擷取規劃](docs/architecture/source-01a-resolver.md)：辨識一般 HTTPS 網頁與社群平台、區分首次擷取及逐次重抓授權、各階段初始覆蓋及使用者補充資料備援；沒有啟用網路擷取、快照或 AI。
+
+## SOURCE-01b 單次內容擷取授權
+
+[帳號／Session／收藏／用途／階段綁定](docs/architecture/source-01b-capture-grants.md)：內部短效一次性授權核心，拒絕重播及跨帳號操作；尚未接上 HTTP、外部擷取或背景 Worker。
