@@ -456,3 +456,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## AUTH-08f3 Mobile 私人正式模式
 
 [正式 App 設定與本機資料隔離](docs/architecture/auth-08f3-native-private.md)：獨立 HTTPS 建置設定、SecureStore／SQLite 與測試模式分離；未進行正式簽署或實機驗收。
+
+## AUTH-08f4 私人 Mobile 建置與驗收準備
+
+[正式 App 識別碼、production bundle 檢查與私人安裝手冊](docs/architecture/auth-08f4-private-mobile-release.md)：本機 CNG 準備、Android/iOS 簽署及正式部署驗收；尚無已簽署正式安裝包。
