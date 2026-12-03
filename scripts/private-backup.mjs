@@ -90,14 +90,54 @@ export function inspectRestored(cid){
  if(result.ownerConstraint!==true||result.operatorConstraint!==true)fail('restore_schema_check_failed');
  return result;
 }
-export async function drillRestore(directory){
+// Recovery operations are deliberately private to the restore-drill lifecycle.
+// No public API accepts a destination database or container for these mutations.
+function recoveryState(cid){
+ return JSON.parse(query(cid,"SELECT json_build_object('eligibleAccounts',(SELECT count(*) FROM auth_users WHERE admission_status<>'SUSPENDED'),'unrevokedSessions',(SELECT count(*) FROM auth_sessions WHERE revoked_at IS NULL),'unusedInvitations',(SELECT count(*) FROM auth_invitations WHERE revoked_at IS NULL AND consumed_at IS NULL),'unusedTokens',(SELECT count(*) FROM auth_one_time_tokens WHERE consumed_at IS NULL),'mailRequests',(SELECT count(*) FROM auth_mail_requests),'oidcAttempts',(SELECT count(*) FROM auth_oidc_attempts),'invitationChallenges',(SELECT count(*) FROM auth_invitation_email_challenges),'reauthGrants',(SELECT count(*) FROM auth_reauth_grants),'emailLinkChallenges',(SELECT count(*) FROM auth_email_link_challenges))"));
+}
+function assertDrillBoundary(cid){
+ const actual=docker(['inspect','--format','{{.HostConfig.NetworkMode}}|{{len .HostConfig.PortBindings}}|{{len .HostConfig.Binds}}|{{index .Config.Labels "smart-collection.restore"}}|{{index .Config.Labels "com.docker.compose.project"}}',id(cid)]);
+ if(actual!=='none|0|0|drill|')fail('unsafe_restore_container');
+}
+function sanitizeDrill(cid){
+ assertDrillBoundary(cid);
+ const before=recoveryState(cid),durableBefore=inspectRestored(cid);
+ // Use the existing audit event shape; preserve account IDs, credentials,
+ // invitation/session history, collection and request ledger. Password hashes
+ // may be stale: accounts stay suspended until manual security reconciliation.
+ query(cid,`BEGIN;
+ SET LOCAL statement_timeout='20s';
+ SET LOCAL lock_timeout='2s';
+ WITH suspended AS (
+   UPDATE auth_users SET admission_status='SUSPENDED',updated_at=clock_timestamp()
+   WHERE admission_status<>'SUSPENDED' RETURNING id
+ ) INSERT INTO auth_security_events(user_id,event_type) SELECT id,'ADMISSION_SUSPENDED' FROM suspended;
+ UPDATE auth_sessions SET revoked_at=clock_timestamp() WHERE revoked_at IS NULL;
+ UPDATE auth_invitations SET revoked_at=clock_timestamp() WHERE consumed_at IS NULL AND revoked_at IS NULL;
+ UPDATE auth_one_time_tokens SET consumed_at=clock_timestamp() WHERE consumed_at IS NULL;
+ DELETE FROM auth_mail_requests;
+ DELETE FROM auth_oidc_attempts;
+ DELETE FROM auth_invitation_email_challenges;
+ DELETE FROM auth_reauth_grants;
+ DELETE FROM auth_email_link_challenges;
+ COMMIT;`);
+ const after=recoveryState(cid),durableAfter=inspectRestored(cid);
+ if(Object.values(after).some(n=>n!==0))fail('recovery_authorization_remaining');
+ for(const k of ['users','identities','bookmarks','requests','sessions','invitations','ownerConstraint','operatorConstraint']){
+  if(durableBefore[k]!==durableAfter[k])fail('recovery_durable_data_changed');
+ }
+ if(durableAfter.events!==durableBefore.events+before.eligibleAccounts)fail('recovery_audit_count_changed');
+ return {before,after,durableBefore,durableAfter,requiresManualAccountReview:true};
+}
+export async function drillRestore(directory,{recovery=false}={}){
+ if(typeof recovery!=='boolean')fail('invalid_recovery_mode');
  const verified=await verifyBundle(directory);
  let cid;
  try{
   // No host paths, published ports, external network, or production credentials.
   // Anonymous PGDATA volume is removed by --rm; use only locally available image.
   cid=id(docker(['run','--pull=never','--rm','-d','--network','none','--name','collection-restore-drill-'+randomUUID(),'--label','smart-collection.restore=drill','-e','POSTGRES_HOST_AUTH_METHOD=trust','-e','POSTGRES_USER='+DB,'-e','POSTGRES_DB='+DB,'postgres:17-alpine'],{timeout:60000}));
-  if(docker(['inspect','--format','{{.HostConfig.NetworkMode}}|{{len .HostConfig.PortBindings}}|{{len .HostConfig.Binds}}',cid])!=='none|0|0')fail('unsafe_restore_container');
+  assertDrillBoundary(cid);
   let ready=false;
   for(let i=0;i<60;i++){
    try{docker(['exec',cid,'pg_isready','-h','127.0.0.1','-U',DB,'-d',DB],{timeout:3000});ready=true;break;}catch{await delay(1000);}
@@ -108,7 +148,7 @@ export async function drillRestore(directory){
   try{docker(['exec','-i',cid,'pg_restore','-w','-U',DB,'-d',DB,'--no-owner','--no-privileges','--exit-on-error','--single-transaction'],{input:fd});}
   finally{closeSync(fd);}
   const counts=inspectRestored(cid);
-  return {restored:true,isolated:true,counts};
+  return {restored:true,isolated:true,counts,...(recovery?{recovery:sanitizeDrill(cid)}:{})};
  }finally{
   if(cid)docker(['rm','-f','-v',cid],{timeout:60000});
  }
@@ -120,14 +160,14 @@ export async function backupPrivate(directory){
 }
 async function main(){
  const [action,directory,...extra]=process.argv.slice(2);
- if(extra.length||!directory||!['backup','verify','drill'].includes(action))fail('usage: private-backup.mjs backup|verify|drill DIRECTORY');
+ if(extra.length||!directory||!['backup','verify','drill','recovery-drill'].includes(action))fail('usage: private-backup.mjs backup|verify|drill|recovery-drill DIRECTORY');
  let result;
  if(action==='backup'){
   result=await backupPrivate(directory);
  }else if(action==='verify')result=await verifyBundle(directory);
- else result=await drillRestore(directory);
+ else result=await drillRestore(directory,{recovery:action==='recovery-drill'});
  process.stdout.write(JSON.stringify(result)+'\n');
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
- main().catch(e=>{console.error(/^([a-z_]+|usage: private-backup\.mjs backup\|verify\|drill DIRECTORY)$/.test(e.message)?e.message:'backup_operation_failed');process.exitCode=1;});
+ main().catch(e=>{console.error(/^([a-z_]+|usage: private-backup\.mjs backup\|verify\|drill\|recovery-drill DIRECTORY)$/.test(e.message)?e.message:'backup_operation_failed');process.exitCode=1;});
 }

@@ -19,3 +19,5 @@ verify 驗證檔案權限、manifest、大小與 SHA-256；不是完整資料庫
 範圍限制：本備份僅為 PostgreSQL 邏輯備份，並不包含 .env.private、JWT/OAuth/SMTP 金鑰、Caddy 資料卷、Redis 或未來 Object Storage。環境設定及密鑰需獨立加密保存；Redis 僅目前的限流狀態。真正災難復原需單獨規劃在新資料庫恢復、撤銷舊 Session／邀請與短期 proof，避免歷史授權復活；在確認密碼、帳號與權限回溯風險前不得將還原 DB 接上服務。本工具不提供上線還原、定期排程、備份輪替或跨機器金鑰復原；下一階段才補上維護與復原程序。無新相依套件、migration、workflow。
 
 定期備份及保留政策請參考 [AUTH-08e2](auth-08e2-private-maintenance.md)；本工具本身仍不會永久刪除備份。
+
+舊備份還原後的授權回溯風險，請使用 [AUTH-08e3 recovery-drill](auth-08e3-private-recovery.md) 隔離演練；不會切換正式資料卷。
