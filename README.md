@@ -452,3 +452,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## AUTH-08f2 DNS、HTTPS 與網路診斷
 
 [唯讀主機網路預檢](docs/architecture/auth-08f2-private-network.md)：檢查 Docker/VPN 路由重疊、DNS 及明確啟用的匿名 HTTPS 探測；不自動公開服務。
+
+## AUTH-08f3 Mobile 私人正式模式
+
+[正式 App 設定與本機資料隔離](docs/architecture/auth-08f3-native-private.md)：獨立 HTTPS 建置設定、SecureStore／SQLite 與測試模式分離；未進行正式簽署或實機驗收。
