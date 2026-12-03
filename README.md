@@ -482,3 +482,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## 暫停 iOS 開發期間的 CI
 
 Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android 檢查；`ios-simulator` 僅供使用者明確要求的手動驗證。一般 CI 的 private production JS 匯出只執行 Android。保留 Expo 共用設定及離線相容性測試，不修改 iOS 原生實作。
+
+## SOURCE-02a 一般網頁文章與 Metadata
+
+[離線 UTF-8 HTML / 純文字解析](docs/architecture/source-02a-article.md)：固定 HTML Parser、保守語意本文選擇、來源 Metadata、無證據不推測及資源限制。尚未啟用外部擷取、資料庫保存或 AI。
