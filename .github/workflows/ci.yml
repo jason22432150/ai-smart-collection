@@ -226,6 +226,8 @@ jobs:
           tar -cf - apps/web/server/lib apps/mobile/src/auth-client.ts apps/mobile/src/share-utils.ts tests/auth-cross-platform.integration.cjs | docker compose --env-file .env -f infra/compose.yaml exec -T -e AUTH_TEST_TLS_KEY_B64 -e AUTH_TEST_TLS_CERT_B64 api sh -ec 'd="$(mktemp -d)"; trap "rm -rf \"$d\"" EXIT; tar -xf - -C "$d"; printf "%s" "$AUTH_TEST_TLS_KEY_B64" | base64 -d > "$d/key.pem"; printf "%s" "$AUTH_TEST_TLS_CERT_B64" | base64 -d > "$d/cert.pem"; AUTH_CROSS_PLATFORM_DIR="$d" NODE_EXTRA_CA_CERTS="$d/cert.pem" node --experimental-strip-types - < "$d/tests/auth-cross-platform.integration.cjs"'
       - name: AUTH-08b private runtime configuration and fail-closed startup
         run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-private-runtime.integration.cjs
+      - name: SOURCE-03a private snapshot schema constraints
+        run: docker compose --env-file .env -f infra/compose.yaml exec -T postgres psql -U smart_collection -d smart_collection -v ON_ERROR_STOP=1 < tests/sql/content_snapshots.smoke.sql
       - name: Reuse volume, rerun migration, verify retained API data
         env:
           DEMO_BEARER_TOKEN: ci_local_test_only_bearer_token_0123456789
@@ -233,6 +235,8 @@ jobs:
         run: |
           bash scripts/ci/verify-migration-restart.sh
           node --test tests/api.after-restart.test.cjs
+      - name: SOURCE-03a snapshot constraints after repeated migration
+        run: docker compose --env-file .env -f infra/compose.yaml exec -T postgres psql -U smart_collection -d smart_collection -v ON_ERROR_STOP=1 < tests/sql/content_snapshots.smoke.sql
       - name: Verify AUTH-05a ownership after repeated migration
         run: docker compose --env-file .env -f infra/compose.yaml exec -T postgres psql -U smart_collection -d smart_collection -v ON_ERROR_STOP=1 < tests/sql/bookmark_ownership.smoke.sql
       - name: Verify AUTH-01 identities survived reused volume migration
