@@ -3,7 +3,7 @@ import {AppState,Linking,Pressable,ScrollView,StyleSheet,Text,TextInput,View} fr
 import {getRandomBytesAsync} from 'expo-crypto';
 import {AuthClientError,launchGoogleBrowser} from './auth-client';
 import type {DevicePage,DeviceSession,SessionView} from './auth-client';
-import {authPreviewOrigin} from './auth-preview';
+import {authPreviewOrigin,nativeAuthConfig} from './auth-preview';
 import {getRuntime,runtime} from './auth-runtime';
 import AccountCollectionPanel from './account-collection-panel';
 import {canAdoptSession,currentDownloadContinuation,sameAccountSession} from './account-view';
@@ -262,8 +262,8 @@ export default function AuthPreviewScreen(){
   return <View style={styles.field}><Text style={styles.label}>{label}</Text><TextInput accessibilityLabel={label} value={value} onChangeText={set} editable={!busy} secureTextEntry={secret} autoCapitalize="none" autoCorrect={false} keyboardType={mail?'email-address':'default'} maxLength={max} style={styles.input}/></View>;
  }
  return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
-  <Text style={styles.title}>智慧收藏 · 登入測試</Text>
-  <Text style={styles.caption}>私人邀請制。此測試模式使用帳號專屬本機收藏，不讀取或同步 Demo 資料。</Text>
+  <Text style={styles.title}>{nativeAuthConfig.kind==='private'?'智慧收藏 · 私人帳號':'智慧收藏 · 登入測試'}</Text>
+  <Text style={styles.caption}>{nativeAuthConfig.kind==='private'?'私人邀請制。正式收藏與測試、Demo 資料分開保存。':nativeAuthConfig.kind==='invalid'?'伺服器設定無效，禁止登入與 Demo fallback。':'私人邀請制。此測試模式使用帳號專屬本機收藏，不讀取或同步 Demo 資料。'}</Text>
   <Text style={styles.caption}>伺服器：{authPreviewOrigin}</Text>
   {stage==='checking'&&<Text>正在確認登入狀態…</Text>}
   {stage==='recovery'&&<>{action('重新確認登入狀態',restore)}{action('清除本機登入並嘗試遠端登出',logout,false,true)}</>}
@@ -272,7 +272,7 @@ export default function AuthPreviewScreen(){
     {action(collectionVisible?'收合本機收藏':'開啟本機收藏',()=>setCollectionVisible(v=>!v),false,true)}
     {collectionVisible&&runtime&&<AccountCollectionPanel key={profile.userId+':'+profile.sessionId} session={profile} manager={runtime.manager} collection={runtime.collection} busy={busy} run={run} onSession={acceptCollectionSession} continuation={currentDownloadContinuation(profile,downloadCursor)} onDownload={acceptDownload} onRecovery={()=>collectionRecovery(profile)} onMessage={setMessage}/>}
    </>}
-   {!showPasswordChange&&profile.profile.providers.length===1&&profile.profile.providers[0]==='EMAIL'&&<>
+   {nativeAuthConfig.google&&!showPasswordChange&&profile.profile.providers.length===1&&profile.profile.providers[0]==='EMAIL'&&<>
     {!showLink&&action('新增 Google 登入方式',()=>{setShowLink(true);setDevicePage(null);setConfirmDevice(null);},false,true)}
     {showLink&&<>
      <Text style={styles.caption}>連結成功會保留原帳號及收藏，並撤銷所有舊登入。請重新登入。不要選擇其他人的 Google 帳號。</Text>
@@ -281,7 +281,7 @@ export default function AuthPreviewScreen(){
      {action('取消帳號連結',cancelLink,false,true)}
     </>}
    </>}
-   {!showPasswordChange&&profile.profile.providers.length===1&&profile.profile.providers[0]==='GOOGLE'&&<>
+   {nativeAuthConfig.google&&!showPasswordChange&&profile.profile.providers.length===1&&profile.profile.providers[0]==='GOOGLE'&&<>
     {!showEmailLink&&action('新增 Email 登入方式',()=>{setEmail('');setProof('');setPassword('');setShowEmailLink(true);setDevicePage(null);setConfirmDevice(null);},false,true)}
     {showEmailLink&&<>
      <Text style={styles.caption}>請先驗證原 Google 身分及新信箱。成功後保留原帳號和收藏，所有舊登入會被撤銷。</Text>
@@ -291,7 +291,7 @@ export default function AuthPreviewScreen(){
      {action('取消 Email 帳號連結',cancelEmailLink,false,true)}
     </>}
    </>}
-   {!showPasswordChange&&profile.profile.providers.includes('EMAIL')&&profile.profile.providers.includes('GOOGLE')&&<>
+   {nativeAuthConfig.google&&!showPasswordChange&&profile.profile.providers.includes('EMAIL')&&profile.profile.providers.includes('GOOGLE')&&<>
     {!showUnlinkGoogle&&!showUnlinkEmail&&action('解除 Google 登入方式',()=>{setPassword('');setShowUnlinkGoogle(true);setDevicePage(null);setConfirmDevice(null);},false,true)}
     {showUnlinkGoogle&&<>
      <Text style={styles.caption}>移除 Google 後，只能使用 Email 登入。原帳號及收藏不變，所有舊登入會被撤銷。請確認你仍可使用 Email 和密碼。</Text>
@@ -300,7 +300,7 @@ export default function AuthPreviewScreen(){
      {action('取消解除連結',()=>{setShowUnlinkGoogle(false);setPassword('');},false,true)}
     </>}
    </>}
-   {!showPasswordChange&&profile.profile.providers.includes('EMAIL')&&profile.profile.providers.includes('GOOGLE')&&!showUnlinkGoogle&&<>
+   {nativeAuthConfig.google&&!showPasswordChange&&profile.profile.providers.includes('EMAIL')&&profile.profile.providers.includes('GOOGLE')&&!showUnlinkGoogle&&<>
     {!showUnlinkEmail&&action('解除 Email 登入方式',()=>{setShowUnlinkEmail(true);setPassword('');setDevicePage(null);setConfirmDevice(null);},false,true)}
     {showUnlinkEmail&&<>
      <Text style={styles.caption}>移除 Email 後，原 Email 登入及密碼將失效。請確認你仍可使用原 Google 帳號；原帳號及收藏不變，所有舊登入將被撤銷。</Text>
@@ -341,7 +341,7 @@ export default function AuthPreviewScreen(){
    </>}{action('登出',logout)}</>}
   {stage==='anonymous'&&<>
    {mode!=='reset'&&mode!=='google'&&field('Email',email,setEmail,{mail:true,max:254})}
-   {mode==='login'&&<>{field('密碼',password,setPassword,{secret:true})}{action('登入',signIn,!email.trim()||!password)}{action('使用 Google 登入',()=>changeMode('google'),false,true)}{action('持有邀請碼，啟用帳號',()=>changeMode('invite'),false,true)}{action('忘記密碼',()=>changeMode('forgot'),false,true)}{action('已有密碼重設碼',()=>changeMode('reset'),false,true)}</>}
+   {mode==='login'&&<>{field('密碼',password,setPassword,{secret:true})}{action('登入',signIn,!email.trim()||!password)}{nativeAuthConfig.google&&action('使用 Google 登入',()=>changeMode('google'),false,true)}{action('持有邀請碼，啟用帳號',()=>changeMode('invite'),false,true)}{action('忘記密碼',()=>changeMode('forgot'),false,true)}{action('已有密碼重設碼',()=>changeMode('reset'),false,true)}</>}
    {mode==='google'&&<>
     <Text style={styles.caption}>已有 Google 帳號可直接登入；首次註冊須持有管理員發出的私人邀請碼。</Text>
     {!googlePending&&<>{field('私人邀請碼（首次註冊必填）',invite,setInvite,{secret:true,max:43})}{action('開啟 Google 授權',startGoogle)}</>}
