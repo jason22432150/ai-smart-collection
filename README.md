@@ -464,3 +464,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## AUTH-08f5 私人部署整合驗收
 
 [唯讀整合驗收與去識別報告](docs/architecture/auth-08f5-private-acceptance.md)：固定 Compose 服務狀態、連接埠、公開設定一致性、路由、DNS 與選用匿名 HTTPS；不啟動或修改服務，正式驗收仍需人工證據。
+
+## SOURCE-01a 來源 Resolver 與能力矩陣
+
+[離線來源分類及擷取規劃](docs/architecture/source-01a-resolver.md)：辨識一般 HTTPS 網頁與社群平台、區分首次擷取及逐次重抓授權、各階段初始覆蓋及使用者補充資料備援；沒有啟用網路擷取、快照或 AI。
