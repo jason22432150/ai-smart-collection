@@ -1,0 +1,31 @@
+{
+    admin off
+}
+
+{$PRIVATE_API_ORIGIN} {
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options nosniff
+        Referrer-Policy no-referrer
+        -Server
+    }
+    reverse_proxy 172.30.239.3:3000 {
+        header_up X-Collection-Client-IP {http.request.remote.host}
+        header_up -Forwarded
+        header_up -X-Real-IP
+    }
+}
+
+{$PRIVATE_WEB_ORIGIN} {
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        Cache-Control no-store
+        Referrer-Policy no-referrer
+        -Server
+    }
+    reverse_proxy 172.30.239.4:3000 {
+        header_up X-Collection-Client-IP {http.request.remote.host}
+        header_up -Forwarded
+        header_up -X-Real-IP
+    }
+}

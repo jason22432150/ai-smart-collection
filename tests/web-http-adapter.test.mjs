@@ -115,3 +115,27 @@ test('Email unlink routes require both Web flags and exact HTTP method',async()=
   assert.equal((await on(req(method,method==='GET'?'':'{}'),action)).status,200);
  }
 });
+
+const privateEnv={NODE_ENV:'production',WEB_AUTH_MODE:'private',WEB_AUTH_PREVIEW:'false',WEB_GOOGLE_PREVIEW:'false',PRIVATE_WEB_ORIGIN:'https://collection.example.com',WEB_PRIVATE_GOOGLE:'false'};
+function gatewayReq(method='POST',peer='172.30.239.2',headers=['X-Collection-Client-IP','203.0.113.42']){
+ const r=req(method,method==='GET'?'':'{}',headers);r.socket={remoteAddress:peer};return r;
+}
+test('production Web mode uses fixed upstream and only exact gateway peer',async()=>{
+ let calls=0;
+ const dispatch=createWebHttpAdapter({env:privateEnv,makeService:opts=>{
+  assert.equal(opts.apiOrigin,'http://172.30.239.3:3000');assert.equal(opts.publicOrigin,'https://collection.example.com');
+  assert.equal(opts.privateTransport,true);assert.equal(opts.googleClientId,null);
+  return {login:async()=>{calls++;return {status:200};}};
+ }});
+ assert.equal((await dispatch(gatewayReq(),'login')).status,200);
+ assert.equal((await dispatch(gatewayReq('POST','172.30.239.5'),'login')).status,403);
+ assert.equal((await dispatch(gatewayReq('POST','172.30.239.2',[]),'login')).status,403);
+ assert.equal((await dispatch(gatewayReq('POST','172.30.239.2',['X-Collection-Client-IP','1.2.3.4','x-collection-client-ip','5.6.7.8']),'login')).status,400);
+ assert.equal((await dispatch(gatewayReq(),'googleBegin')).status,404);assert.equal(calls,1);
+});
+test('private adapter rejects preview mixing, invalid origins and Google settings',async()=>{
+ for(const patch of [{NODE_ENV:'test'},{WEB_AUTH_PREVIEW:'true'},{WEB_GOOGLE_PREVIEW:'true'},{WEB_API_ORIGIN:'https://evil.example.com'},{PRIVATE_WEB_ORIGIN:'http://collection.example.com'},{PRIVATE_WEB_ORIGIN:'https://127.0.0.1'},{WEB_PRIVATE_GOOGLE:'true'},{WEB_PRIVATE_GOOGLE_CLIENT_ID:'unexpected'}]){
+  const dispatch=createWebHttpAdapter({env:{...privateEnv,...patch},makeService:()=>assert.fail()});
+  assert.equal((await dispatch(gatewayReq(),'login')).status,503);
+ }
+});

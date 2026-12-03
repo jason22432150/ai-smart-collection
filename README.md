@@ -424,3 +424,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## AUTH-08c2 Caddy HTTPS Gateway（僅 Native API，尚未正式部署）
 
 [可信代理及 HTTPS 入口](docs/architecture/auth-08c2-private-gateway.md)：獨立 Gateway overlay、預設 loopback host port、Native 路由白名單及代理 IP 驗證，Web 暫停用。
+
+## AUTH-08c3 正式 Web BFF（隔離驗收）
+
+[獨立 Web 模式與可信 BFF](docs/architecture/auth-08c3-private-web.md)：固定內部 API、原生與 Web 入口隔離、HTTPS Cookie／CSRF 及私人帳號；正式部署仍待完整驗收。

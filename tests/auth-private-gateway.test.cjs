@@ -22,3 +22,14 @@ test('controller uses only middleware-validated identity; default ignores spoofe
  let status,body;gatewayMiddleware(denied,{setHeader(){},status(v){status=v;return this;},json(v){body=v;}},()=>assert.fail());
  assert.equal(status,403);assert.deepEqual(body,{error:'request_rejected'});assert.equal(requestClientIp(denied),'172.30.239.3');
 });
+
+test('explicit private Web peer has separate exact routes and validated client IP',()=>{
+ const p='/api/v1/auth/web/google/begin',options={webEnabled:true};
+ assert.equal(inspect(req('172.30.239.4',header,p)),null);
+ assert.deepEqual(inspect(req('172.30.239.4',header,p),options),{clientIp:'203.0.113.42'});
+ assert.deepEqual(inspect(req('172.30.239.2',header,p),options),{notFound:true});
+ assert.deepEqual(inspect(req('172.30.239.4',header,'/api/v1/auth/google/begin'),options),{notFound:true});
+ assert.deepEqual(inspect(req('172.30.239.4',header,'/health','GET'),options),{notFound:true});
+ assert.equal(inspect(req('172.30.239.4',[],p),options),null);
+ assert.equal(inspect(req('172.30.239.5',header,p),options),null);
+});

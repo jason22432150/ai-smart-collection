@@ -36,3 +36,10 @@ test('private gateway requires an explicit valid flag and defaults to disabled',
  assert.equal(readPrivateDeployment({...env,PRIVATE_GATEWAY_ENABLED:'true'}).gatewayEnabled,true);
  assert.throws(()=>readPrivateDeployment({...env,PRIVATE_GATEWAY_ENABLED:'1'}),/invalid_private_configuration:PRIVATE_GATEWAY_ENABLED/);
 });
+
+test('private Web requires the explicit gateway and defaults off',()=>{
+ const env=fixture();assert.equal(readPrivateDeployment(env).webEnabled,false);
+ assert.throws(()=>readPrivateDeployment({...env,PRIVATE_WEB_ENABLED:'true'}),/PRIVATE_WEB_ENABLED/);
+ assert.equal(readPrivateDeployment({...env,PRIVATE_GATEWAY_ENABLED:'true',PRIVATE_WEB_ENABLED:'true'}).webEnabled,true);
+ assert.throws(()=>readPrivateDeployment({...env,PRIVATE_WEB_ENABLED:'1'}),/PRIVATE_WEB_ENABLED/);
+});

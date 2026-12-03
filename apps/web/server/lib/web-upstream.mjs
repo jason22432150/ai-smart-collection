@@ -28,8 +28,11 @@ async function boundedJson(response,maxBytes=MAX_JSON_BYTES){
  }finally{try{await reader.cancel();}catch{}reader.releaseLock();}
 }
 /** Server-only fixed upstream. No browser header, request URL or token forwarding. */
-export function createWebUpstream({apiOrigin,http=fetch,now=Date.now,timeoutMs=15000}){
- const origin=configuredOrigin(apiOrigin);
+export function createWebUpstream({apiOrigin,http=fetch,now=Date.now,timeoutMs=15000,privateTransport=false}){
+ // Production BFF has one fixed internal bridge destination. No general
+ // HTTP downgrade or caller-configured private upstream is supported.
+ if(privateTransport===true&&apiOrigin!=='http://172.30.239.3:3000')throw new WebAuthError(503);
+ const origin=privateTransport===true?apiOrigin:configuredOrigin(apiOrigin);
  if(!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>30000)throw new WebAuthError(503);
  async function call(path,body,token,expected=200,maxBytes=MAX_JSON_BYTES,bookmark=false){
   const url=origin+'/api/v1/'+path;
