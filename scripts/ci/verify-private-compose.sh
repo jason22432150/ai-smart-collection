@@ -122,4 +122,6 @@ node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(!v.d
 echo 'AUTH-08d PASS: production CLI, provider guard, forced logout, suspend/approve and retained bookmark.'
 
 # Offline restore drill of this disposable private project; no CI artifact.
+# Quiesce fixture writers so mail worker cannot consume seeded recovery proofs.
+"${compose[@]}" stop gateway web api
 node scripts/ci/private-backup.integration.mjs "$("${compose[@]}" ps -q postgres)" "$project" "$d"
