@@ -30,3 +30,9 @@ test('Google profiles require independent credentials and derive fixed HTTPS cal
  assert.throws(()=>readPrivateDeployment({...e,AUTH_PRIVATE_WEB_GOOGLE_STATE_KEY_B64:e.AUTH_PRIVATE_NATIVE_GOOGLE_STATE_KEY_B64}),/reused_secret/);
  assert.throws(()=>readPrivateDeployment({...e,AUTH_PRIVATE_WEB_GOOGLE_CLIENT_SECRET:''}),/invalid_private_configuration/);
 });
+
+test('private gateway requires an explicit valid flag and defaults to disabled',()=>{
+ const env=fixture();assert.equal(readPrivateDeployment(env).gatewayEnabled,false);
+ assert.equal(readPrivateDeployment({...env,PRIVATE_GATEWAY_ENABLED:'true'}).gatewayEnabled,true);
+ assert.throws(()=>readPrivateDeployment({...env,PRIVATE_GATEWAY_ENABLED:'1'}),/invalid_private_configuration:PRIVATE_GATEWAY_ENABLED/);
+});
