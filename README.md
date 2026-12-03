@@ -472,3 +472,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## SOURCE-01b 單次內容擷取授權
 
 [帳號／Session／收藏／用途／階段綁定](docs/architecture/source-01b-capture-grants.md)：內部短效一次性授權核心，拒絕重播及跨帳號操作；尚未接上 HTTP、外部擷取或背景 Worker。
+
+## SOURCE-01c 公開網頁 HTTPS 安全傳輸
+
+[DNS/IP 驗證、固定連線地址、TLS、同源轉址及資源限制](docs/architecture/source-01c-https.md)：內部安全傳輸元件與離線 fixture，尚未接入外部內容擷取或正式 Worker。
