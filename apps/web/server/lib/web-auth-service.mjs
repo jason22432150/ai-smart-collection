@@ -9,8 +9,8 @@ function fields(body,allowed){
  if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!allowed.includes(k)))throw new WebAuthError(400);
 }
 /** Framework-independent handlers. Route adapter must enforce request size and exact methods. */
-export function createWebAuthService({publicOrigin,apiOrigin,http=fetch,now=Date.now,maxSessions=100,timeoutMs=15000,googleClientId=null}){
- const policy=createWebRequestPolicy(publicOrigin),vault=createWebSessionVault({now,maxSessions}),upstream=createWebUpstream({apiOrigin,http,now,timeoutMs});
+export function createWebAuthService({publicOrigin,apiOrigin,http=fetch,now=Date.now,maxSessions=100,timeoutMs=15000,googleClientId=null,privateTransport=false}){
+ const policy=createWebRequestPolicy(publicOrigin),vault=createWebSessionVault({now,maxSessions}),upstream=createWebUpstream({apiOrigin,http,now,timeoutMs,privateTransport});
  if(googleClientId!==null&&(typeof googleClientId!=='string'||! /^[A-Za-z0-9._-]{1,230}\.apps\.googleusercontent\.com$/.test(googleClientId)))throw new WebAuthError(503);
  const attempts=createGoogleWebAttempts({now}),linkAttempts=createGoogleWebAttempts({now,purpose:'LINK_GOOGLE'});
  const linkPurpose='LINK_GOOGLE',emailPurpose='LINK_EMAIL',emailAttempts=createGoogleWebAttempts({now,purpose:'LINK_EMAIL'}),mailboxes=createMailboxContinuations({now,max:maxSessions});

@@ -1,8 +1,10 @@
 import {createWebAuthService} from './web-auth-service.mjs';
-import {privateResponseHeaders,WebAuthError} from './web-auth-policy.mjs';
+import {AsyncLocalStorage} from 'node:async_hooks';
+import {isIP} from 'node:net';
+import {configuredOrigin,privateResponseHeaders,WebAuthError} from './web-auth-policy.mjs';
 
 const MAX_BODY=4096;
-const SENSITIVE=new Set(['cookie','origin','authorization','content-type','content-length','transfer-encoding','x-smart-collection-web','x-csrf-token','sec-fetch-site']);
+const SENSITIVE=new Set(['cookie','origin','authorization','content-type','content-length','transfer-encoding','x-smart-collection-web','x-csrf-token','sec-fetch-site','x-collection-client-ip']);
 export function browserHeaders(rawHeaders){
  const headers=new Headers(),seen=new Set();
  for(let i=0;i<rawHeaders.length;i+=2){
@@ -27,24 +29,54 @@ export async function readWebJson(req,headers){
  }catch{throw new WebAuthError(400);}
 }
 function error(status){return {status,headers:{...privateResponseHeaders,'Content-Type':'application/json; charset=utf-8'},body:{error:status===503?'unavailable':status===404?'not_found':'request_rejected'}};}
-export function createWebHttpAdapter({env=process.env,makeService=createWebAuthService}={}){
+const PRIVATE_UPSTREAM='http://172.30.239.3:3000';
+function privateConfiguration(env){
+ if(env.NODE_ENV!=='production'||env.WEB_AUTH_MODE!=='private'||
+  [env.WEB_AUTH_PREVIEW,env.WEB_GOOGLE_PREVIEW].some(v=>v!==undefined&&v!=='false')||
+  ['WEB_PUBLIC_ORIGIN','WEB_API_ORIGIN','WEB_GOOGLE_CLIENT_ID'].some(k=>env[k]!==undefined))throw new WebAuthError(503);
+ const publicOrigin=configuredOrigin(env.PRIVATE_WEB_ORIGIN),url=new URL(publicOrigin);
+ if(url.port||isIP(url.hostname)||!url.hostname.includes('.')||url.hostname.endsWith('.')||!url.hostname.split('.').every(v=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(v)))throw new WebAuthError(503);
+ const flag=env.WEB_PRIVATE_GOOGLE;
+ if(!['true','false'].includes(flag))throw new WebAuthError(503);
+ const id=env.WEB_PRIVATE_GOOGLE_CLIENT_ID??'';
+ if(flag==='true'?!/^[A-Za-z0-9._-]{1,230}\.apps\.googleusercontent\.com$/.test(id):id!=='')throw new WebAuthError(503);
+ return {publicOrigin,apiOrigin:PRIVATE_UPSTREAM,googleClientId:flag==='true'?id:null,privateTransport:true};
+}
+function privateClient(req,headers){
+ const peer=req.socket?.remoteAddress,ip=headers.get('x-collection-client-ip');
+ if(!['172.30.239.2','::ffff:172.30.239.2'].includes(peer)||typeof ip!=='string'||ip.length>64||ip.includes('%')||!isIP(ip))throw new WebAuthError(403);
+ return ip;
+}
+export function createWebHttpAdapter({env=process.env,makeService=createWebAuthService,privateHttp=fetch}={}){
  let service;
+ const clientContext=new AsyncLocalStorage();
+ const privateFetch=(url,options)=>{
+  const clientIp=clientContext.getStore();
+  if(typeof url!=='string'||!url.startsWith(PRIVATE_UPSTREAM+'/api/v1/')||!clientIp)throw new WebAuthError(503);
+  const headers=new Headers(options.headers);
+  headers.set('X-Collection-Client-IP',clientIp);
+  return privateHttp(url,{...options,headers,redirect:'error'});
+ };
  return async function dispatch(req,action){
   try{
-   // The upstream is still integration-only. Explicit opt-in, no fallback.
-   if(env.WEB_AUTH_PREVIEW!=='true')return error(404);
+   const privateMode=env.WEB_AUTH_MODE==='private';
+   if(!privateMode&&(env.WEB_AUTH_MODE!==undefined||env.WEB_AUTH_PREVIEW!=='true'))return error(404);
+   const privateOptions=privateMode?privateConfiguration(env):null;
    const google=['googleBegin','googleCallback','googleFinish','unlinkGoogle','linkGoogleBegin','linkGoogleCallback','linkGoogleFinish','linkEmailBegin','linkEmailCallback','linkEmailRequest','linkEmailActivate','unlinkEmailBegin','unlinkEmailCallback','unlinkEmailFinish'].includes(action);
-   if(google&&env.WEB_GOOGLE_PREVIEW!=='true')return error(404);
+   if(google&&(privateMode?!privateOptions.googleClientId:env.WEB_GOOGLE_PREVIEW!=='true'))return error(404);
    const method=['session','googleCallback','linkGoogleCallback','linkEmailCallback','unlinkEmailCallback'].includes(action)?'GET':'POST';
    if(!['login','session','logout','inviteRequest','inviteActivate','forgotPassword','resetPassword','googleBegin','googleCallback','googleFinish','listBookmarks','createBookmark','listDevices','revokeDevice','logoutAll','changePassword','unlinkGoogle','linkGoogleBegin','linkGoogleCallback','linkGoogleFinish','linkEmailBegin','linkEmailCallback','linkEmailRequest','linkEmailActivate','unlinkEmailBegin','unlinkEmailCallback','unlinkEmailFinish'].includes(action)||req.method!==method)return error(405);
    const headers=browserHeaders(req.rawHeaders);
-   if(!service)service=makeService({publicOrigin:env.WEB_PUBLIC_ORIGIN,apiOrigin:env.WEB_API_ORIGIN,googleClientId:env.WEB_GOOGLE_PREVIEW==='true'?(env.WEB_GOOGLE_CLIENT_ID??''):null});
+   const client=privateMode?privateClient(req,headers):null;
+   return await clientContext.run(client,async()=>{
+   if(!service)service=makeService(privateMode?{...privateOptions,http:privateFetch}:{publicOrigin:env.WEB_PUBLIC_ORIGIN,apiOrigin:env.WEB_API_ORIGIN,googleClientId:env.WEB_GOOGLE_PREVIEW==='true'?(env.WEB_GOOGLE_CLIENT_ID??''):null});
    if(method==='GET'){
     if((headers.get('content-length')??'0')!=='0'||headers.has('transfer-encoding'))return error(400);
     return action==='session'?await service.session(headers):await service[action](headers,req.url);
    }
    const body=await readWebJson(req,headers);
    return await service[action](headers,body);
+   });
   }catch(e){
    return error(e instanceof WebAuthError&&[400,403,503].includes(e.status)?e.status:503);
   }

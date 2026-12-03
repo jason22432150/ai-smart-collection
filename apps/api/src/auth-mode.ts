@@ -8,7 +8,7 @@ export const PRIVATE_ISSUER='urn:smart-collection:private';
 export const PRIVATE_AUDIENCE='smart-collection-private-api';
 export const PRIVATE_KID='private-v1';
 type PrivateGoogle={clientId:string;clientSecret:string;secret:Buffer;redirectUri:string};
-type PrivateConfig={gatewayEnabled:boolean;apiOrigin:string;webOrigin:string;postgresPassword:string;redisPassword:string;privateKey:string;publicKey:string;rateSecret:Buffer;mailKey:Buffer;smtp:{host:string;port:number;mode:'implicit'|'starttls';user:string;password:string;from:string};nativeGoogle:PrivateGoogle|null;webGoogle:PrivateGoogle|null};
+type PrivateConfig={gatewayEnabled:boolean;webEnabled:boolean;apiOrigin:string;webOrigin:string;postgresPassword:string;redisPassword:string;privateKey:string;publicKey:string;rateSecret:Buffer;mailKey:Buffer;smtp:{host:string;port:number;mode:'implicit'|'starttls';user:string;password:string;from:string};nativeGoogle:PrivateGoogle|null;webGoogle:PrivateGoogle|null};
 const {readPrivateDeployment}=require('./auth-private-config.cjs') as {readPrivateDeployment:(env:NodeJS.ProcessEnv)=>PrivateConfig};
 export type PrivateAuthMode={kind:'private';http:true;redisUrl:string;rateSecret:Buffer;privateKey:string;publicKey:string;config:PrivateConfig};
 export type AuthMode=PrivateAuthMode|{kind:'demo';token:string}|({kind:'jwt-preview';privateKey:string;publicKey:string}&({http:false}|{http:true;redisUrl:string;rateSecret:Buffer}));

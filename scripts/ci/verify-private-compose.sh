@@ -69,3 +69,34 @@ node -e 'const t=JSON.parse(require("fs").readFileSync(process.argv[1])).accessT
 test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/auth-header" "$url/api/v1/me")" = 200
 test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/auth-header" -H 'Content-Type: application/json' -d '{"url":"https://example.test/gateway-ci"}' "$url/api/v1/bookmarks")" = 201
 "${compose[@]}" exec -T api node - < tests/auth-private-gateway-check.cjs
+
+# Opt-in production Web BFF: same real API, isolated network and temporary CA.
+export PRIVATE_GATEWAY_CADDYFILE="$d/Caddyfile.web.ci"
+sed '/^{$PRIVATE_.*_ORIGIN} {/a\    tls internal' infra/Caddyfile.private.web > "$PRIVATE_GATEWAY_CADDYFILE"
+compose+=(-f infra/compose.private.web.yaml)
+"${compose[@]}" config --quiet
+"${compose[@]}" up -d --build --wait --wait-timeout 120 api web gateway
+"${compose[@]}" exec -T gateway caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+weburl=https://collection.example.com:18443
+for i in $(seq 1 30); do
+  if [ "$("${web[@]}" -o /dev/null -w '%{http_code}' "$weburl/" 2>/dev/null || true)" = 200 ]; then break; fi
+  sleep 1
+done
+test "$("${web[@]}" -o /dev/null -w '%{http_code}' "$weburl/")" = 200
+test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{}' "$url/api/v1/auth/web/google/begin")" = 404
+test "$("${web[@]}" -o /dev/null -w '%{http_code}' -H 'X-Smart-Collection-Web: 1' "$weburl/api/web/session")" = 401
+node -e 'const {email,password}=JSON.parse(require("fs").readFileSync(process.argv[1]));process.stdout.write(JSON.stringify({email,password}))' "$d/account.json" > "$d/web-login.json"
+browser=(-H 'X-Smart-Collection-Web: 1' -H 'Origin: https://collection.example.com' -H 'Content-Type: application/json' -H 'Sec-Fetch-Site: same-origin')
+test "$("${web[@]}" "${browser[@]}" -c "$d/web-cookie" -D "$d/web-headers" -o "$d/web-session.json" -w '%{http_code}' --data-binary @"$d/web-login.json" "$weburl/api/web/login")" = 200
+node -e 'const fs=require("fs"),x=JSON.parse(fs.readFileSync(process.argv[1])),a=JSON.parse(fs.readFileSync(process.argv[2]));if(x.profile?.userId!==a.id||!x.csrfToken||"accessToken" in x||"refreshToken" in x)process.exit(1);process.stdout.write("X-CSRF-Token: "+x.csrfToken+"\n")' "$d/web-session.json" "$d/account.json" > "$d/web-csrf"
+grep -qi '^set-cookie: __Host-smart_collection=.*Secure; HttpOnly; SameSite=Strict' "$d/web-headers"
+test "$("${web[@]}" "${browser[@]}" -b "$d/web-cookie" -o /dev/null -w '%{http_code}' -d '{}' "$weburl/api/web/bookmarks/list")" = 403
+test "$("${web[@]}" "${browser[@]}" -b "$d/web-cookie" -H @"$d/web-csrf" -o "$d/web-bookmarks.json" -w '%{http_code}' -d '{}' "$weburl/api/web/bookmarks/list")" = 200
+node -e 'const x=JSON.parse(require("fs").readFileSync(process.argv[1]));if(!x.data?.some(v=>v.canonicalUrl==="https://example.test/gateway-ci"))process.exit(1)' "$d/web-bookmarks.json"
+test "$("${web[@]}" "${browser[@]}" -b "$d/web-cookie" -H @"$d/web-csrf" -o /dev/null -w '%{http_code}' -d '{}' "$weburl/api/web/logout")" = 200
+test "$("${web[@]}" -b "$d/web-cookie" -H 'X-Smart-Collection-Web: 1' -o /dev/null -w '%{http_code}' "$weburl/api/web/session")" = 401
+"${compose[@]}" exec -T web node -e 'Promise.all([fetch("http://172.30.239.3:3000/api/v1/me"),fetch("http://127.0.0.1:3000/api/web/session",{headers:{"X-Smart-Collection-Web":"1","X-Collection-Client-IP":"203.0.113.42"}})]).then(rs=>{if(rs.some(r=>r.status!==403))process.exit(1)}).catch(()=>process.exit(1))'
+web_id="$("${compose[@]}" ps -q web)"
+test "$(docker inspect --format '{{len .NetworkSettings.Networks}}' "$web_id")" = 1
+test "$(docker inspect --format '{{json .HostConfig.PortBindings}}' "$web_id")" = '{}' || test "$(docker inspect --format '{{json .HostConfig.PortBindings}}' "$web_id")" = 'null'
+echo 'AUTH-08c3 PASS: real private Web login, Cookie/CSRF, shared native bookmark, logout and trusted BFF peer.'
