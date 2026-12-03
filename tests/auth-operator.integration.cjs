@@ -17,6 +17,8 @@ function ok(args){const x=run(args);assert.equal(x.status,0,x.stderr);assert.equ
 async function main(){
  assert.equal(run(['help'],false).status,0);
  assert.equal(run(['users'],false).status,2);
+ const privateDenied=spawnSync(process.execPath,['apps/api/dist/auth-operator.cjs','users'],{env:{...process.env,AUTH_OPERATOR_LOCAL:'1',AUTH_OPERATOR_PRIVATE:'1'},encoding:'utf8',timeout:15000});
+ assert.equal(privateDenied.status,2);assert.equal(privateDenied.stdout,'');assert.equal(privateDenied.stderr,'operator_rejected\n');
  assert.equal(run(['invite','APPLE',email]).status,2);
  assert.equal(run(['users','101']).status,2);
  const i=ok(['invite','EMAIL',email,'3600']);
