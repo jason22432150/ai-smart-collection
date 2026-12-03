@@ -60,7 +60,7 @@ function buildWebArticleCapture({grants,transport,rightsPolicy},snapshotPolicy=n
    if(decision?.status!=='STORAGE_APPROVED')fail('snapshot_draft_rejected');
    approved={basis:decision.basis,reference:decision.reference,retentionUntil:decision.retentionUntil};
    if(!RIGHTS_BASES.has(approved.basis)||typeof approved.reference!=='string'||
-      !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/.test(approved.reference)||
+      approved.reference.trim()!==approved.reference||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/.test(approved.reference)||
       !Number.isSafeInteger(approved.retentionUntil)||approved.retentionUntil<=capturedAt||
       approved.retentionUntil>capturedAt+MAX_RETENTION_MS)fail('snapshot_draft_rejected');
   }catch{fail('snapshot_draft_rejected');}
