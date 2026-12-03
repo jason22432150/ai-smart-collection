@@ -30,12 +30,12 @@ async function safeFile(path){
  if(!s.isFile()||s.isSymbolicLink()||(s.mode&0o077)!==0||s.nlink!==1)fail('unsafe_backup_file');
  return s;
 }
-async function privateDir(path){
+export async function privateDir(path){
  const s=await lstat(path);
  if(!s.isDirectory()||s.isSymbolicLink()||(s.mode&0o077)!==0)fail('unsafe_backup_directory');
  return realpath(path);
 }
-async function outsideRepository(path){
+export async function outsideRepository(path){
  const dir=await realpath(path),repo=await realpath(ROOT),rel=relative(repo,dir);
  if(rel===''||(!isAbsolute(rel)&&rel!=='..'&&!rel.startsWith('../')))fail('backup_directory_inside_repository');
  return dir;
@@ -113,14 +113,17 @@ export async function drillRestore(directory){
   if(cid)docker(['rm','-f','-v',cid],{timeout:60000});
  }
 }
+export async function backupPrivate(directory){
+ const envFile=join(ROOT,'.env.private');await safeFile(envFile);
+ const cid=docker(['compose','--project-name',PROJECT,'--env-file',envFile,'-f',join(ROOT,'infra/compose.private.yaml'),'ps','-q','postgres'],{timeout:10000});
+ return backupFromContainer(cid,PROJECT,directory);
+}
 async function main(){
  const [action,directory,...extra]=process.argv.slice(2);
  if(extra.length||!directory||!['backup','verify','drill'].includes(action))fail('usage: private-backup.mjs backup|verify|drill DIRECTORY');
  let result;
  if(action==='backup'){
-  const envFile=join(ROOT,'.env.private');await safeFile(envFile);
-  const cid=docker(['compose','--project-name',PROJECT,'--env-file',envFile,'-f',join(ROOT,'infra/compose.private.yaml'),'ps','-q','postgres'],{timeout:10000});
-  result=await backupFromContainer(cid,PROJECT,directory);
+  result=await backupPrivate(directory);
  }else if(action==='verify')result=await verifyBundle(directory);
  else result=await drillRestore(directory);
  process.stdout.write(JSON.stringify(result)+'\n');
