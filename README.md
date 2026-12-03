@@ -448,3 +448,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## AUTH-08f1 正式部署統一入口
 
 [設定產生、預檢與 Compose 操作](docs/architecture/auth-08f1-private-deploy.md)：固定私人專案、預設 loopback、不覆蓋密鑰、不自動公開部署；真實環境驗收仍待完成。
+
+## AUTH-08f2 DNS、HTTPS 與網路診斷
+
+[唯讀主機網路預檢](docs/architecture/auth-08f2-private-network.md)：檢查 Docker/VPN 路由重疊、DNS 及明確啟用的匿名 HTTPS 探測；不自動公開服務。

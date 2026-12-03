@@ -15,3 +15,5 @@ init 後編輯 .env.private，填兩個不同真實 HTTPS DNS origin、SMTP 資�
 預設 127.0.0.1:80/443；公開綁定需要設定 PRIVATE_GATEWAY_BIND=0.0.0.0 並明確使用 start --allow-public。現在不應開放，先確認 ingress 172.30.239.0/28 與 LAN/VPN 不重疊、DNS、80/443、防火牆、ACME、TLS、SMTP。check 不驗證這些實際連線，容器健康不等於正式 HTTPS 或登入可用。start 不會自動執行備份，不可當作無風險更新命令；既有部署遵循 AUTH-08e3 更新手冊。CLI 不提供 down、prune、volume 刪除、正式 restore 或自動升級。錯誤只輸出一般錯誤碼，詳細 Docker 診斷由管理者在本機查閱。
 
 本輪 CI 測試設定產生、固定 Compose 參數、拒絕外部覆寫、權限、覆寫保護及公開 bind 確認；實際三層 Compose 啟動仍使用既有隔離 CI。尚未直接執行正式啟動、網路檢查、真實憑證或實機驗收。既有管理員及備份 CLI 尚未統一 local socket 限制，操作時應確認同一個本機 Docker。
+
+網路及 HTTPS 實際主機檢查請參考 [AUTH-08f2](auth-08f2-private-network.md)。
