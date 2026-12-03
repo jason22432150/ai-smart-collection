@@ -420,3 +420,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## AUTH-08c1 私人 Docker Compose（隔離測試）
 
 [獨立資料卷與 Redis ACL](docs/architecture/auth-08c1-private-compose.md)：不映射主機連接埠，正向正式 Runtime 驗收；尚無對外 Gateway，請勿用於實際部署。
+
+## AUTH-08c2 Caddy HTTPS Gateway（僅 Native API，尚未正式部署）
+
+[可信代理及 HTTPS 入口](docs/architecture/auth-08c2-private-gateway.md)：獨立 Gateway overlay、預設 loopback host port、Native 路由白名單及代理 IP 驗證，Web 暫停用。

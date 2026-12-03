@@ -12,6 +12,7 @@ RUN npm run build --workspace @smart-collection/api \
  && cp apps/api/src/url.cjs apps/api/dist/url.cjs \
  && cp apps/api/src/demo-policy.cjs apps/api/dist/demo-policy.cjs \
  && cp apps/api/src/auth-private-config.cjs apps/api/dist/auth-private-config.cjs \
+ && cp apps/api/src/auth-private-gateway.cjs apps/api/dist/auth-private-gateway.cjs \
  && cp apps/api/src/auth-session.cjs apps/api/dist/auth-session.cjs \
  && cp apps/api/src/auth-email-verification.cjs apps/api/dist/auth-email-verification.cjs \
  && cp apps/api/src/auth-email-password.cjs apps/api/dist/auth-email-password.cjs \

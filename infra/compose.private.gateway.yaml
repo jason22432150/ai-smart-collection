@@ -1,0 +1,44 @@
+# Explicit overlay; base private Compose remains isolated and loopback-only.
+services:
+  api:
+    environment:
+      PRIVATE_GATEWAY_ENABLED: "true"
+    networks:
+      backend: {}
+      ingress:
+        ipv4_address: 172.30.239.3
+      api_egress: {}
+  gateway:
+    image: caddy:2.10-alpine
+    environment:
+      PRIVATE_API_ORIGIN: ${PRIVATE_API_ORIGIN:?Set PRIVATE_API_ORIGIN}
+      PRIVATE_WEB_ORIGIN: ${PRIVATE_WEB_ORIGIN:?Set PRIVATE_WEB_ORIGIN}
+    volumes:
+      - ${PRIVATE_GATEWAY_CADDYFILE:-./Caddyfile.private}:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    ports:
+      - "${PRIVATE_GATEWAY_BIND:-127.0.0.1}:${PRIVATE_GATEWAY_HTTP_PORT:-80}:80"
+      - "${PRIVATE_GATEWAY_BIND:-127.0.0.1}:${PRIVATE_GATEWAY_HTTPS_PORT:-443}:443"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      ingress:
+        ipv4_address: 172.30.239.2
+      edge: {}
+networks:
+  ingress:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.239.0/28
+  api_egress:
+    driver: bridge
+  edge:
+    driver: bridge
+volumes:
+  caddy_data:
+  caddy_config:
