@@ -428,3 +428,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## AUTH-08c3 正式 Web BFF（隔離驗收）
 
 [獨立 Web 模式與可信 BFF](docs/architecture/auth-08c3-private-web.md)：固定內部 API、原生與 Web 入口隔離、HTTPS Cookie／CSRF 及私人帳號；正式部署仍待完整驗收。
+
+## AUTH-08d 正式管理員 CLI
+
+[私人邀請、帳號核准與 Session 撤銷操作](docs/architecture/auth-08d-private-operator.md)：正式環境專用操作入口、單一帳號查詢及獨立撤銷稽核；正式部署仍待驗收。

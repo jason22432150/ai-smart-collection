@@ -8,7 +8,7 @@ async function recordSecurityEvent(client,type,userId,actorFamilyId=null,targetF
   if(!valid(userId))throw TypeError('invalid_security_event');
   const shape=(single.has(type)&&valid(actorFamilyId)&&targetFamilyId===null)||
     (type==='DEVICE_REVOKED'&&valid(actorFamilyId)&&valid(targetFamilyId)&&actorFamilyId.toLowerCase()!==targetFamilyId.toLowerCase())||
-    (['PASSWORD_RESET','ADMISSION_APPROVED','ADMISSION_SUSPENDED'].includes(type)&&actorFamilyId===null&&targetFamilyId===null);
+    (['PASSWORD_RESET','ADMISSION_APPROVED','ADMISSION_SUSPENDED','OPERATOR_SESSIONS_REVOKED'].includes(type)&&actorFamilyId===null&&targetFamilyId===null);
   if(!shape)throw TypeError('invalid_security_event');
   await client.query(
     'INSERT INTO auth_security_events(user_id,event_type,actor_family_id,target_family_id) VALUES($1,$2,$3,$4)',

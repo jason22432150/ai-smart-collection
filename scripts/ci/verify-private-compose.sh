@@ -100,3 +100,23 @@ web_id="$("${compose[@]}" ps -q web)"
 test "$(docker inspect --format '{{len .NetworkSettings.Networks}}' "$web_id")" = 1
 test "$(docker inspect --format '{{json .HostConfig.PortBindings}}' "$web_id")" = '{}' || test "$(docker inspect --format '{{json .HostConfig.PortBindings}}' "$web_id")" = 'null'
 echo 'AUTH-08c3 PASS: real private Web login, Cookie/CSRF, shared native bookmark, logout and trusted BFF peer.'
+
+# Real private operator subprocess, preserving account and native bookmark.
+operator=("${compose[@]}" exec -T -e AUTH_OPERATOR_LOCAL=1 -e AUTH_OPERATOR_PRIVATE=1 api node apps/api/dist/auth-operator.cjs)
+owner="$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1])).id)' "$d/account.json")"
+"${operator[@]}" user "$owner" > "$d/owner-before.json"
+node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.admission_status!=="APPROVED"||v.active_device_count<1)process.exit(1)' "$d/owner-before.json"
+if "${operator[@]}" invite GOOGLE fixture@example.test > "$d/disabled-invite.json" 2>/dev/null; then exit 1; else test "$?" = 2; fi
+test ! -s "$d/disabled-invite.json"
+"${operator[@]}" revoke-sessions "$owner" > "$d/revoked.json"
+node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.revokedSessions<1)process.exit(1)' "$d/revoked.json"
+test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/auth-header" "$url/api/v1/me")" = 401
+"${operator[@]}" suspend "$owner" > /dev/null
+test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data-binary @"$d/login.json" "$url/api/v1/auth/login")" = 401
+"${operator[@]}" approve "$owner" > /dev/null
+test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/auth-header" "$url/api/v1/me")" = 401
+test "$("${api[@]}" -o "$d/new-native-session.json" -w '%{http_code}' -H 'Content-Type: application/json' --data-binary @"$d/login.json" "$url/api/v1/auth/login")" = 200
+node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(!v.accessToken)process.exit(1);process.stdout.write("Authorization: Bearer "+v.accessToken+"\n")' "$d/new-native-session.json" > "$d/new-auth-header"
+test "$("${api[@]}" -o "$d/new-native-bookmarks.json" -w '%{http_code}' -H @"$d/new-auth-header" "$url/api/v1/bookmarks")" = 200
+node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(!v.data?.some(x=>x.canonicalUrl==="https://example.test/gateway-ci"))process.exit(1)' "$d/new-native-bookmarks.json"
+echo 'AUTH-08d PASS: production CLI, provider guard, forced logout, suspend/approve and retained bookmark.'

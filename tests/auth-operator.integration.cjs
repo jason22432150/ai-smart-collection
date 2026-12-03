@@ -36,11 +36,23 @@ async function main(){
  await assert.rejects(rotateRefreshSession(pool,s.refreshToken),InvalidRefreshSessionError);
  assert.equal(ok(['approve',userId]).admissionStatus,'APPROVED');
  await assert.rejects(rotateRefreshSession(pool,s.refreshToken),InvalidRefreshSessionError);
+ const second=await issueRefreshSession(pool,userId),third=await issueRefreshSession(pool,userId);
+ const detail=ok(['user',userId]);
+ assert.equal(detail.email,email);assert.equal(detail.active_device_count,2);assert.equal(detail.admission_status,'APPROVED');
+ assert.ok(!JSON.stringify(detail).includes(second.refreshToken));
+ assert.equal(ok(['revoke-sessions',userId]).revokedSessions,2);
+ assert.equal(ok(['revoke-sessions',userId]).revokedSessions,0);
+ await assert.rejects(rotateRefreshSession(pool,second.refreshToken),InvalidRefreshSessionError);
+ await assert.rejects(rotateRefreshSession(pool,third.refreshToken),InvalidRefreshSessionError);
+ assert.equal(ok(['user',userId]).active_device_count,0);
+ assert.equal((await pool.query("SELECT count(*)::int AS n FROM auth_security_events WHERE user_id=$1 AND event_type='OPERATOR_SESSIONS_REVOKED' AND actor_family_id IS NULL AND target_family_id IS NULL",[userId])).rows[0].n,1);
  const users=ok(['users','100']);
  assert.ok(users.items.some(x=>x.id===userId&&x.admission_status==='APPROVED'));
  assert.ok(!JSON.stringify(users).includes(password));
  const page=ok(['users','1']);assert.ok(page.items.length<=1);
  if(page.nextCursor)assert.ok(ok(['users','100',page.nextCursor]).items.every(x=>x.id>page.nextCursor));
+ assert.equal(run(['user','00000000-0000-4000-8000-000000000000']).status,2);
+ assert.equal(run(['revoke-sessions','00000000-0000-4000-8000-000000000000']).status,2);
  const invalid=run(['approve','00000000-0000-4000-8000-000000000000']);assert.equal(invalid.status,2);assert.equal(invalid.stdout,'');
  console.log('PRIVATE-02 PASS: real CLI subprocess, local opt-in, invite lifecycle, bounded lists, approval, suspension and no token resurrection.');
 }
