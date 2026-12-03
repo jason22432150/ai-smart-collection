@@ -47,7 +47,7 @@ function privateClient(req,headers){
  if(!['172.30.239.2','::ffff:172.30.239.2'].includes(peer)||typeof ip!=='string'||ip.length>64||ip.includes('%')||!isIP(ip))throw new WebAuthError(403);
  return ip;
 }
-export function createWebHttpAdapter({env=process.env,makeService=createWebAuthService}={}){
+export function createWebHttpAdapter({env=process.env,makeService=createWebAuthService,privateHttp=fetch}={}){
  let service;
  const clientContext=new AsyncLocalStorage();
  const privateFetch=(url,options)=>{
@@ -55,7 +55,7 @@ export function createWebHttpAdapter({env=process.env,makeService=createWebAuthS
   if(typeof url!=='string'||!url.startsWith(PRIVATE_UPSTREAM+'/api/v1/')||!clientIp)throw new WebAuthError(503);
   const headers=new Headers(options.headers);
   headers.set('X-Collection-Client-IP',clientIp);
-  return fetch(url,{...options,headers,redirect:'error'});
+  return privateHttp(url,{...options,headers,redirect:'error'});
  };
  return async function dispatch(req,action){
   try{

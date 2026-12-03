@@ -41,7 +41,7 @@ const check=()=>run(async()=>{
  if(!mounted)return;
  if(result.status===200)accept(result.data);
  else if(result.status===401)signedOut();
- else{phase.value='recovery';message.value=result.status===404?'Web 登入預覽尚未啟用。':'目前無法確認登入狀態。';}
+ else{phase.value='recovery';message.value=result.status===404?'Web 登入尚未啟用。':'目前無法確認登入狀態。';}
 });
 function peerChanged(){
  if(!mounted)return;
@@ -105,7 +105,7 @@ const googleBegin=()=>run(async()=>{
   window.location.assign(url.href);return;
  }
  if(result.status===409){phase.value='recovery';message.value='瀏覽器已有登入，請重新確認。';}
- else message.value=result.status===404?'Google 登入預覽尚未啟用。':'無法開始 Google 登入，請稍後重試。';
+ else message.value=result.status===404?'Google 登入尚未啟用。':'無法開始 Google 登入，請稍後重試。';
 });
 const googleFinish=()=>run(async()=>{
  const result=await call('google/finish',{});
@@ -229,7 +229,7 @@ const linkGoogle=()=>run(async()=>{
   window.location.assign(url.href);return;
  }
  if(result.status===401){message.value='密碼或登入驗證未通過，請重新確認登入狀態。';}
- else if(result.status===404)message.value='Google 帳號連結預覽尚未啟用。';
+ else if(result.status===404)message.value='Google 帳號連結尚未啟用。';
  else securityFailure(result);
 });
 const finishLinkGoogle=()=>run(async()=>{
@@ -255,7 +255,7 @@ const beginLinkEmail=()=>run(async()=>{
   if(url.origin!=='https://accounts.google.com'||url.pathname!=='/o/oauth2/v2/auth'||url.username||url.password||url.hash||url.searchParams.get('redirect_uri')!==window.location.origin+'/api/web/security/link-email/callback')throw Error('invalid_email_link_url');
   window.location.assign(url.href);return;
  }
- if(result.status===404)message.value='Email 連結預覽尚未啟用。';else securityFailure(result);
+ if(result.status===404)message.value='Email 連結尚未啟用。';else securityFailure(result);
 });
 const requestLinkEmail=()=>run(async()=>{
  if(!emailReturned.value||!profile.value?.providers.includes('GOOGLE')||profile.value.providers.includes('EMAIL'))return;
@@ -292,7 +292,7 @@ const beginUnlinkEmail=()=>run(async()=>{
   if(url.origin!=='https://accounts.google.com'||url.pathname!=='/o/oauth2/v2/auth'||url.username||url.password||url.hash||url.searchParams.get('redirect_uri')!==window.location.origin+'/api/web/security/unlink-email/callback')throw Error('invalid_unlink_email_url');
   window.location.assign(url.href);return;
  }
- if(result.status===404)message.value='解除 Email 連結預覽尚未啟用。';else securityFailure(result);
+ if(result.status===404)message.value='解除 Email 連結尚未啟用。';else securityFailure(result);
 });
 const finishUnlinkEmail=()=>run(async()=>{
  if(!unlinkEmailReturned.value||!profile.value?.providers.includes('EMAIL')||!profile.value.providers.includes('GOOGLE'))return;
@@ -369,7 +369,7 @@ onBeforeUnmount(()=>{mounted=false;coordinator?.close();window.removeEventListen
 <template>
  <main class="shell">
   <section class="card">
-   <header><p class="eyebrow">AI SMART COLLECTION</p><h1>智慧收藏</h1><p class="muted">私人受邀帳號 · Web 登入預覽</p></header>
+   <header><p class="eyebrow">AI SMART COLLECTION</p><h1>智慧收藏</h1><p class="muted">私人受邀帳號 · 智慧收藏</p></header>
    <p v-if="phase==='checking'" role="status">正在確認登入狀態…</p>
    <form v-if="phase==='anonymous' && mode==='login'" @submit.prevent="login">
     <label for="email">Email</label><input id="email" v-model="email" type="email" autocomplete="username" required maxlength="254" :disabled="busy">

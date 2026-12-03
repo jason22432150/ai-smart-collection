@@ -139,3 +139,21 @@ test('private adapter rejects preview mixing, invalid origins and Google setting
   assert.equal((await dispatch(gatewayReq(),'login')).status,503);
  }
 });
+
+test('concurrent BFF requests keep validated client IP separate and never forward browser cookies',async()=>{
+ const sent=[];
+ let release;const gate=new Promise(r=>{release=r;});
+ let entered=0;
+ const dispatch=createWebHttpAdapter({env:privateEnv,
+  privateHttp:async(url,options)=>{sent.push({url,ip:options.headers.get('x-collection-client-ip'),cookie:options.headers.get('cookie'),origin:options.headers.get('origin'),redirect:options.redirect});return {status:200};},
+  makeService:({http,apiOrigin})=>({login:async()=>{
+   if(++entered===2)release();await gate;
+   return http(apiOrigin+'/api/v1/auth/login',{headers:{Accept:'application/json'},redirect:'error'});
+  }})
+ });
+ const requests=['203.0.113.10','203.0.113.11'].map(ip=>gatewayReq('POST','172.30.239.2',['X-Collection-Client-IP',ip,'Cookie','fixture=private','Origin','https://collection.example.com']));
+ const result=await Promise.all(requests.map(r=>dispatch(r,'login')));
+ assert.deepEqual(result.map(r=>r.status),[200,200]);
+ assert.deepEqual(sent.map(v=>v.ip).sort(),['203.0.113.10','203.0.113.11']);
+ assert.ok(sent.every(v=>v.url==='http://172.30.239.3:3000/api/v1/auth/login'&&v.cookie===null&&v.origin===null&&v.redirect==='error'));
+});
