@@ -8,8 +8,6 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/native-qa.yml'
-      - 'scripts/verify_ios_share_extension.py'
-      - 'scripts/ci/ios-simulator-launch-smoke.sh'
       - 'scripts/ci/android-share-smoke.sh'
   push:
     branches: [main]
@@ -22,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: 'Native QA target'
+        description: 'Native QA target (iOS is paused; explicit ios-simulator only)'
         type: choice
         required: true
         default: development
@@ -69,8 +67,8 @@ jobs:
           selected = dict.fromkeys(('android', 'ios', 'standalone', 'smoke'), False)
           if event == 'workflow_dispatch':
               targets = {
-                  'development': ('android', 'ios'),
-                  'all': tuple(selected),
+                  'development': ('android',),
+                  'all': ('android', 'standalone', 'smoke'),
                   'android-debug': ('android',),
                   'ios-simulator': ('ios',),
                   'android-standalone': ('standalone',),
@@ -83,13 +81,13 @@ jobs:
                   raw = subprocess.check_output(['git', 'diff', '--name-only', '-z', os.environ['BASE'], os.environ['HEAD']])
                   paths = set(os.fsdecode(x) for x in raw.split(b'\0') if x)
               except (OSError, subprocess.CalledProcessError):
-                  # Unknown diff: run every native check instead of silently skipping.
+                  # Unknown diff: run every active Android check instead of silently skipping.
                   paths = {'.github/workflows/native-qa.yml'}
               config = '.github/workflows/native-qa.yml' in paths
               shared = bool(paths & {'package.json', 'package-lock.json'}) or any(p.startswith(('apps/mobile/', 'packages/')) for p in paths)
               if event == 'pull_request':
                   selected['android'] = shared or config
-                  selected['ios'] = shared or config or bool(paths & {'scripts/verify_ios_share_extension.py', 'scripts/ci/ios-simulator-launch-smoke.sh'})
+                  # iOS paused: never auto-select iOS on PR or push.
                   selected['smoke'] = config or 'scripts/ci/android-share-smoke.sh' in paths
                   selected['standalone'] = config
               elif event == 'push':
@@ -154,7 +152,7 @@ jobs:
 
   ios-simulator:
     needs: scope
-    if: needs.scope.outputs.ios == 'true'
+    if: github.event_name == 'workflow_dispatch' && inputs.target == 'ios-simulator' && needs.scope.outputs.ios == 'true'
     name: Expo CNG / iOS Simulator Debug
     runs-on: macos-26
     timeout-minutes: 60

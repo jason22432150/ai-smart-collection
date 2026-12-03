@@ -1,5 +1,7 @@
 # AI Smart Collection（智慧收藏）
 
+> **2026-12-03 開發範圍更新（優先於既有雙平台規格）：** 依使用者要求暫停 iOS 專屬功能、簽署、真機驗收及自動原生建置；目前僅推進 Android、Web、Backend。保留既有 iOS 程式、Expo Config Plugin、Share Extension、歷史驗收紀錄及手動 `ios-simulator` QA 入口。不將 iOS 列為當前 Android/Web 開發與發行阻擋條件，但不得宣稱 iOS 已驗收。共用程式仍維持跨平台架構，恢復 iOS 開發須由使用者明確指示。
+
 > React Native + Expo / NestJS / PostgreSQL / Docker Compose — Milestone 0 開發骨架。
 >
 > **狀態：可供開發的 PoC 原始碼；尚未完成 Android/iOS 真機驗收、正式登入或 AI 分析。**
@@ -476,3 +478,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## SOURCE-01c 公開網頁 HTTPS 安全傳輸
 
 [DNS/IP 驗證、固定連線地址、TLS、同源轉址及資源限制](docs/architecture/source-01c-https.md)：內部安全傳輸元件與離線 fixture，尚未接入外部內容擷取或正式 Worker。
+
+## 暫停 iOS 開發期間的 CI
+
+Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android 檢查；`ios-simulator` 僅供使用者明確要求的手動驗證。一般 CI 的 private production JS 匯出只執行 Android。保留 Expo 共用設定及離線相容性測試，不修改 iOS 原生實作。

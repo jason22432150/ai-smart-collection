@@ -1,7 +1,9 @@
 # Milestone 0：Share-to-Save 驗收清單
 
+> **2026-12-03 開發範圍更新（優先於既有雙平台規格）：** 依使用者要求暫停 iOS 專屬功能、簽署、真機驗收及自動原生建置；目前僅推進 Android、Web、Backend。保留既有 iOS 程式、Expo Config Plugin、Share Extension、歷史驗收紀錄及手動 `ios-simulator` QA 入口。不將 iOS 列為當前 Android/Web 開發與發行阻擋條件，但不得宣稱 iOS 已驗收。共用程式仍維持跨平台架構，恢復 iOS 開發須由使用者明確指示。
+
 - [ ] Android Development Build 安裝、系統分享清單出現本 App。
-- [ ] iOS Development Build 安裝、系統分享可進入本 App。
+- [ ] （暫停，待恢復 iOS）iOS Development Build 安裝、系統分享可進入本 App。
 - [ ] Instagram、YouTube、Threads 所提供的分享網址可成功接收。
 - [ ] 離線分享仍能寫入 SQLite，重啟後不遺失。
 - [ ] 復網後能同步至 PostgreSQL；重試不重複插入。
@@ -23,7 +25,8 @@ Expo Sharing 接收功能仍需在 Android/iOS 真機驗證，iOS 行為可能�
 
 ## Private 發行驗收（尚待執行）
 - [ ] Android 正式簽署 APK 安裝、Private identity 與獨立資料。
-- [ ] iOS 真機簽署、App Groups 與 Share Extension 安裝。
+- [ ] （暫停，待恢復 iOS）iOS 真機簽署、App Groups 與 Share Extension 安裝。
 - [ ] 正式 HTTPS DNS、Email SMTP、選用 Google OAuth。
-- [ ] Android/iOS 真機分享、離線重啟、雙向同步、帳號隔離及撤銷。
+- [ ] Android 真機分享、離線重啟、雙向同步、帳號隔離及撤銷。
+- [ ] （暫停，待恢復 iOS）iOS 真機分享、離線重啟、雙向同步、帳號隔離及撤銷。
 詳見 [AUTH-08f4](architecture/auth-08f4-private-mobile-release.md)。CI production JS 匯出與既有 Debug/Simulator 不能替代上述驗收。
