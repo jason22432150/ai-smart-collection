@@ -85,7 +85,7 @@ function createCaptureGrantService({pool,accessTokens,now=Date.now}={}){
    if(g.expiresAt<=clock()||hash(next.url)!==g.urlHash)reject();
    return next.url;
   }
-  return {decision,url:source.url,recheck};
+  return {decision,url:source.url,recheck,expiresAt:g.expiresAt};
  }
  async function consume(input){return (await claim(input)).decision;}
  // Trusted internal caller only: URL and live guard never enter an HTTP response.
