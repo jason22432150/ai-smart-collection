@@ -490,3 +490,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-02b 內部文章擷取協調器
 
 [一次性授權、安全 HTTPS、來源權利與 UTF-8 Parser 整合](docs/architecture/source-02b-web-capture.md)：離線整合 fixture；未啟用正式擷取、快照、AI 或背景工作。
+
+## SOURCE-03a 私人內容快照 Schema
+
+[PostgreSQL 快照版本、權利依據、期限與複合收藏所有權約束](docs/architecture/source-03a-snapshots.md)：migration 023 及隔離資料庫測試；尚無正式保存或讀取服務，不會自動保存網頁。
