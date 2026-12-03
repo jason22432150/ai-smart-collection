@@ -20,3 +20,10 @@
 Email / Google 私人邀請、正式 Auth Runtime、Web BFF、管理員與備份已有程式實作及隔離 CI；正式 DNS/TLS、SMTP、Google、Android/iOS 實機和私人部署仍未完成驗收。影音／留言擷取、AI、好友、BYOK 尚待開發。
 ## 風險
 Expo Sharing 接收功能仍需在 Android/iOS 真機驗證，iOS 行為可能與理想的 Share Extension 不同。
+
+## Private 發行驗收（尚待執行）
+- [ ] Android 正式簽署 APK 安裝、Private identity 與獨立資料。
+- [ ] iOS 真機簽署、App Groups 與 Share Extension 安裝。
+- [ ] 正式 HTTPS DNS、Email SMTP、選用 Google OAuth。
+- [ ] Android/iOS 真機分享、離線重啟、雙向同步、帳號隔離及撤銷。
+詳見 [AUTH-08f4](architecture/auth-08f4-private-mobile-release.md)。CI production JS 匯出與既有 Debug/Simulator 不能替代上述驗收。
