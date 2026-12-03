@@ -494,3 +494,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-03a 私人內容快照 Schema
 
 [PostgreSQL 快照版本、權利依據、期限與複合收藏所有權約束](docs/architecture/source-03a-snapshots.md)：migration 023 及隔離資料庫測試；尚無正式保存或讀取服務，不會自動保存網頁。
+
+## SOURCE-03b1 私人快照保存前置層
+
+[獨立保存權利政策與記憶體 draft](docs/architecture/source-03b1-snapshot-draft.md)：綁定真實擷取內容、來源與帳號，限制保存期限；不啟用資料庫 writer、公開 API 或 AI。
