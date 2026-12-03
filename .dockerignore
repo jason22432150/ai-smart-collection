@@ -16,3 +16,8 @@
 **/*.key
 **/.output
 **/.nuxt
+
+**/*.pgdump
+**/*.pgdump.*
+**/collection-20*/
+**/.collection-partial-*/

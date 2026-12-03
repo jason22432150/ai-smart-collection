@@ -120,3 +120,6 @@ node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(!v.a
 test "$("${api[@]}" -o "$d/new-native-bookmarks.json" -w '%{http_code}' -H @"$d/new-auth-header" "$url/api/v1/bookmarks")" = 200
 node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(!v.data?.some(x=>x.canonicalUrl==="https://example.test/gateway-ci"))process.exit(1)' "$d/new-native-bookmarks.json"
 echo 'AUTH-08d PASS: production CLI, provider guard, forced logout, suspend/approve and retained bookmark.'
+
+# Offline restore drill of this disposable private project; no CI artifact.
+node scripts/ci/private-backup.integration.mjs "$("${compose[@]}" ps -q postgres)" "$project" "$d"
