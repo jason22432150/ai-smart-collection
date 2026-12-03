@@ -40,6 +40,8 @@ function readPrivateDeployment(env){
  if(env.NODE_ENV!=='production'||env.AUTH_MODE!=='private'||env.ALLOW_DEMO_AUTH!=='false')fail('mode');
  // Do not let preview variables or demo credentials coexist with private mode.
  if(Object.keys(env).some(k=>k.startsWith('AUTH_PREVIEW_')||k==='DEMO_BEARER_TOKEN'||k==='WEB_AUTH_PREVIEW'||k==='WEB_GOOGLE_PREVIEW'))fail('preview_or_demo');
+ const gateway=env.PRIVATE_GATEWAY_ENABLED??'false';
+ if(!['true','false'].includes(gateway))fail('PRIVATE_GATEWAY_ENABLED');
  const apiOrigin=origin(env,'PRIVATE_API_ORIGIN'),webOrigin=origin(env,'PRIVATE_WEB_ORIGIN');
  if(apiOrigin===webOrigin)fail('distinct_origins');
  const postgresPassword=hex(env,'PRIVATE_POSTGRES_PASSWORD'),redisPassword=hex(env,'PRIVATE_REDIS_PASSWORD');
@@ -61,6 +63,6 @@ function readPrivateDeployment(env){
   if(new Set(keys[i]).size<8)fail('weak_secret');
   for(let j=0;j<i;j++)if(keys[i].equals(keys[j]))fail('reused_secret');
  }
- return {apiOrigin,webOrigin,postgresPassword,redisPassword,...signing(env),rateSecret,mailKey,smtp:{host:smtpHost,port:Number(smtpPort),mode:smtpMode,user:smtpUser,password:smtpPassword,from:smtpFrom},nativeGoogle,webGoogle};
+ return {gatewayEnabled:gateway==='true',apiOrigin,webOrigin,postgresPassword,redisPassword,...signing(env),rateSecret,mailKey,smtp:{host:smtpHost,port:Number(smtpPort),mode:smtpMode,user:smtpUser,password:smtpPassword,from:smtpFrom},nativeGoogle,webGoogle};
 }
 module.exports={readPrivateDeployment};

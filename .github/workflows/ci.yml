@@ -99,8 +99,8 @@ jobs:
           cid="$(docker run --rm -d -p 127.0.0.1:3099:3000 collection-web-ci)"
           trap 'docker stop "$cid" >/dev/null 2>&1 || true' EXIT
           node scripts/ci/web-preview-smoke.mjs
-      - name: AUTH-08c1 isolated private Compose and positive production runtime
-        timeout-minutes: 12
+      - name: AUTH-08c1/c2 private Compose and trusted HTTPS gateway
+        timeout-minutes: 18
         run: bash scripts/ci/verify-private-compose.sh
   api-integration:
     name: NestJS + PostgreSQL E2E

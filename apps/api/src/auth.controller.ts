@@ -24,10 +24,10 @@ function field(value:unknown,max:number):string{
  if(typeof value!=='string'||value.length>max||value.includes('\0'))throw new BadRequestException('invalid request body');
  return value;
 }
+const {requestClientIp}=require('./auth-private-gateway.cjs') as {requestClientIp:(req:AuthRequest)=>string|undefined};
 function ip(req:AuthRequest):string{
- // Socket address only; never trust a caller-provided IP or forwarded header.
- if(!req.socket.remoteAddress)throw new ServiceUnavailableException();
- return req.socket.remoteAddress;
+ // Only the gateway middleware can establish a validated forwarded identity.
+ const value=requestClientIp(req);if(!value)throw new ServiceUnavailableException();return value;
 }
 async function safe<T>(fn:()=>Promise<T>):Promise<T>{
  try{return await fn();}catch(e){
