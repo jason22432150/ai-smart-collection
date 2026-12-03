@@ -444,3 +444,7 @@ Web 專屬 `apps/web/package-lock.json` 已由 CI 候選鎖檔核對 SHA-256 後
 ## AUTH-08e3 災難復原隔離演練
 
 [災難復原安全防護及更新手冊](docs/architecture/auth-08e3-private-recovery.md)：在獨立還原副本撤銷舊授權、停權帳號並保留持久資料；不提供正式資料庫覆蓋或自動回退。
+
+## AUTH-08f1 正式部署統一入口
+
+[設定產生、預檢與 Compose 操作](docs/architecture/auth-08f1-private-deploy.md)：固定私人專案、預設 loopback、不覆蓋密鑰、不自動公開部署；真實環境驗收仍待完成。
