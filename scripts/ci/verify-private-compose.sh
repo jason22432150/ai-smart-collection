@@ -8,7 +8,7 @@ export PRIVATE_ENV_FILE="$d/private.env"
 compose=(docker compose --project-name "$project" --env-file "$PRIVATE_ENV_FILE" -f infra/compose.private.yaml)
 cleanup(){
   if [[ -f "$PRIVATE_ENV_FILE" ]]; then
-    "${compose[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true
+    "${compose[@]}" --profile source-review down --volumes --remove-orphans >/dev/null 2>&1 || true
   fi
   rm -rf "$d"
 }
@@ -82,6 +82,70 @@ END $verify$;
 SQL
 "${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection < apps/api/db/030_source_capture_review_lease.sql
 unset CI_REVIEW_DB_PASSWORD
+# SOURCE-04b2c: actual opt-in offline worker, not a child of API.
+export SOURCE_REVIEW_MODE=deny-only SOURCE_REVIEW_DB_PASSWORD="$(openssl rand -hex 32)" SOURCE_REVIEW_INTERVAL_SECONDS=5
+node --env-file="$PRIVATE_ENV_FILE" scripts/private-deployment-preflight.cjs --runtime-compose
+review=("${compose[@]}" --profile source-review)
+# Reject reused admin password without changing the review login.
+admin_password="$(node --env-file="$PRIVATE_ENV_FILE" -p 'process.env.PRIVATE_POSTGRES_PASSWORD')"
+if SOURCE_REVIEW_DB_PASSWORD="$admin_password" "${review[@]}" run --rm --no-deps -T source-review-provision >/dev/null 2>&1; then
+ echo 'review provisioning accepted admin credential' >&2; exit 1
+fi
+unset admin_password
+"${review[@]}" run --rm --no-deps -T source-review-provision
+"${review[@]}" build source-review-worker
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection <<'SQL'
+INSERT INTO public.source_capture_jobs(id,owner_id,session_id,bookmark_id,request_id,source_url_sha256,operation,consent,created_at,expires_at)
+SELECT 'e1000000-0000-4000-8000-000000000005',owner_id,session_id,bookmark_id,gen_random_uuid(),source_url_sha256,
+ operation,consent,clock_timestamp(),clock_timestamp()+interval '2 minutes'
+FROM public.source_capture_jobs WHERE id='e1000000-0000-4000-8000-000000000003';
+SQL
+"${review[@]}" run --rm --no-deps -T source-review-worker node apps/api/dist/source-review-runner.cjs --once > "$d/source-review-once.log"
+grep -q '"outcome":"denied"' "$d/source-review-once.log"
+test "$("${compose[@]}" exec -T postgres psql -X -Atq -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection -c "SELECT status FROM public.source_capture_jobs WHERE id='e1000000-0000-4000-8000-000000000005'")" = POLICY_DENIED
+"${review[@]}" up -d --no-deps source-review-worker
+worker_id="$("${review[@]}" ps -q source-review-worker)"
+test -n "$worker_id"
+test "$(docker network inspect --format '{{.Internal}}' "${project}_source-review-db")" = true
+test "$(docker inspect --format '{{len .NetworkSettings.Networks}}' "$worker_id")" = 1
+test "$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}|{{.Config.User}}|{{.HostConfig.Memory}}|{{.HostConfig.PidsLimit}}' "$worker_id")" = 'true|node|201326592|64'
+test "$(docker inspect --format '{{len .HostConfig.PortBindings}}|{{len .Mounts}}' "$worker_id")" = '0|0'
+# Controlled cross-network target: actual disposable API, no public internet probe.
+api_id="$("${compose[@]}" ps -q api)"
+api_ip="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$api_id")"
+"${review[@]}" exec -T source-review-worker node - "$api_ip" <<'JS'
+const assert=require('node:assert/strict'),net=require('node:net'),dns=require('node:dns/promises');
+const {readConfig}=require('./apps/api/dist/source-review-runner.cjs');
+const {Pool}=require('pg');
+(async()=>{
+ const {password}=readConfig(process.env);
+ assert.equal(Object.keys(process.env).filter(k=>k.startsWith('AUTH_PRIVATE_')).length,0);
+ const pool=new Pool({host:'postgres',user:'source_review_worker',database:'smart_collection',password,connectionTimeoutMillis:3000});
+ try{assert.equal((await pool.query('SELECT current_user AS who')).rows[0].who,'source_review_worker');}
+ finally{await pool.end();}
+ for(const host of ['api','redis'])await assert.rejects(dns.lookup(host));
+ await new Promise((resolve,reject)=>{
+  const s=net.connect({host:process.argv[2],port:3000});
+  s.setTimeout(2000);s.once('connect',()=>{s.destroy();reject(Error('cross-network API reachable'));});
+  s.once('timeout',()=>{s.destroy();resolve();});s.once('error',()=>resolve());
+ });
+ console.log('SOURCE-04b2c PASS: isolated worker DB access and controlled cross-network denial');
+})().catch(e=>{console.error(e.name,e.message);process.exitCode=1;});
+JS
+for i in $(seq 1 30); do
+ if "${review[@]}" logs --no-color source-review-worker 2>&1 | grep -q '"event":"source_review_started"'; then break; fi
+ sleep 1
+done
+"${review[@]}" logs --no-color source-review-worker > "$d/source-review-loop.log" 2>&1
+grep -q '"event":"source_review_started"' "$d/source-review-loop.log"
+"${review[@]}" stop -t 45 source-review-worker
+test "$(docker inspect --format '{{.State.ExitCode}}' "$worker_id")" = 0
+"${review[@]}" logs --no-color source-review-worker > "$d/source-review-loop.log" 2>&1
+grep -q '"event":"source_review_stopped"' "$d/source-review-loop.log"
+"${review[@]}" rm -f source-review-worker
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection -c 'ALTER ROLE source_review_worker NOLOGIN PASSWORD NULL'
+unset SOURCE_REVIEW_MODE SOURCE_REVIEW_DB_PASSWORD SOURCE_REVIEW_INTERVAL_SECONDS
+echo 'SOURCE-04b2c PASS: actual offline worker provisioning, once/loop, network isolation and shutdown'
 fixture_ids="$("${compose[@]}" exec -T api cat /tmp/collection-private-ci-ids)"
 "${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -v fixture_ids="$fixture_ids" -U smart_collection -d smart_collection <<'SQL'
 BEGIN;
