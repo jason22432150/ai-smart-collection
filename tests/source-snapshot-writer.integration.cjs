@@ -465,6 +465,59 @@ async function checkRightsAdministration(a,b){
  await assert.rejects(svc.capture(await input(a,race2)),{message:'snapshot_draft_rejected'});
  console.log('SOURCE-03d3a PASS: durable revoke before cleanup, bounded revoked purge, lock skip, rollback, owner isolation and both write/revoke orderings.');
 }
+async function checkRestoreQuarantine(a){
+ // This intentionally permanently closes the guard in the disposable CI DB.
+ // It must run after all normal database-backed policy tests.
+ const bm=await bookmark(a,'/restore-guard'),fresh=await bookmark(a,'/restore-new');
+ const admin=createSourceRightsAdministration({pool,authorizeMutation:async()=>true});
+ const p={userId:a.userId,canonicalUrl:bm.url,finalUrl:bm.url,rawContentSha256:hash,
+  rightsBasis:'LICENSE_PERMITS_STORAGE',rightsReference:'restore-fixture:1',validUntil:expiry};
+ await admin.approve(p);
+ const svc=createDatabaseAuthorizedSnapshots({pool,accessTokens:tokens,grants,rightsPolicy:async()=>true,
+  transport:async(u,{beforeRequest})=>{
+   assert.equal(await beforeRequest(u),true);return {finalUrl:u,body,contentType:'text/html'};
+  }
+ });
+ const r=await svc.capture(await input(a,bm)),own=readInput(a,bm,r.snapshotId);
+ const base={accessToken:a.accessToken,bookmarkId:bm.id};
+ assert.equal((await svc.read(own)).snapshotId,r.snapshotId);
+ assert.equal((await svc.list(base)).data.length,1);
+ const rights=createDatabaseSourceRights({pool});
+ const probe={...p,capturedAt:new Date().toISOString()};
+ assert.equal((await rights.snapshotPolicy(probe)).status,'STORAGE_APPROVED');
+ // The writer has already passed preflight. Quarantine must still defeat its
+ // transactional policy, including a deduplicated existing row.
+ let notify,release;const ready=new Promise(r=>notify=r),gate=new Promise(r=>release=r);
+ const delayed=writer({storage:async x=>{const result=await rights.snapshotPolicy(x);notify();await gate;return result;},transactionPolicy:rights.transactionRightsPolicy});
+ const pending=delayed(await input(a,bm)).then(value=>({value}),error=>({error}));
+ try{
+  await Promise.race([ready,pending.then(()=>{throw Error('preflight failed before gate');})]);
+  await pool.query('UPDATE source_storage_restore_guard SET quarantined_at=clock_timestamp() WHERE singleton=true AND quarantined_at IS NULL');
+ }finally{release();await pending;}
+ assert.equal((await pending).error?.message,'snapshot_write_rejected');
+ const guard=(await pool.query('SELECT quarantined_at FROM source_storage_restore_guard WHERE singleton=true')).rows[0];
+ assert.ok(guard.quarantined_at instanceof Date);
+ // A restored active rights record and its content may physically exist, but
+ // the database-backed service denies reading and writing it.
+ assert.equal((await rows(bm)).length,1);
+ assert.equal((await pool.query('SELECT revoked_at FROM source_storage_rights WHERE owner_id=$1 AND canonical_url_sha256=$2 AND raw_content_sha256=$3',[a.userId,createHash('sha256').update(bm.url).digest('hex'),hash])).rows[0].revoked_at,null);
+ await assert.rejects(svc.read(own),{message:'snapshot_read_rejected'});
+ assert.deepEqual((await svc.list(base)).data,[]);
+ await assert.rejects(svc.list({...base,after:r.snapshotId}),{message:'snapshot_read_rejected'});
+ await assert.rejects(svc.capture(await input(a,bm)),{message:'snapshot_draft_rejected'});
+ await assert.rejects(admin.approve(p),{message:'storage_rights_mutation_rejected'});
+ await assert.rejects(admin.approve({...p,canonicalUrl:fresh.url,finalUrl:fresh.url}),{message:'storage_rights_mutation_rejected'});
+ await assert.rejects(pool.query('UPDATE source_storage_restore_guard SET quarantined_at=NULL'),{code:'23514'});
+ await assert.rejects(pool.query('DELETE FROM source_storage_restore_guard'),{code:'23514'});
+ await assert.rejects(pool.query("UPDATE source_storage_restore_guard SET quarantined_at=quarantined_at-interval '1 second'"),{code:'23514'});
+ await pool.query('INSERT INTO source_storage_restore_guard(singleton) VALUES(true) ON CONFLICT DO NOTHING');
+ assert.equal((await pool.query('SELECT quarantined_at FROM source_storage_restore_guard')).rows[0].quarantined_at.getTime(),guard.quarantined_at.getTime());
+ // Revocation remains allowed, even though issuance is fenced.
+ assert.deepEqual(await admin.revoke(p),{outcome:'REVOKED',cleanupRequired:true});
+ assert.deepEqual(await pruneRevokedSnapshots(pool,{batchSize:1}),{outcome:'completed',deleted:1});
+ assert.equal((await rows(bm)).length,0);
+ console.log('SOURCE-03e1 PASS: durable quarantine, stale preflight denied, restored rights and snapshots blocked, irreversible guard and revocation still available.');
+}
 async function main(){
  const a=await user('alice'),b=await user('bob'),race=await user('race');
  const ba=await bookmark(a),bb=await bookmark(b),br=await bookmark(race);
@@ -517,6 +570,7 @@ async function main(){
  assert.equal((await rows(bb))[0].id,other.snapshotId);
  await assert.rejects(reader()(readInput(a,ba,first.id)),{message:'snapshot_read_rejected'});
  await checkRetention(a,b,ba,bb,first,other);
+ await checkRestoreQuarantine(a);
  console.log('SOURCE-03c1 PASS: private read ACL, explicit rights, expiry, deleted bookmark, suspension and locked session revocation.');
  console.log('SOURCE-03b3 PASS: real PostgreSQL writes, concurrent dedupe, private scope, expiry, policy rejection, post-insert rollback and locked session revocation.');
 }

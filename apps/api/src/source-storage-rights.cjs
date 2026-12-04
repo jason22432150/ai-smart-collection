@@ -24,8 +24,15 @@ function key(p){
 function validFinal(p){
  return safeUrl(p.finalUrl)&&new URL(p.finalUrl).origin===new URL(p.canonicalUrl).origin;
 }
+// Lock the singleton in transaction-bound policies through COMMIT. An
+// isolated restore closes this guard before any API process is allowed access.
+// Missing or malformed state never authorizes storage.
+async function storageOpen(db,lock){
+ const r=await db.query("SELECT singleton FROM source_storage_restore_guard WHERE singleton=true AND quarantined_at IS NULL"+(lock?' FOR SHARE':''));
+ return r?.rowCount===1&&r.rows?.[0]?.singleton===true;
+}
 async function lookup(db,p,lock){
- const params=key(p);if(!params)return null;
+ const params=key(p);if(!params||!await storageOpen(db,lock))return null;
  const result=await db.query(SELECT+(lock?' FOR UPDATE':''),params);
  if(result?.rowCount===0)return null;
  if(result?.rowCount!==1)throw Error('storage_rights_unavailable');
@@ -105,6 +112,7 @@ function createSourceRightsAdministration({pool,authorizeMutation}={}){
    if((await client.query('SELECT id FROM auth_users WHERE id=$1 FOR UPDATE',[userId])).rowCount!==1)rejectMutation();
    let result;
    if(action==='APPROVE'){
+    if(!await storageOpen(client,true))rejectMutation();
     if((await client.query('SELECT u.id FROM auth_users u WHERE u.id=$1 AND '+ACTIVE_APPROVED_SQL,[userId])).rowCount!==1)rejectMutation();
     if(p.validUntil<=Date.now())rejectMutation();
     const issued=await client.query(ISSUE,[...params,digest(p.finalUrl),p.rightsBasis,p.rightsReference,new Date(p.validUntil).toISOString()]);
