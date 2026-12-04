@@ -1,0 +1,9 @@
+# SOURCE-04b2d2b — 擷取專用租約（尚不連網）
+
+Migration 033 新增 source_fetch_worker 專用 claim_source_fetch / check_source_fetch / cancel_source_fetch 受限 SECURITY DEFINER 函式。沿用既有 NOLOGIN 角色、固定 search_path、session_user 與 PUBLIC EXECUTE 撤銷；其他 API、管理、維護及 review 角色無執行權。獨立 FETCH_LEASE 狀態不適用離線 review 的 recheck/deny 或舊 evidence-only check。因現有 Compose 每次啟動重跑所有 migration，030 的 constraint 及 032 的撤銷函式同步更新，以免舊 migration 拒絕新狀態或撤銷漏掉租約；舊版程式/DDL 直接降級不相容，須先清除新租約並規劃升級/降級。
+
+領取：與 enqueue、review、權利管理共用 try-advisory transaction lock。最多取消 100 筆過期 FETCH_LEASE、清除 100 筆過期意圖；全庫最多 4 筆 FETCH_LEASE、每帳號最多 1 筆（含尚未清除之逾期狀態，保守限制）。選擇具有效原始讀取權利的 AWAITING_POLICY，驗證 owner、Session、bookmark digest、restore guard 並鎖定證據，租約有效期不超過 30 秒、原意圖、實際 Session 與原始權利期限。沒有續租或重派。僅成功領取時向受限 fetch role 回傳 job/lease UUID、期限、操作及該收藏 canonical URL；此 URL 是敏感資訊，不應記錄或提供給 UI。沒有 Token、其他使用者資料或快照。無工作、忙碌或失效候選均可能回傳空。同帳號同時只准一筆，不代表跨時間或跨帳號絕對去重。
+
+recheck 每次重驗 live actor、精確 canonical digest、operation、lease 及原始/目標有效證據；原始及目標期限均必須未過期。管理者撤銷會在同一交易取消 matching AWAITING_POLICY/POLICY_REVIEW/FETCH_LEASE。Session 無效時取消；錯誤租約或目標拒絕；worker 可明確 abandon，只能取消不能完成或批准。交易鎖在 commit 後釋放，不能保證撤銷與外部 I/O 原子。SQL 信任摘要及專用角色；JS 才驗證精確 HTTPS WEB URL 與同源，這不是 SSRF 網路防護。JS adapter 只接受自身同 instance 產生的 immutable lease（WeakSet），不允許複製 receipt 取得權限；短交易、timeout、commit ambiguity 棄置連線。recheck 結果固定 networkEnabled=false、persistentStorageAuthorized=false、aiProcessingAuthorized=false，即使 leaseValid=true。不得直接當成 transport callback。異常 URL receipt rollback，可能重複遇到異常候選，尚無 dead-letter 處理。
+
+本輪沒有正式 provisioning、fetch worker container、Egress、實際 DNS/HTTPS、完成狀態、正式權利管理者 authorizer 或外部 HTTP route。現有 deny-only review worker 不可與未來正式 fetch runner 同時消耗同一正式佇列。備份還原沿用 guard 關閉及清空所有任務（包括 FETCH_LEASE）。CI disposable private Compose 驗證 migration 030/033 重跑、同帳號並行領取、逾期清理、精確 redirect、錯誤/複製租約、離線 lease 不互通、沒有權利不派送、權利撤銷清除 matching active/pending、另一 operation 獨立核發、abandon replay、Session 撤銷、角色拒絕。全域四筆上限、多帳號壓力、實際網路 Egress、防火牆與正式部署仍待驗證。iOS 暫停。
