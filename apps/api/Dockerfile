@@ -54,6 +54,7 @@ RUN npm run build --workspace @smart-collection/api \
  && cp apps/api/src/auth-eligibility.cjs apps/api/dist/auth-eligibility.cjs \
  && cp apps/api/src/source-runtime.cjs apps/api/dist/source-runtime.cjs \
  && cp apps/api/src/source-capture-queue.cjs apps/api/dist/source-capture-queue.cjs \
+ && cp apps/api/src/source-review-worker.cjs apps/api/dist/source-review-worker.cjs \
  && cp apps/api/src/source-capture-grant.cjs apps/api/dist/source-capture-grant.cjs \
  && cp apps/api/src/source-resolver.cjs apps/api/dist/source-resolver.cjs \
  && cp apps/api/src/source-https.cjs apps/api/dist/source-https.cjs \
