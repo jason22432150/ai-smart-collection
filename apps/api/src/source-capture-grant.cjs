@@ -36,7 +36,7 @@ function createCaptureGrantService({pool,accessTokens,now=Date.now}={}){
   if(!validId(proof?.userId)||!validId(proof?.sessionId)||!Number.isSafeInteger(proof?.expiresAt)||proof.expiresAt*1000<=clock())reject();
   return {userId:proof.userId,sessionId:proof.sessionId,expiresAt:proof.expiresAt*1000};
  }
- async function ownedSource(a,f){
+ async function lookupSource(a,f){
   let result;
   try{
    result=await query("SELECT b.canonical_url,s.expires_at FROM bookmarks b JOIN auth_users u ON u.id=b.owner_id JOIN auth_sessions s ON s.user_id=u.id WHERE b.id=$1 AND b.owner_id=$2 AND s.id=$3 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND (s.delivery_deadline IS NULL OR s.delivery_confirmed_at IS NOT NULL) AND "+ACTIVE_APPROVED_SQL,[f.bookmarkId,a.userId,a.sessionId]);
@@ -45,8 +45,21 @@ function createCaptureGrantService({pool,accessTokens,now=Date.now}={}){
   const row=result.rows[0],expiresAt=Math.min(a.expiresAt,new Date(row.expires_at).getTime());
   if(!Number.isFinite(expiresAt)||expiresAt<=clock())reject();
   const plan=planSource(row.canonical_url,f.operation);
+  return {url:row.canonical_url,expiresAt,plan};
+ }
+ async function ownedSource(a,f){
+  const source=await lookupSource(a,f),plan=source.plan;
   if(plan.status!=='CONSENT_AND_ADAPTER_REQUIRED'||!plan.candidateStages.includes(f.stage))reject();
-  return {url:row.canonical_url,expiresAt,route:plan.route,platform:plan.platform};
+  return {url:source.url,expiresAt:source.expiresAt,route:plan.route,platform:plan.platform};
+ }
+ // Read-only planning is bound to the same live identity and owned bookmark,
+ // but returns neither the URL nor an authorization/grant.
+ async function inspect(input){
+  if(!validId(input?.bookmarkId)||!operations.includes(input?.operation))reject();
+  const a=await actor(input.accessToken);
+  const source=await lookupSource(a,{bookmarkId:input.bookmarkId,operation:input.operation});
+  if(source.expiresAt<=clock())reject();
+  return source.plan;
  }
  // The future authenticated approval endpoint must obtain explicit stage-specific
  // consent before calling issue. This internal method is not itself an HTTP proof.
@@ -95,6 +108,6 @@ function createCaptureGrantService({pool,accessTokens,now=Date.now}={}){
   if(result.decision.route!=='PUBLIC_WEB')reject();
   return Object.freeze(result);
  }
- return Object.freeze({issue,consume,consumeForArticle});
+ return Object.freeze({inspect,issue,consume,consumeForArticle});
 }
 module.exports={createCaptureGrantService,CaptureRejectedError,CaptureUnavailableError};
