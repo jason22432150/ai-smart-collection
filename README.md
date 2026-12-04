@@ -522,3 +522,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-03d2a 持久化來源保存權利
 
 [權利紀錄、不可逆撤銷與來源版本隔離](docs/architecture/source-03d2a-storage-rights.md)：Migration 024 與初次／重複 migration 約束測試；尚未接線正式權利 provider。
+
+## SOURCE-03d2b 資料庫權利政策
+
+[持久權利查核、交易鎖定及私人讀取](docs/architecture/source-03d2b-database-rights-policy.md)：內部 Capture/Writer/Reader/Lister 組合與真實 PostgreSQL 權利政策測試；未啟用正式入口。
