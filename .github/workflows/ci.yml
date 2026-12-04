@@ -239,9 +239,12 @@ jobs:
         timeout-minutes: 5
         run: |
           tar -cf - apps/api/src/source-capture-grant.cjs apps/api/src/source-web-capture.cjs apps/api/src/source-snapshot-writer.cjs apps/api/src/source-snapshot-reader.cjs apps/api/src/source-snapshot-retention.cjs apps/api/src/source-storage-rights.cjs apps/api/src/source-article.cjs apps/api/src/source-resolver.cjs apps/api/src/auth-eligibility.cjs apps/api/src/url.cjs tests/source-snapshot-writer.integration.cjs | docker compose --env-file .env -f infra/compose.yaml exec -T api sh -ec 'd="$(mktemp -d)"; trap "rm -rf \"$d\"" EXIT; tar -xf - -C "$d"; SOURCE_TEST_DISPOSABLE=1 SOURCE_TEST_DIR="$d/apps/api/src" NODE_PATH=/workspace/node_modules:/workspace/apps/api/node_modules node - < "$d/tests/source-snapshot-writer.integration.cjs"'
-      - name: SOURCE-03d3b real Compose maintenance worker lifecycle
+      - name: SOURCE-04a1 restricted maintenance login and worker lifecycle
         timeout-minutes: 6
         run: |
+          printf 'SNAPSHOT_MAINTENANCE_DB_PASSWORD=%s\n' "$(openssl rand -hex 32)" >> .env
+          docker compose --env-file .env -f infra/compose.yaml --profile snapshot-maintenance run --rm --no-deps -T snapshot-maintenance-provision
+          docker compose --env-file .env -f infra/compose.yaml --profile snapshot-maintenance run --rm --no-deps --build -T snapshot-maintenance node - < tests/snapshot-maintenance-role.integration.cjs
           docker compose --env-file .env -f infra/compose.yaml exec -T postgres psql -U smart_collection -d smart_collection -v ON_ERROR_STOP=1 < tests/sql/snapshot_maintenance.fixture.sql
           docker compose --env-file .env -f infra/compose.yaml --profile snapshot-maintenance run --rm --no-deps --build -T snapshot-maintenance node apps/api/dist/source-snapshot-maintenance.cjs --once > /tmp/snapshot-maintenance-once.log
           cat /tmp/snapshot-maintenance-once.log
