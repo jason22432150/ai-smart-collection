@@ -129,7 +129,12 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Docker build (does not deploy)
-        run: docker build --file apps/api/Dockerfile .
+        run: docker build --tag collection-api-ci --file apps/api/Dockerfile .
+      - name: SOURCE-04b2d3g actual PostgreSQL broker and isolated Docker TLS
+        timeout-minutes: 8
+        env:
+          SOURCE_EGRESS_API_IMAGE: collection-api-ci
+        run: bash scripts/ci/verify-source-egress-docker.sh
       - name: Build Web runtime image (disabled auth by default)
         run: docker build --file apps/web/Dockerfile --tag collection-web-ci .
       - name: Verify non-root Web container and disabled routes

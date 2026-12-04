@@ -4,10 +4,11 @@ cd "$(dirname "$0")/../.."
 d="$(mktemp -d)"
 tag="collection-egress-validation:ci-$$"
 broker_tag="collection-egress-broker-validation:ci-$$"
-anchor=; peer=; broker=; egress=
+anchor=; peer=; broker=; egress=; database=
 cleanup(){
  if [ -n "$broker" ]; then docker rm -f "$broker" >/dev/null 2>&1 || true; fi
  if [ -n "$egress" ]; then docker rm -f "$egress" >/dev/null 2>&1 || true; fi
+ if [ -n "$database" ]; then docker rm -fv "$database" >/dev/null 2>&1 || true; fi
  docker image rm "$broker_tag" >/dev/null 2>&1 || true
  if [ -n "$peer" ]; then docker rm -f "$peer" >/dev/null 2>&1 || true; fi
  if [ -n "$anchor" ]; then docker rm -f "$anchor" >/dev/null 2>&1 || true; fi
@@ -120,3 +121,99 @@ for mode in allow deny disconnect; do
 done
 echo 'SOURCE-04b2d3f PASS: cross-container IPC, real HTTPS, denied authorization and disconnect cleanup'
 
+
+# SOURCE-04b2d3g: run only in the API build job using its locked runtime image.
+# The default baseline suite above remains dependency-free.
+if [ -n "${SOURCE_EGRESS_API_IMAGE:-}" ]; then
+ test "${SOURCE_EGRESS_API_IMAGE:-}" = collection-api-ci
+ docker image inspect "${SOURCE_EGRESS_API_IMAGE:-}" >/dev/null
+ export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+ export CI_FETCH_DB_PASSWORD="$(openssl rand -hex 32)"
+ test "$POSTGRES_PASSWORD" != "$CI_FETCH_DB_PASSWORD"
+ database="$(docker run -d --network none --log-driver none \
+  -e POSTGRES_PASSWORD -e POSTGRES_USER=smart_collection -e POSTGRES_DB=smart_collection \
+  -e POSTGRES_HOST_AUTH_METHOD=scram-sha-256 \
+  -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=scram-sha-256' \
+  postgres:17-alpine -c listen_addresses=127.0.0.1)"
+ test "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$database")" = none
+ dp="$(docker inspect --format '{{.State.Pid}}' "$database")"
+ test "$dp" -gt 1
+ dns="$(sudo readlink /proc/$dp/ns/net)"
+ test "$dns" != "$hostns" && test "$dns" != "$ans" && test "$dns" != "$pns"
+ test "$(sudo nsenter -t "$dp" -n -- ip -o link show | wc -l)" -eq 1
+ test -z "$(sudo nsenter -t "$dp" -n -- ip -4 route show default)"
+ test -z "$(sudo nsenter -t "$dp" -n -- ip -6 route show default)"
+ db(){
+  docker exec -i "$database" sh -ec 'export PGPASSWORD="$POSTGRES_PASSWORD"; exec psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U smart_collection -d smart_collection "$@"' psql "$@"
+ }
+ ready=false
+ for i in $(seq 1 60); do
+  if db -Atc 'SELECT 1' >/dev/null 2>&1; then ready=true; break; fi
+  sleep 1
+ done
+ test "$ready" = true
+ # initdb creates its own loopback rules ahead of the image-appended host rule.
+ # Require SCRAM for every parsed host/local entry, not merely the last rule.
+ test "$(db -Atc "SELECT count(*) FROM pg_hba_file_rules WHERE error IS NOT NULL OR auth_method IS DISTINCT FROM 'scram-sha-256'")" = 0
+ test "$(db -Atc "SELECT count(*) FROM pg_hba_file_rules WHERE type='host' AND auth_method='scram-sha-256'")" -gt 0
+ # All numbered migrations, exactly as committed. No real data or API process.
+ for migration in apps/api/db/[0-9][0-9][0-9]_*.sql; do db < "$migration"; done
+ docker exec -i -e CI_FETCH_DB_PASSWORD "$database" sh -ec 'export PGPASSWORD="$POSTGRES_PASSWORD"; exec psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U smart_collection -d smart_collection' < tests/sql/source-egress-docker-fixture.sql
+ # Verify host auth does not permit the worker password to authenticate as admin.
+ if docker exec -e CI_FETCH_DB_PASSWORD "$database" sh -ec 'PGPASSWORD="$CI_FETCH_DB_PASSWORD" psql -X -q -h 127.0.0.1 -U smart_collection -d smart_collection -c "SELECT 1"' >/dev/null 2>&1; then
+  echo 'unexpected privileged login' >&2; exit 1
+ fi
+ # Both directions must reject a mismatched password; the positive worker
+ # authentication is verified by the actual Broker in each case.
+ if docker exec "$database" sh -ec 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -q -h 127.0.0.1 -U source_fetch_worker -d smart_collection -c "SELECT 1"' >/dev/null 2>&1; then
+  echo 'unexpected worker login using admin credential' >&2; exit 1
+ fi
+ echo 'SOURCE-04b2d3g PASS: explicit SCRAM policy and cross-role password rejection'
+ for mode in allow deny disconnect idle; do
+  test "$(sudo readlink /proc/$ap/ns/net)" = "$ans"
+  test "$(sudo readlink /proc/$dp/ns/net)" = "$dns"
+  a nft -s list table inet collection_egress > "$d/pre-db-ipc.nft"
+  cmp "$d/installed.nft" "$d/pre-db-ipc.nft"
+  bookmark=e5000000-0000-4000-8000-000000000003
+  egress_mode=ipc
+  if [ "$mode" = deny ]; then bookmark=e5000000-0000-4000-8000-000000000004; fi
+  if [ "$mode" = disconnect ]; then egress_mode=disconnect; fi
+  if [ "$mode" = idle ]; then bookmark=e5000000-0000-4000-8000-000000000005; fi
+  job="$(db -At -v bookmark="$bookmark" <<'SQL'
+INSERT INTO public.source_capture_jobs(owner_id,session_id,bookmark_id,request_id,source_url_sha256,operation,consent,created_at,expires_at)
+SELECT owner_id,'e5000000-0000-4000-8000-000000000002',id,gen_random_uuid(),
+ encode(sha256(convert_to(canonical_url,'UTF8')),'hex'),'INITIAL_CAPTURE','INITIAL_CAPTURE_PERMISSION',
+ clock_timestamp(),clock_timestamp()+interval '4 minutes'
+FROM public.bookmarks WHERE id=:'bookmark'::uuid RETURNING id;
+SQL
+)"
+  [[ "$job" =~ ^[0-9a-f-]{36}$ ]]
+  before="$(docker exec "$peer" cat /tmp/requests)"
+  [[ "$before" =~ ^[0-9]+$ ]]
+  broker="$(docker create -i --log-driver none --network "container:$database" "${common[@]}" \
+   -e CI_FETCH_DB_PASSWORD --mount "type=bind,src=$PWD/tests/source-egress-postgres-docker.fixture.cjs,dst=/workspace/ci-broker.cjs,readonly" \
+   --entrypoint node "${SOURCE_EGRESS_API_IMAGE:-}" /workspace/ci-broker.cjs "$mode")"
+  egress="$(docker create -i --log-driver none --network "container:$anchor" "${common[@]}" \
+   --mount "type=bind,src=$d/ca.crt,dst=/fixture-ca.crt,readonly" \
+   -e NODE_EXTRA_CA_CERTS=/fixture-ca.crt "$tag" node fixture.cjs "$egress_mode")"
+  node scripts/ci/source-egress-docker-relay.cjs "$broker" "$egress" "$mode" "$database"
+  after="$(docker exec "$peer" cat /tmp/requests)"
+  if [ "$mode" = allow ] || [ "$mode" = deny ]; then test "$after" = "$((before+1))"; else test "$after" = "$before"; fi
+  expected=CANCELLED
+  if [ "$mode" = idle ]; then expected=AWAITING_POLICY; fi
+  test "$(db -At -v job="$job" <<'SQL'
+SELECT status||'|'||(lease_id IS NULL)::text||'|'||(lease_until IS NULL)::text
+FROM public.source_capture_jobs WHERE id=:'job'::uuid;
+SQL
+)" = "$expected|true|true"
+  test "$(db -Atc 'SELECT count(*) FROM public.content_snapshots')" = 0
+  docker rm "$broker" "$egress" >/dev/null
+  broker=; egress=
+  a nft -s list table inet collection_egress > "$d/post-db-ipc.nft"
+  cmp "$d/installed.nft" "$d/post-db-ipc.nft"
+ done
+ db -c 'ALTER ROLE source_fetch_worker NOLOGIN PASSWORD NULL'
+ test "$(db -Atc "SELECT rolcanlogin FROM pg_roles WHERE rolname='source_fetch_worker'")" = f
+ unset POSTGRES_PASSWORD CI_FETCH_DB_PASSWORD
+ echo 'SOURCE-04b2d3g PASS: real restricted PostgreSQL leases through cross-container IPC and isolated TLS'
+fi

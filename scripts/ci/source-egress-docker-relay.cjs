@@ -3,10 +3,12 @@
 // No Docker daemon access inside either container, no protocol bytes in logs.
 const {spawn,execFileSync}=require('node:child_process');
 const assert=require('node:assert/strict');
-const [broker,egress,mode]=process.argv.slice(2);
+const [broker,egress,mode,database]=process.argv.slice(2);
 assert.equal(process.env.GITHUB_ACTIONS,'true');
 assert.ok(/^[0-9a-f]{64}$/.test(broker)&&/^[0-9a-f]{64}$/.test(egress)&&broker!==egress);
-assert.ok(['allow','deny','disconnect'].includes(mode));
+assert.ok(['allow','deny','disconnect','idle'].includes(mode));
+if(database)assert.ok(/^[0-9a-f]{64}$/.test(database)&&database!==broker&&database!==egress);
+else assert.notEqual(mode,'idle');
 function inspect(id){
  return JSON.parse(execFileSync('docker',['inspect',id],{encoding:'utf8',timeout:5000}))[0];
 }
@@ -23,7 +25,12 @@ function validate(id){
 }
 async function main(){
  const b=validate(broker),e=validate(egress);
- assert.equal(b.HostConfig.NetworkMode,'none');
+ if(database){
+  const d=inspect(database);
+  assert.equal(d.State.Status,'running');assert.equal(d.HostConfig.NetworkMode,'none');
+  assert.equal(b.HostConfig.NetworkMode,'container:'+database);
+  assert.notEqual(e.HostConfig.NetworkMode,'container:'+database);
+ }else assert.equal(b.HostConfig.NetworkMode,'none');
  assert.match(e.HostConfig.NetworkMode,/^container:[0-9a-f]{64}$/);
  const children=[];
  let timer;
@@ -39,7 +46,7 @@ async function main(){
   await Promise.race([Promise.all(children.map(c=>c.done)),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('relay_timeout')),25000);})]);
   const states=[inspect(broker).State,inspect(egress).State];
   assert.ok(states.every(s=>s.Status==='exited'&&!s.OOMKilled&&!s.Error));
-  assert.deepEqual(states.map(s=>s.ExitCode),mode==='allow'?[0,0]:mode==='deny'?[3,1]:[3,7]);
+  assert.deepEqual(states.map(s=>s.ExitCode),mode==='allow'?[0,0]:mode==='deny'?[3,1]:mode==='idle'?[4,1]:[3,7]);
   console.log('SOURCE-04b2d3f '+mode+' PASS');
  }finally{
   clearTimeout(timer);
