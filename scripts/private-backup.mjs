@@ -99,9 +99,19 @@ function assertDrillBoundary(cid){
  const actual=docker(['inspect','--format','{{.HostConfig.NetworkMode}}|{{len .HostConfig.PortBindings}}|{{len .HostConfig.Binds}}|{{index .Config.Labels "smart-collection.restore"}}|{{index .Config.Labels "com.docker.compose.project"}}',id(cid)]);
  if(actual!=='none|0|0|drill|')fail('unsafe_restore_container');
 }
+function sourceRecoveryState(cid){
+ const present=name=>query(cid,"SELECT to_regclass('public."+name+"') IS NOT NULL")==='t';
+ const count=name=>present(name)?Number(query(cid,'SELECT count(*) FROM public.'+name)):null;
+ const guardPresent=present('source_storage_restore_guard');
+ return {jobs:count('source_capture_jobs'),snapshots:count('content_snapshots'),
+  guardRows:guardPresent?count('source_storage_restore_guard'):null,
+  openGuard:guardPresent?Number(query(cid,'SELECT count(*) FROM public.source_storage_restore_guard WHERE singleton AND quarantined_at IS NULL')):null,
+  closedGuard:guardPresent?Number(query(cid,'SELECT count(*) FROM public.source_storage_restore_guard WHERE singleton AND quarantined_at IS NOT NULL')):null};
+}
 function sanitizeDrill(cid){
  assertDrillBoundary(cid);
- const before=recoveryState(cid),durableBefore=inspectRestored(cid);
+ const before=recoveryState(cid),durableBefore=inspectRestored(cid),sourceBefore=sourceRecoveryState(cid);
+ if((sourceBefore.jobs!==null||sourceBefore.snapshots!==null)&&sourceBefore.guardRows!==1)fail('restore_source_guard_missing');
  // Use the existing audit event shape; preserve account IDs, credentials,
  // invitation/session history, collection and request ledger. Password hashes
  // may be stale: accounts stay suspended until manual security reconciliation.
@@ -120,14 +130,24 @@ function sanitizeDrill(cid){
  DELETE FROM auth_invitation_email_challenges;
  DELETE FROM auth_reauth_grants;
  DELETE FROM auth_email_link_challenges;
+ DO $source$
+ BEGIN
+  IF to_regclass('public.source_storage_restore_guard') IS NOT NULL THEN
+   UPDATE public.source_storage_restore_guard SET quarantined_at=clock_timestamp() WHERE singleton AND quarantined_at IS NULL;
+  END IF;
+  IF to_regclass('public.source_capture_jobs') IS NOT NULL THEN DELETE FROM public.source_capture_jobs; END IF;
+  IF to_regclass('public.content_snapshots') IS NOT NULL THEN DELETE FROM public.content_snapshots; END IF;
+ END $source$;
  COMMIT;`);
- const after=recoveryState(cid),durableAfter=inspectRestored(cid);
+ const after=recoveryState(cid),durableAfter=inspectRestored(cid),sourceAfter=sourceRecoveryState(cid);
+ if((sourceAfter.jobs!==null&&sourceAfter.jobs!==0)||(sourceAfter.snapshots!==null&&sourceAfter.snapshots!==0)||
+ (sourceAfter.guardRows!==null&&(sourceAfter.guardRows!==1||sourceAfter.closedGuard!==1||sourceAfter.openGuard!==0)))fail('recovery_source_authorization_remaining');
  if(Object.values(after).some(n=>n!==0))fail('recovery_authorization_remaining');
  for(const k of ['users','identities','bookmarks','requests','sessions','invitations','ownerConstraint','operatorConstraint']){
   if(durableBefore[k]!==durableAfter[k])fail('recovery_durable_data_changed');
  }
  if(durableAfter.events!==durableBefore.events+before.eligibleAccounts)fail('recovery_audit_count_changed');
- return {before,after,durableBefore,durableAfter,requiresManualAccountReview:true};
+ return {before,after,durableBefore,durableAfter,sourceBefore,sourceAfter,requiresManualAccountReview:true};
 }
 export async function drillRestore(directory,{recovery=false}={}){
  if(typeof recovery!=='boolean')fail('invalid_recovery_mode');
