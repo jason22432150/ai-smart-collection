@@ -217,6 +217,42 @@ BEGIN
 END $live$;
 SQL
 "${compose[@]}" exec -T -e CI_FETCH_DB_PASSWORD -e CI_READ_EVIDENCE_REVOKED=1 api node - < tests/source-read-evidence.integration.cjs
+# SOURCE-04b2d2a: trusted operator mutation fixtures with separate credential.
+export CI_RIGHTS_DB_PASSWORD="$(openssl rand -hex 32)"
+"${compose[@]}" exec -T -e CI_RIGHTS_DB_PASSWORD postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection <<'SQL'
+\getenv rights_password CI_RIGHTS_DB_PASSWORD
+BEGIN;
+SET LOCAL password_encryption='scram-sha-256';
+ALTER ROLE source_rights_operator LOGIN PASSWORD :'rights_password';
+INSERT INTO public.bookmarks(id,owner_id,canonical_url,original_url)
+SELECT 'e3000000-0000-4000-8000-000000000003',user_id,'https://article.example.org/rights-admin-fixture','https://article.example.org/rights-admin-fixture'
+FROM public.auth_sessions WHERE id='e1000000-0000-4000-8000-000000000103' AND revoked_at IS NULL;
+INSERT INTO public.source_capture_jobs(id,owner_id,session_id,bookmark_id,request_id,source_url_sha256,operation,consent,created_at,expires_at,status,lease_id,lease_until)
+SELECT v.id::uuid,b.owner_id,'e1000000-0000-4000-8000-000000000103',b.id,gen_random_uuid(),
+ encode(sha256(convert_to(b.canonical_url,'UTF8')),'hex'),v.operation,v.consent,clock_timestamp()-interval '10 seconds',clock_timestamp()+interval '2 minutes',
+ v.status,v.lease::uuid,CASE WHEN v.lease IS NOT NULL THEN clock_timestamp()+interval '30 seconds' ELSE NULL END
+FROM public.bookmarks b CROSS JOIN (VALUES
+ ('e3000000-0000-4000-8000-000000000001','INITIAL_CAPTURE','INITIAL_CAPTURE_PERMISSION','POLICY_REVIEW','e3000000-0000-4000-8000-000000000002'),
+ ('e3000000-0000-4000-8000-000000000004','INITIAL_CAPTURE','INITIAL_CAPTURE_PERMISSION','AWAITING_POLICY',NULL),
+ ('e3000000-0000-4000-8000-000000000005','REFRESH_SOURCE','EXPLICIT_REFRESH_PERMISSION','AWAITING_POLICY',NULL)
+) v(id,operation,consent,status,lease)
+WHERE b.id='e3000000-0000-4000-8000-000000000003';
+COMMIT;
+SQL
+"${compose[@]}" exec -T -e CI_RIGHTS_DB_PASSWORD -e CI_FETCH_DB_PASSWORD api node - < tests/source-read-evidence-admin.integration.cjs
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection <<'SQL'
+ALTER ROLE source_rights_operator NOLOGIN PASSWORD NULL;
+DO $verify$
+BEGIN
+ IF (SELECT count(*) FROM public.source_capture_jobs WHERE bookmark_id='e3000000-0000-4000-8000-000000000003' AND operation='INITIAL_CAPTURE' AND status='CANCELLED' AND lease_id IS NULL AND lease_until IS NULL)<>2
+ OR NOT EXISTS(SELECT 1 FROM public.source_capture_jobs WHERE id='e3000000-0000-4000-8000-000000000005' AND status='AWAITING_POLICY')
+ OR (SELECT count(*) FROM public.source_read_evidence WHERE evidence_reference='ci:trusted-approval' AND revoked_at IS NOT NULL)<>1
+ OR (SELECT count(*) FROM public.source_read_evidence WHERE evidence_reference='ci:trusted-approval' AND revoked_at IS NULL)<>2
+ THEN RAISE EXCEPTION 'invalid read evidence administration fixture'; END IF;
+END $verify$;
+SQL
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection < apps/api/db/032_source_read_evidence_admin.sql
+unset CI_RIGHTS_DB_PASSWORD
 "${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection -c 'ALTER ROLE source_fetch_worker NOLOGIN PASSWORD NULL'
 "${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection < apps/api/db/031_source_read_evidence.sql
 unset CI_FETCH_DB_PASSWORD
