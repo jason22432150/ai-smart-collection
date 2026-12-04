@@ -42,7 +42,7 @@ BEGIN
 END $body$;
 -- Join only snapshots whose exact independently issued storage evidence is live.
 -- Private helper is inaccessible to API callers.
-CREATE OR REPLACE FUNCTION public.source_visible_snapshots(p_owner uuid,p_bookmark uuid)
+CREATE OR REPLACE FUNCTION public.source_visible_snapshots(p_owner uuid,p_bookmark uuid,p_snapshot uuid,p_after_time timestamptz,p_after uuid,p_limit integer)
 RETURNS SETOF public.content_snapshots LANGUAGE sql SET search_path=pg_catalog,pg_temp AS $body$
  SELECT c.* FROM public.content_snapshots c
  JOIN public.bookmarks b ON b.id=c.bookmark_id AND b.owner_id=c.owner_id AND b.canonical_url=c.canonical_url
@@ -53,9 +53,11 @@ RETURNS SETOF public.content_snapshots LANGUAGE sql SET search_path=pg_catalog,p
  WHERE c.owner_id=p_owner AND c.bookmark_id=p_bookmark AND c.access_scope='PRIVATE' AND c.rights_status='STORAGE_APPROVED'
  AND c.retention_until>clock_timestamp() AND r.revoked_at IS NULL AND r.issued_at<=c.captured_at
  AND r.valid_until>=c.retention_until AND r.valid_until>clock_timestamp()
- FOR SHARE OF c,r
+ AND (p_snapshot IS NULL OR c.id=p_snapshot)
+ AND (p_after_time IS NULL OR (c.captured_at,c.id)<(p_after_time,p_after))
+ ORDER BY c.captured_at DESC,c.id DESC LIMIT p_limit FOR SHARE OF c,r
 $body$;
-REVOKE ALL ON FUNCTION public.source_visible_snapshots(uuid,uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.source_visible_snapshots(uuid,uuid,uuid,timestamptz,uuid,integer) FROM PUBLIC;
 CREATE OR REPLACE FUNCTION public.query_source_snapshots(p_owner uuid,p_session uuid,p_bookmark uuid,p_token_until timestamptz,p_snapshot uuid,p_after uuid,p_limit integer)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $body$
 DECLARE deadline timestamptz; c public.content_snapshots%ROWTYPE; anchor_time timestamptz; items jsonb:='[]'::jsonb; cursor_id uuid; more boolean:=false; n integer:=0;
@@ -65,7 +67,7 @@ BEGIN
  deadline:=public.source_query_authority(p_owner,p_session,p_bookmark,p_token_until);
  IF deadline IS NULL OR deadline<=clock_timestamp() THEN RETURN NULL; END IF;
  IF p_snapshot IS NOT NULL THEN
-  SELECT * INTO c FROM public.source_visible_snapshots(p_owner,p_bookmark) v WHERE v.id=p_snapshot;
+  SELECT * INTO c FROM public.source_visible_snapshots(p_owner,p_bookmark,p_snapshot,NULL,NULL,1) v;
   IF NOT FOUND THEN RETURN NULL; END IF;
   deadline:=LEAST(deadline,c.retention_until);
   IF deadline<=clock_timestamp() THEN RETURN NULL; END IF;
@@ -76,13 +78,12 @@ BEGIN
   'articleText',c.article_text,'truncated',c.truncated,'accessScope','PRIVATE','aiProcessingAuthorized',false,'sharingAuthorized',false));
  END IF;
  IF p_after IS NOT NULL THEN
-  SELECT * INTO c FROM public.source_visible_snapshots(p_owner,p_bookmark) v WHERE v.id=p_after;
+  SELECT * INTO c FROM public.source_visible_snapshots(p_owner,p_bookmark,p_after,NULL,NULL,1) v;
   IF NOT FOUND THEN RETURN NULL; END IF;
   anchor_time:=c.captured_at;deadline:=LEAST(deadline,c.retention_until);
  END IF;
- FOR c IN SELECT * FROM public.source_visible_snapshots(p_owner,p_bookmark) v
- WHERE p_after IS NULL OR (v.captured_at,v.id)<(anchor_time,p_after)
- ORDER BY v.captured_at DESC,v.id DESC LIMIT p_limit+1
+ FOR c IN SELECT * FROM public.source_visible_snapshots(p_owner,p_bookmark,NULL,anchor_time,p_after,p_limit+1) v
+ ORDER BY v.captured_at DESC,v.id DESC
  LOOP
   deadline:=LEAST(deadline,c.retention_until);
   IF n=p_limit THEN more:=true;EXIT; END IF;
@@ -102,7 +103,7 @@ BEGIN
  IF EXISTS(SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname IN ('source_fetch_worker','snapshot_maintenance','source_review_worker','source_rights_operator')
  AND (has_function_privilege(r.oid,'public.get_source_task(uuid,uuid,uuid,uuid,timestamptz)','EXECUTE')
  OR has_function_privilege(r.oid,'public.query_source_snapshots(uuid,uuid,uuid,timestamptz,uuid,uuid,integer)','EXECUTE')))
- OR has_function_privilege('collection_api_runtime','public.source_visible_snapshots(uuid,uuid)','EXECUTE')
+ OR has_function_privilege('collection_api_runtime','public.source_visible_snapshots(uuid,uuid,uuid,timestamptz,uuid,integer)','EXECUTE')
  OR has_function_privilege('collection_api_runtime','public.source_query_authority(uuid,uuid,uuid,timestamptz)','EXECUTE')
  THEN RAISE EXCEPTION 'unexpected source query privileges'; END IF;
 END $verify$;
