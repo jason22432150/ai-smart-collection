@@ -52,6 +52,12 @@ RUN npm run build --workspace @smart-collection/api \
  && cp apps/api/src/auth-unlink.cjs apps/api/dist/auth-unlink.cjs \
  && cp apps/api/src/auth-ephemeral-retention.cjs apps/api/dist/auth-ephemeral-retention.cjs \
  && cp apps/api/src/auth-eligibility.cjs apps/api/dist/auth-eligibility.cjs \
+ && cp apps/api/src/source-runtime.cjs apps/api/dist/source-runtime.cjs \
+ && cp apps/api/src/source-capture-grant.cjs apps/api/dist/source-capture-grant.cjs \
+ && cp apps/api/src/source-resolver.cjs apps/api/dist/source-resolver.cjs \
+ && cp apps/api/src/source-https.cjs apps/api/dist/source-https.cjs \
+ && cp apps/api/src/source-article.cjs apps/api/dist/source-article.cjs \
+ && cp apps/api/src/source-web-capture.cjs apps/api/dist/source-web-capture.cjs \
  && cp apps/api/src/source-snapshot-retention.cjs apps/api/dist/source-snapshot-retention.cjs \
  && cp apps/api/src/source-snapshot-maintenance.cjs apps/api/dist/source-snapshot-maintenance.cjs
 
