@@ -133,6 +133,18 @@ jobs:
         run: bash scripts/ci/seed-legacy-postgres.sh
       - name: Launch API/PostgreSQL/Redis containers
         run: docker compose --env-file .env -f infra/compose.yaml up --build -d
+      - name: SOURCE-04a2a restricted API runtime role boundary
+        timeout-minutes: 3
+        run: |
+          export CI_RUNTIME_DB_PASSWORD="$(openssl rand -hex 32)"
+          db=(docker compose --env-file .env -f infra/compose.yaml exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection)
+          trap '"${db[@]}" -c "ALTER ROLE collection_api_runtime NOLOGIN PASSWORD NULL" >/dev/null' EXIT
+          docker compose --env-file .env -f infra/compose.yaml exec -T -e CI_RUNTIME_DB_PASSWORD postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection <<'SQL'
+          \getenv runtime_password CI_RUNTIME_DB_PASSWORD
+          SET password_encryption='scram-sha-256';
+          ALTER ROLE collection_api_runtime LOGIN PASSWORD :'runtime_password';
+          SQL
+          docker compose --env-file .env -f infra/compose.yaml exec -T -e CI_RUNTIME_DB_PASSWORD api node - < tests/api-runtime-role.integration.cjs
       - name: Test real API requests and database writes
         env:
           DEMO_BEARER_TOKEN: ci_local_test_only_bearer_token_0123456789
