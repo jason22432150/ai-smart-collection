@@ -230,10 +230,10 @@ jobs:
         run: docker compose --env-file .env -f infra/compose.yaml exec -T postgres psql -U smart_collection -d smart_collection -v ON_ERROR_STOP=1 < tests/sql/content_snapshots.smoke.sql
       - name: SOURCE-03d2a rights schema constraints
         run: docker compose --env-file .env -f infra/compose.yaml exec -T postgres psql -U smart_collection -d smart_collection -v ON_ERROR_STOP=1 < tests/sql/source_storage_rights.smoke.sql
-      - name: SOURCE-03b3/03c1/03c2/03d1 PostgreSQL snapshot lifecycle integration
+      - name: SOURCE-03b3/03c1/03c2/03d1/03d2b PostgreSQL snapshot lifecycle and durable rights
         timeout-minutes: 5
         run: |
-          tar -cf - apps/api/src/source-capture-grant.cjs apps/api/src/source-web-capture.cjs apps/api/src/source-snapshot-writer.cjs apps/api/src/source-snapshot-reader.cjs apps/api/src/source-snapshot-retention.cjs apps/api/src/source-article.cjs apps/api/src/source-resolver.cjs apps/api/src/auth-eligibility.cjs apps/api/src/url.cjs tests/source-snapshot-writer.integration.cjs | docker compose --env-file .env -f infra/compose.yaml exec -T api sh -ec 'd="$(mktemp -d)"; trap "rm -rf \"$d\"" EXIT; tar -xf - -C "$d"; SOURCE_TEST_DISPOSABLE=1 SOURCE_TEST_DIR="$d/apps/api/src" NODE_PATH=/workspace/node_modules:/workspace/apps/api/node_modules node - < "$d/tests/source-snapshot-writer.integration.cjs"'
+          tar -cf - apps/api/src/source-capture-grant.cjs apps/api/src/source-web-capture.cjs apps/api/src/source-snapshot-writer.cjs apps/api/src/source-snapshot-reader.cjs apps/api/src/source-snapshot-retention.cjs apps/api/src/source-storage-rights.cjs apps/api/src/source-article.cjs apps/api/src/source-resolver.cjs apps/api/src/auth-eligibility.cjs apps/api/src/url.cjs tests/source-snapshot-writer.integration.cjs | docker compose --env-file .env -f infra/compose.yaml exec -T api sh -ec 'd="$(mktemp -d)"; trap "rm -rf \"$d\"" EXIT; tar -xf - -C "$d"; SOURCE_TEST_DISPOSABLE=1 SOURCE_TEST_DIR="$d/apps/api/src" NODE_PATH=/workspace/node_modules:/workspace/apps/api/node_modules node - < "$d/tests/source-snapshot-writer.integration.cjs"'
       - name: Reuse volume, rerun migration, verify retained API data
         env:
           DEMO_BEARER_TOKEN: ci_local_test_only_bearer_token_0123456789
