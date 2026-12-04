@@ -5,7 +5,10 @@ const {Pool}=require('pg');
 const {createSourceFetchLease}=require('./apps/api/dist/source-fetch-lease.cjs');
 const {createEgressValidation}=require('./apps/api/dist/source-egress-validation.cjs');
 const {EventEmitter}=require('node:events');
-const {Readable}=require('node:stream');
+const {Readable,PassThrough}=require('node:stream');
+const {createEgressBroker}=require('./apps/api/dist/source-egress-broker.cjs');
+const {egressSession}=require('./apps/api/dist/source-egress-ipc.cjs');
+const {createPublicWebTransport}=require('./apps/api/dist/source-https.cjs');
 const {createSourceReadEvidenceAdministration}=require('./apps/api/dist/source-read-evidence-admin.cjs');
 const pool=(user,password)=>new Pool({host:'postgres',user,password,database:'smart_collection',max:2,connectionTimeoutMillis:3000,statement_timeout:5000});
 const db=pool('source_fetch_worker',process.env.CI_FETCH_DB_PASSWORD);
@@ -64,7 +67,29 @@ async function main(){
  }});
  assert.deepEqual(await validator.run(),{outcome:'VALIDATED',networkEnabled:false,persistentStorageAuthorized:false,aiProcessingAuthorized:false});
  assert.equal(lookups,1);assert.equal(sends,1);
- const last=await b.claim();assert.equal(last.jobId,job(6));
+ // Actual restricted DB lease and bounded IPC, using an entirely synthetic transport.
+ const toBroker=new PassThrough(),toEgress=new PassThrough();
+ const transport=createPublicWebTransport({
+  resolveHost:async()=>[{address:'93.184.216.34',family:4}],
+  send(url,opts,cb){
+   assert.equal(url.href,source);assert.equal(opts.rejectUnauthorized,true);
+   const req=new EventEmitter();req.destroy=()=>{};
+   req.end=()=>queueMicrotask(()=>{
+    const res=Readable.from([Buffer.from('IPC synthetic body')]);
+    res.statusCode=200;res.headers={'content-type':'text/plain'};
+    res.complete=true;res.socket={remoteAddress:'93.184.216.34'};cb(res);
+   });
+   return req;
+  }
+ });
+ const expected={outcome:'VALIDATED',networkEnabled:false,persistentStorageAuthorized:false,aiProcessingAuthorized:false};
+ const results=await Promise.all([
+  createEgressBroker({pool:db}).run({input:toBroker,output:toEgress}),
+  egressSession({input:toEgress,output:toBroker,transport})
+ ]);
+ assert.deepEqual(results,[expected,expected]);
+ console.log('SOURCE-04b2d3e PASS: restricted PostgreSQL broker and bounded synthetic IPC.');
+ const last=await b.claim();assert.equal(last.jobId,job(7));
  assert.deepEqual(await b.recheck(last,source),verdict(true));
  assert.equal((await api.query("UPDATE auth_sessions SET revoked_at=clock_timestamp() WHERE id=$1 AND revoked_at IS NULL",['e1000000-0000-4000-8000-000000000103'])).rowCount,1);
  assert.deepEqual(await b.recheck(last,source),verdict(false));
