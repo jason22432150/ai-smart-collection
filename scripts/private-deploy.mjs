@@ -14,7 +14,7 @@ const FILES=['compose.private.yaml','compose.private.gateway.yaml','compose.priv
 const fail=code=>{throw Error(code);};
 const required=['NODE_ENV','AUTH_MODE','ALLOW_DEMO_AUTH','PRIVATE_API_ORIGIN','PRIVATE_WEB_ORIGIN','PRIVATE_POSTGRES_PASSWORD','PRIVATE_API_DB_PASSWORD','PRIVATE_REDIS_PASSWORD','AUTH_PRIVATE_KEY_B64','AUTH_PRIVATE_RATE_SECRET_B64','AUTH_PRIVATE_MAIL_KEY_B64','AUTH_PRIVATE_SMTP_HOST','AUTH_PRIVATE_SMTP_PORT','AUTH_PRIVATE_SMTP_MODE','AUTH_PRIVATE_SMTP_USER','AUTH_PRIVATE_SMTP_PASSWORD','AUTH_PRIVATE_SMTP_FROM','AUTH_PRIVATE_GOOGLE'];
 const googleNames=['NATIVE','WEB'].flatMap(p=>['CLIENT_ID','CLIENT_SECRET','STATE_KEY_B64'].map(s=>'AUTH_PRIVATE_'+p+'_GOOGLE_'+s));
-const allowed=new Set([...required,...googleNames,'PRIVATE_GATEWAY_BIND','SNAPSHOT_MAINTENANCE_DB_PASSWORD']);
+const allowed=new Set([...required,...googleNames,'PRIVATE_GATEWAY_BIND','SNAPSHOT_MAINTENANCE_DB_PASSWORD','SOURCE_REVIEW_DB_PASSWORD','SOURCE_REVIEW_MODE','SOURCE_REVIEW_INTERVAL_SECONDS']);
 // Only literal, unquoted values shared unambiguously by dotenv and Compose.
 // No interpolation, escapes, duplicate keys, unknown variables or multiline.
 export function parsePrivateEnv(source){
