@@ -17,7 +17,9 @@ function createEgressBroker({pool}={}){
    if(r.outcome==='VALIDATED')outcome='VALIDATED';
   }catch{outcome='REJECTED';}
   finally{
-   input.destroy();output.destroy();
+   // A validated session has already ended its output gracefully, so the
+   // final ACK must not be discarded by destroying that pipe here.
+   if(outcome!=='VALIDATED'){input.destroy();output.destroy();}
    if(lease){
     try{if(!await leases.cancel(lease))outcome='REJECTED';}catch{outcome='REJECTED';}
     if(signal?.aborted||Date.parse(lease.leaseUntil)<=Date.now())outcome='REJECTED';
