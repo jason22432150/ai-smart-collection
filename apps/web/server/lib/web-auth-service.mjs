@@ -32,7 +32,7 @@ export function createWebAuthService({publicOrigin,apiOrigin,http=fetch,now=Date
  async function safe(work){
   try{return await work();}
   catch(e){
-   const status=e instanceof WebAuthError&&[400,401,403,409,503].includes(e.status)?e.status:503;
+   const status=e instanceof WebAuthError&&[400,401,403,404,409,503].includes(e.status)?e.status:503;
    return response(status,{error:status===401?'signed_out':status===409?'session_exists':status===503?'unavailable':'request_rejected'});
   }
  }
@@ -267,6 +267,10 @@ export function createWebAuthService({publicOrigin,apiOrigin,http=fetch,now=Date
   revokeDevice:(headers,body)=>safe(()=>collection(headers,body,['familyId'],pair=>upstream.revokeDevice(pair,body.familyId))),
   logoutAll:(headers,body)=>safe(()=>endSessions(headers,body,[],pair=>upstream.logoutAll(pair))),
   changePassword:(headers,body)=>safe(()=>endSessions(headers,body,['currentPassword','newPassword'],pair=>upstream.changePassword(pair,body),validatePasswordChange)),
+  createSourceTask:(headers,body)=>safe(()=>collection(headers,body,['bookmarkId','requestId','operation','consent'],pair=>upstream.createSourceTask(pair,body))),
+  getSourceTask:(headers,body)=>safe(()=>collection(headers,body,['bookmarkId','jobId'],pair=>upstream.getSourceTask(pair,body))),
+  listSourceSnapshots:(headers,body)=>safe(()=>collection(headers,body,['bookmarkId','after'],pair=>upstream.listSourceSnapshots(pair,body))),
+  readSourceSnapshot:(headers,body)=>safe(()=>collection(headers,body,['bookmarkId','snapshotId'],pair=>upstream.readSourceSnapshot(pair,body))),
   listBookmarks:(headers,body)=>safe(()=>collection(headers,body,['after'],pair=>upstream.listBookmarks(pair,body.after===undefined?null:body.after))),
   createBookmark:(headers,body)=>safe(()=>collection(headers,body,['url','intent','clientRequestId'],pair=>upstream.createBookmark(pair,body))),
   googleBegin:(headers,body)=>safe(async()=>{
