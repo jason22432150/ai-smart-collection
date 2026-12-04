@@ -534,3 +534,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-03d2c2 快照來源追溯
 
 [獨立最終 URL 雜湊、權利綁定與舊資料拒讀](docs/architecture/source-03d2c2-snapshot-provenance.md)：Migration 025、Writer/Reader/Lister 與 PostgreSQL 整合測試；不回填舊快照，正式服務仍停用。
+
+## SOURCE-03d3a 撤銷持久化與分批清除
+
+[先持久化撤銷、後分批清除](docs/architecture/source-03d3a-deferred-revocation-purge.md)：取代同步全量刪除，清除失敗不復活權利；自動排程尚未啟用。
