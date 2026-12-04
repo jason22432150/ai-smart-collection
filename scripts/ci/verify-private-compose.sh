@@ -25,6 +25,20 @@ for service in api redis postgres; do
 done
 test "$(docker network inspect --format '{{.Internal}}' "${project}_backend")" = true
 "${compose[@]}" exec -T api node - < tests/auth-private-compose.integration.cjs
+# Exercise a separate restricted private API process against the existing disposable DB.
+export CI_PRIVATE_RUNTIME_PASSWORD="$(openssl rand -hex 32)"
+"${compose[@]}" exec -T -e CI_PRIVATE_RUNTIME_PASSWORD postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection <<'SQL'
+\getenv runtime_password CI_PRIVATE_RUNTIME_PASSWORD
+SET password_encryption='scram-sha-256';
+ALTER ROLE collection_api_runtime LOGIN PASSWORD :'runtime_password';
+SQL
+"${compose[@]}" exec -T -e CI_PRIVATE_RUNTIME_PASSWORD api node - < tests/auth-private-compose.integration.cjs
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection -c 'ALTER ROLE collection_api_runtime NOLOGIN PASSWORD NULL'
+unset CI_PRIVATE_RUNTIME_PASSWORD
+# Actual separate local operator container, no full private env_file.
+"${compose[@]}" --profile auth-operator run --rm --no-deps --build -T auth-operator users 1 > "$d/operator-isolated.json"
+node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1]));if(!Array.isArray(r.items)||r.items.length>1)process.exit(1)' "$d/operator-isolated.json"
+echo 'SOURCE-04a2b PASS: restricted private runtime and standalone operator'
 echo 'AUTH-08c1 PASS: no published host ports and isolated backend network.'
 
 # Extend the same disposable project with the opt-in gateway. No live cert/ACME.
