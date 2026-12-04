@@ -378,6 +378,9 @@ node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.cr
 test "$("${api[@]}" -o "$d/source-status.json" -w '%{http_code}' -H @"$d/auth-header" "$url/api/v1/source/task?bookmarkId=$source_bookmark&jobId=$source_job")" = 200
 node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.jobId!==process.argv[2]||v.status!=="AWAITING_POLICY"||v.attemptCount!==0||v.networkEnabled!==false||"leaseId" in v||"ownerId" in v)process.exit(1)' "$d/source-status.json" "$source_job"
 test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/auth-header" -H 'Content-Type: application/json' -d '{}' "$url/api/v1/source/tasks")" = 400
+source_refresh="$(node -e 'const v=JSON.parse(process.argv[1]);v.requestId="e7000000-0000-4000-8000-000000000002";v.operation="REFRESH_SOURCE";v.consent="EXPLICIT_REFRESH_PERMISSION";process.stdout.write(JSON.stringify(v))' "$source_request")"
+test "$("${api[@]}" -o "$d/source-refresh.json" -w '%{http_code}' -H @"$d/auth-header" -H 'Content-Type: application/json' --data-binary "$source_refresh" "$url/api/v1/source/tasks")" = 202
+node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.created!==true||v.status!=="AWAITING_POLICY"||v.jobId===process.argv[2])process.exit(1)' "$d/source-refresh.json" "$source_job"
 test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/auth-header" -H 'Origin: https://other.example.org' "$url/api/v1/source/snapshots?bookmarkId=$source_bookmark")" = 403
 test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/auth-header" "$url/api/v1/source/snapshots?bookmarkId=$source_bookmark&limit=51")" = 400
 test "$("${api[@]}" -o "$d/source-empty.json" -w '%{http_code}' -H @"$d/auth-header" "$url/api/v1/source/snapshots?bookmarkId=$source_bookmark")" = 200
@@ -418,7 +421,7 @@ test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/auth-header" "$url/ap
 "${compose[@]}" exec -T api cat /tmp/collection-gateway-ci-account > "$d/source-other.json"
 node -e 'const {email,password}=JSON.parse(require("fs").readFileSync(process.argv[1]));process.stdout.write(JSON.stringify({email,password,deviceLabel:"Source CI other"}))' "$d/source-other.json" > "$d/source-other-login.json"
 test "$("${api[@]}" -o "$d/source-other-session.json" -w '%{http_code}' -H 'Content-Type: application/json' --data-binary @"$d/source-other-login.json" "$url/api/v1/auth/login")" = 200
-node -e 'const t=JSON.parse(require("fs").readFileSync(process.argv[1])).accessToken;if(!t)process.exit(1);process.stdout.write("Authorization: Bearer "+t+"\\n")' "$d/source-other-session.json" > "$d/source-other-header"
+node -e 'const t=JSON.parse(require("fs").readFileSync(process.argv[1])).accessToken;if(!t)process.exit(1);process.stdout.write("Authorization: Bearer "+t+"\n")' "$d/source-other-session.json" > "$d/source-other-header"
 for source_path in "task?bookmarkId=$source_bookmark&jobId=$source_job" "snapshots?bookmarkId=$source_bookmark" "snapshot?bookmarkId=$source_bookmark&snapshotId=$second"; do
  test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/source-other-header" "$url/api/v1/source/$source_path")" = 404
 done
