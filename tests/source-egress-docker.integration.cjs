@@ -8,6 +8,7 @@ const {readFileSync,writeFileSync}=require('node:fs');
 const {networkInterfaces}=require('node:os');
 const {compileEgressPolicy}=require('./source-egress-policy.cjs');
 const {createPublicWebTransport}=require('./source-https.cjs');
+const {egressSession,createChannel}=require('./source-egress-ipc.cjs');
 const allowed='93.184.216.34',other='93.184.216.35',lan='10.20.30.1',metadata='169.254.169.254',gateway='198.18.0.1';
 const host='article.example.org',url='https://'+host+'/fixture';
 const policy=()=>compileEgressPolicy([{host,addresses:[allowed]}]);
@@ -27,8 +28,10 @@ function verifyProcess(){
 }
 async function serve(){
  assert.ok(networkInterfaces().lo.some(r=>r.address===allowed));
+ let requests=0;writeFileSync('/tmp/requests','0');
  const server=https.createServer({cert:readFileSync('/fixture/server.crt'),key:readFileSync('/fixture/server.key')},(req,res)=>{
   if(req.url!=='/fixture'||req.headers.host!==host||req.socket.servername!==host||req.headers.cookie||req.headers.authorization){res.writeHead(400);res.end();return;}
+  writeFileSync('/tmp/requests',String(++requests));
   res.writeHead(200,{'content-type':'text/plain; charset=utf-8'});res.end('isolated Docker TLS fixture');
  });
  server.on('tlsClientError',()=>{});
@@ -69,7 +72,24 @@ async function probe(filtered){
  await assert.rejects(fetch('https://other.example.org/'),{message:'source_dns_failed'});
  console.log('SOURCE-04b2d3d '+(filtered?'filtered':'baseline')+' PASS');
 }
-if(mode==='rules')process.stdout.write(policy().rules);
+async function ipc(){
+ verifyProcess();
+ assert.ok(networkInterfaces()['egress-client']);
+ const r=await egressSession({input:process.stdin,output:process.stdout,transport:createPublicWebTransport({resolveHost:policy().resolveHost})});
+ assert.deepEqual(r,{outcome:'VALIDATED',networkEnabled:false,persistentStorageAuthorized:false,aiProcessingAuthorized:false});
+}
+async function disconnect(){
+ verifyProcess();
+ const signal=AbortSignal.timeout(12000);
+ const channel=createChannel({input:process.stdin,output:process.stdout,signal});
+ const start=await channel.read();
+ assert.equal(start.kind,'start');assert.equal(start.url,url);
+ channel.close();
+ process.exitCode=7;
+}
+if(mode==='ipc')ipc().catch(()=>{process.exitCode=1;});
+else if(mode==='disconnect')disconnect().catch(()=>{process.exitCode=1;});
+else if(mode==='rules')process.stdout.write(policy().rules);
 else if(mode==='serve')serve().catch(e=>{console.error(e.message);process.exit(1);});
 else if(mode==='baseline'||mode==='filtered')probe(mode==='filtered').catch(e=>{console.error(e.message);process.exitCode=1;});
 else throw Error('invalid validation mode');
