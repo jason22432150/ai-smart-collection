@@ -54,8 +54,41 @@ async function main(){
  const row=await status(await req('bookmarks',{url:'https://example.test/'+prefix},x.accessToken),201);
  const read=await status(await req('bookmarks',undefined,y.accessToken),200);assert.equal(read.data[0].id,row.data.id);
  assert.deepEqual((await status(await req('bookmarks',undefined,z.accessToken),200)).data,[]);
- const devices=await status(await req('auth/sessions',undefined,x.accessToken),200);assert.equal(devices.items.length,2);
- await status(await req('auth/sessions/revoke',{familyId:y.refreshFamilyId},x.accessToken),200);
+ // Real signed JWT and restricted PostgreSQL role in the compiled Nest service.
+ require('reflect-metadata');
+ const {Module}=require('@nestjs/common'),{NestFactory}=require('@nestjs/core');
+ const {SourceRuntime}=require('./apps/api/dist/source-runtime.js');
+ const {DbService}=require('./apps/api/dist/db.service.js');
+ const {AuthRuntime}=require('./apps/api/dist/auth-runtime.js');
+ const {AppModule}=require('./apps/api/dist/app.module.js');
+ const {createAccessTokenService}=require('./apps/api/dist/auth-access-token.cjs');
+ assert.ok(Reflect.getMetadata('providers',AppModule).includes(SourceRuntime));
+ const tokens=createAccessTokenService({pool,limiter:{check:async()=>({allowed:false})},issuer:PRIVATE_ISSUER,audience:PRIVATE_AUDIENCE,activeKid:PRIVATE_KID,privateKey:mode.privateKey,publicKeys:{[PRIVATE_KID]:mode.publicKey}});
+ const facade={mode,httpEnabled:true,verifier:()=>tokens.verifyDetailed};
+ class SourceFixtureModule{}
+ Module({providers:[SourceRuntime,{provide:DbService,useValue:{pool}},{provide:AuthRuntime,useValue:facade}]})(SourceFixtureModule);
+ const context=await NestFactory.createApplicationContext(SourceFixtureModule,{logger:false,abortOnError:false});
+ try{
+  const source=context.get(SourceRuntime);
+  const blocked={accessToken:y.accessToken,bookmarkId:row.data.id,operation:'INITIAL_CAPTURE'};
+  assert.equal((await source.plan(blocked)).status,'BLOCKED_TARGET');
+  const web=await status(await req('bookmarks',{url:'https://example.org/'+prefix},x.accessToken),201);
+  const input={...blocked,bookmarkId:web.data.id};
+  const plan=await source.plan(input);
+  assert.equal(plan.platform,'WEB');assert.equal(plan.articleCaptureConfigured,false);assert.equal(plan.networkEnabled,false);
+  assert.equal(plan.status,'CONSENT_AND_ADAPTER_REQUIRED');
+  await assert.rejects(source.plan({...input,accessToken:z.accessToken}),{message:'source_runtime_rejected'});
+  await assert.rejects(source.plan({...input,accessToken:'invalid'}),{message:'source_runtime_rejected'});
+  await assert.rejects(source.captureArticle({...input,consent:'INITIAL_CAPTURE_PERMISSION'}),{message:'source_runtime_unavailable'});
+  facade.httpEnabled=false;await assert.rejects(source.plan(input),{message:'source_runtime_unavailable'});facade.httpEnabled=true;
+  // Source plan is not a public HTTP endpoint.
+  await status(await req('sources',undefined,x.accessToken),404);
+  const devices=await status(await req('auth/sessions',undefined,x.accessToken),200);assert.equal(devices.items.length,2);
+  await status(await req('auth/sessions/revoke',{familyId:y.refreshFamilyId},x.accessToken),200);
+  await assert.rejects(source.plan(input),{message:'source_runtime_rejected'});
+ }finally{await context.close();}
+ console.log('SOURCE-04b1 PASS: compiled Nest provider, signed JWT, live bookmark ACL, disabled capture and revocation.');
+
  await status(await req('me',undefined,y.accessToken),401);
  await status(await req('auth/logout-all',{},x.accessToken),200);
  await status(await req('me',undefined,x.accessToken),401);
