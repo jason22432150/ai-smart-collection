@@ -135,7 +135,9 @@ async function egressSession({input,output,transport,signal=null,reportFailures=
    return !runDeadline.signal.aborted&&Date.now()<start.until&&exact(d,['kind','id','seq','allowed'])&&d.kind==='decision'&&d.id===start.id&&d.seq===seq&&d.allowed===true;
   }});}catch(e){
    if(!reportFailures||e?.name!=='SourceTransportError'||e.message!=='source_http_status'||!Number.isInteger(e.httpStatus)||e.httpStatus<100||e.httpStatus>599)throw e;
-   code=e.httpStatus===429?'HTTP_429':e.httpStatus===503?'HTTP_503':'HTTP_PERMANENT';
+   // Do not retry earlier than a server-requested Retry-After; current short-lived
+   // intent has no durable server-delay scheduler, so fail this intent instead.
+   code=e.retryAfterPresent===false?(e.httpStatus===429?'HTTP_429':e.httpStatus===503?'HTTP_503':'HTTP_PERMANENT'):'HTTP_PERMANENT';
   }
   body=result?.body;
   if((code==='VALIDATED'&&!Buffer.isBuffer(body))||runDeadline.signal.aborted||Date.now()>=start.until)fail();
