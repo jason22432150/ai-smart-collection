@@ -21,7 +21,7 @@ REVOKE ALL ON FUNCTION public.source_fetch_evidence_until(public.source_capture_
 CREATE OR REPLACE FUNCTION public.claim_source_fetch()
 RETURNS TABLE(job_id uuid,lease_id uuid,lease_until timestamptz,canonical_url text,operation text)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $body$
-DECLARE j public.source_capture_jobs%ROWTYPE; t timestamptz; rights_until timestamptz; source text;
+DECLARE j public.source_capture_jobs%ROWTYPE; t timestamptz; rights_until timestamptz; session_until timestamptz; source text;
 BEGIN
  IF session_user<>'source_fetch_worker' THEN RAISE EXCEPTION 'fetch lease denied' USING ERRCODE='42501'; END IF;
  IF NOT pg_try_advisory_xact_lock(245819,407) THEN RETURN; END IF;
@@ -47,10 +47,12 @@ BEGIN
  IF rights_until IS NULL THEN RETURN; END IF;
  SELECT b.canonical_url INTO source FROM public.bookmarks b WHERE b.id=j.bookmark_id AND b.owner_id=j.owner_id;
  IF NOT FOUND OR source IS NULL OR char_length(source)>2048 THEN RETURN; END IF;
+ SELECT s.expires_at INTO session_until FROM public.auth_sessions s WHERE s.id=j.session_id AND s.revoked_at IS NULL;
+ IF NOT FOUND THEN RETURN; END IF;
  t:=clock_timestamp();
  UPDATE public.source_capture_jobs x SET status='FETCH_LEASE',lease_id=gen_random_uuid(),
- lease_until=LEAST(x.expires_at,rights_until,t+interval '30 seconds')
- WHERE x.id=j.id AND x.status='AWAITING_POLICY' AND x.expires_at>t AND rights_until>t
+ lease_until=LEAST(x.expires_at,rights_until,session_until,t+interval '30 seconds')
+ WHERE x.id=j.id AND x.status='AWAITING_POLICY' AND x.expires_at>t AND rights_until>t AND session_until>t
  RETURNING x.id,x.lease_id,x.lease_until,x.operation INTO job_id,lease_id,lease_until,operation;
  IF FOUND THEN canonical_url:=source; RETURN NEXT; END IF;
 END $body$;
@@ -72,7 +74,8 @@ BEGIN
  END IF;
  deadline:=public.source_fetch_evidence_until(j,p_target);
  t:=clock_timestamp();
- RETURN COALESCE(deadline>t AND j.lease_until>t AND j.expires_at>t,false);
+ RETURN COALESCE(deadline>t AND j.lease_until>t AND j.expires_at>t AND EXISTS(
+  SELECT 1 FROM public.auth_sessions s WHERE s.id=j.session_id AND s.revoked_at IS NULL AND s.expires_at>t),false);
 END $body$;
 -- Abandon only; no completion or snapshot authorization yet.
 CREATE OR REPLACE FUNCTION public.cancel_source_fetch(p_job uuid,p_lease uuid)
