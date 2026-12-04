@@ -22,7 +22,7 @@ function verifyProcess(){
  const status=readFileSync('/proc/self/status','utf8');
  for(const key of ['CapEff','CapPrm','CapBnd','CapAmb'])assert.match(status,new RegExp('^'+key+':\\s+0+$','m'));
  assert.match(status,/^NoNewPrivs:\s+1$/m);
- for(const key of Object.keys(process.env))assert.ok(!/^(AUTH_PRIVATE_|PRIVATE_.*PASSWORD|DATABASE_URL$|PGPASSWORD$|SOURCE_.*DB_PASSWORD)/.test(key));
+ for(const key of Object.keys(process.env))assert.ok(!/^(AUTH_PRIVATE_|PRIVATE_.*PASSWORD|DATABASE_URL$|PGPASSWORD$|POSTGRES_PASSWORD$|CI_FETCH_DB_PASSWORD$|SOURCE_.*DB_PASSWORD)/.test(key));
  assert.equal(require('node:fs').existsSync('/var/run/docker.sock'),false);
  assert.throws(()=>writeFileSync('/validation/probe-write','x'),e=>['EROFS','EACCES'].includes(e.code));
 }
@@ -30,8 +30,9 @@ async function serve(){
  assert.ok(networkInterfaces().lo.some(r=>r.address===allowed));
  let requests=0;writeFileSync('/tmp/requests','0');
  const server=https.createServer({cert:readFileSync('/fixture/server.crt'),key:readFileSync('/fixture/server.key')},(req,res)=>{
-  if(req.url!=='/fixture'||req.headers.host!==host||req.socket.servername!==host||req.headers.cookie||req.headers.authorization){res.writeHead(400);res.end();return;}
+  if(!['/fixture','/redirect'].includes(req.url)||req.headers.host!==host||req.socket.servername!==host||req.headers.cookie||req.headers.authorization){res.writeHead(400);res.end();return;}
   writeFileSync('/tmp/requests',String(++requests));
+  if(req.url==='/redirect'){res.writeHead(302,{location:'/fixture'});res.end();return;}
   res.writeHead(200,{'content-type':'text/plain; charset=utf-8'});res.end('isolated Docker TLS fixture');
  });
  server.on('tlsClientError',()=>{});
