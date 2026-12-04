@@ -68,6 +68,9 @@ jobs:
       - name: SOURCE-04b2d3c isolated kernel firewall verification
         timeout-minutes: 3
         run: bash scripts/ci/verify-source-egress-firewall.sh
+      - name: SOURCE-04b2d3d isolated Docker egress validation
+        timeout-minutes: 5
+        run: bash scripts/ci/verify-source-egress-docker.sh
       - name: SOURCE-03d3b snapshot maintenance worker unit tests
         run: node --test tests/source-snapshot-maintenance.test.cjs
       - name: AUTH-02a email verification token unit tests
