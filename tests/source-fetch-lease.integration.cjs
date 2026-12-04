@@ -37,6 +37,20 @@ async function main(){
  assert.deepEqual(await worker.recheck(lease,target),verdict(false));
  assert.equal(await worker.cancel(lease),false);
  assert.equal(await other.claim(),null);
+ // Independent refresh rights allow only the matching operation to proceed.
+ const issuer=createSourceReadEvidenceAdministration({pool:rights,authorizeMutation:async p=>p.userId===userId&&p.action==='ISSUE'});
+ assert.equal((await issuer.issue({userId,canonicalUrl:source,targetUrl:source,operation:'REFRESH_SOURCE',basis:'LICENSE_PERMITS_TRANSIENT_READ',reference:'ci:refresh-reservation',validUntil:Date.now()+60000})).outcome,'ISSUED');
+ const refresh=await a.claim();
+ assert.equal(refresh.jobId,job(3));assert.equal(refresh.operation,'REFRESH_SOURCE');
+ assert.deepEqual(await a.recheck(refresh,source),verdict(true));
+ assert.equal(await a.cancel(refresh),true);assert.equal(await a.cancel(refresh),false);
+ assert.deepEqual(await a.recheck(refresh,source),verdict(false));
+ const last=await b.claim();assert.equal(last.jobId,job(5));
+ assert.deepEqual(await b.recheck(last,source),verdict(true));
+ assert.equal((await api.query("UPDATE auth_sessions SET revoked_at=clock_timestamp() WHERE id=$1 AND revoked_at IS NULL",['e1000000-0000-4000-8000-000000000103'])).rowCount,1);
+ assert.deepEqual(await b.recheck(last,source),verdict(false));
+ assert.equal(await b.cancel(last),false);
+ assert.equal(await a.claim(),null);
  console.log('SOURCE-04b2d2b PASS: separate fetch lease, concurrent claims, redirect evidence and atomic revocation.');
 }
 main().catch(e=>{console.error(e.name,e.code??'',e.message);process.exitCode=1;}).finally(async()=>{await Promise.all([db.end(),rights.end(),api.end()]);});
