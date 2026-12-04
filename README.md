@@ -538,3 +538,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-03d3a 撤銷持久化與分批清除
 
 [先持久化撤銷、後分批清除](docs/architecture/source-03d3a-deferred-revocation-purge.md)：取代同步全量刪除，清除失敗不復活權利；自動排程尚未啟用。
+
+## SOURCE-03d3b 快照維護 Worker
+
+[選用 Compose 維護服務、退避重試及停止流程](docs/architecture/source-03d3b-snapshot-maintenance-worker.md)：預設停用；僅在備份與部署檢查後由操作者啟用。
