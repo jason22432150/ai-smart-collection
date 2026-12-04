@@ -570,3 +570,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04b1 NestJS 來源擷取內部服務
 
 [來源規劃、內部擷取協調及預設拒絕](docs/architecture/source-04b1-source-runtime.md)：接上正式私人 Runtime 的 JWT 與收藏 ACL；未配置可信來源權利政策，故正式網路擷取、持久快照、AI 與 HTTP route 仍停用。
+
+## SOURCE-04b2a 持久化擷取任務意圖
+
+[短效入列、重送去重、配額及權限邊界](docs/architecture/source-04b2a-capture-intent-queue.md)：任務只保存必要識別碼及雜湊，不保存 Token；僅 AWAITING_POLICY，不開啟 Worker 或外網擷取。
