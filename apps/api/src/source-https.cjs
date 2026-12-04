@@ -150,8 +150,13 @@ function createPublicWebTransport({resolveHost=lookup,send=request}={}){
     await authorize();
     const result=await getOnce(url,pin,send,controller.signal);
     // A revoked lease must not release a received body or follow a redirect.
-    await authorize();
-    if(controller.signal.aborted)fail('source_timeout');
+    try{
+     await authorize();
+     if(controller.signal.aborted)fail('source_timeout');
+    }catch(e){
+     if(Buffer.isBuffer(result.body))result.body.fill(0);
+     throw e;
+    }
     if(!Object.hasOwn(result,'location'))return Object.freeze({...result,finalUrl:url.href,redirects});
     if(redirects>=MAX_REDIRECTS)fail('source_redirect_limit');
     let next;try{next=new URL(result.location,url);}catch{fail('source_redirect_blocked');}
