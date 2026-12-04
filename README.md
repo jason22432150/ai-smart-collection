@@ -614,3 +614,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04b2d3e Broker / Egress IPC
 
 [私有管道、逐步授權與短效驗證協定](docs/architecture/source-04b2d3e-egress-ipc.md)：資料庫憑證留在 Broker，Egress 只接收短效 URL 授權與回傳驗證結果；正式跨容器啟動與對外擷取仍停用。
+
+## SOURCE-04b2d3f 跨容器 IPC 驗證
+
+[隔離 Broker、Egress、私有管道與啟動管理](docs/architecture/source-04b2d3f-cross-container-ipc.md)：CI 合成任務透過真實 Docker IPC 與隔離 TLS 驗證允許、拒絕及斷線；未開放正式外網擷取。
