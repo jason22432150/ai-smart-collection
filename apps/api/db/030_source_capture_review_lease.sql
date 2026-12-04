@@ -1,14 +1,15 @@
 -- SOURCE-04b2b: offline review only. No URL or network authority is returned.
+-- SOURCE-04b2d2b: keep replayed constraints compatible with the distinct fetch lease in 033.
 BEGIN;
 ALTER TABLE public.source_capture_jobs ADD COLUMN IF NOT EXISTS lease_id uuid;
 ALTER TABLE public.source_capture_jobs ADD COLUMN IF NOT EXISTS lease_until timestamptz;
 ALTER TABLE public.source_capture_jobs DROP CONSTRAINT IF EXISTS source_capture_jobs_status_check;
-ALTER TABLE public.source_capture_jobs ADD CONSTRAINT source_capture_jobs_status_check CHECK(status IN ('AWAITING_POLICY','POLICY_REVIEW','POLICY_DENIED','CANCELLED'));
+ALTER TABLE public.source_capture_jobs ADD CONSTRAINT source_capture_jobs_status_check CHECK(status IN ('AWAITING_POLICY','POLICY_REVIEW','FETCH_LEASE','POLICY_DENIED','CANCELLED'));
 ALTER TABLE public.source_capture_jobs DROP CONSTRAINT IF EXISTS source_capture_jobs_lease_check;
 ALTER TABLE public.source_capture_jobs ADD CONSTRAINT source_capture_jobs_lease_check CHECK(
- (status='POLICY_REVIEW' AND lease_id IS NOT NULL AND lease_until IS NOT NULL AND isfinite(lease_until)
+ (status IN ('POLICY_REVIEW','FETCH_LEASE') AND lease_id IS NOT NULL AND lease_until IS NOT NULL AND isfinite(lease_until)
   AND lease_until>created_at AND lease_until<=expires_at)
- OR (status<>'POLICY_REVIEW' AND lease_id IS NULL AND lease_until IS NULL)
+ OR (status NOT IN ('POLICY_REVIEW','FETCH_LEASE') AND lease_id IS NULL AND lease_until IS NULL)
 );
 DO $role$
 DECLARE r pg_catalog.pg_roles%ROWTYPE;
