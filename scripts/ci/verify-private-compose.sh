@@ -36,7 +36,9 @@ SQL
 "${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection -c 'ALTER ROLE collection_api_runtime NOLOGIN PASSWORD NULL'
 unset CI_PRIVATE_RUNTIME_PASSWORD
 # Actual separate local operator container, no full private env_file.
-"${compose[@]}" --profile auth-operator run --rm --no-deps --build -T auth-operator users 1 > "$d/operator-isolated.json"
+"${compose[@]}" --profile auth-operator build auth-operator
+"${compose[@]}" --profile auth-operator run --rm --no-deps -T --entrypoint node auth-operator -e 'const e=process.env;if(Object.keys(e).some(k=>k.startsWith("AUTH_PRIVATE_")||["PRIVATE_POSTGRES_PASSWORD","PRIVATE_API_DB_PASSWORD","PRIVATE_REDIS_PASSWORD"].includes(k))||!e.PRIVATE_OPERATOR_DB_PASSWORD)process.exit(1)'
+"${compose[@]}" --profile auth-operator run --rm --no-deps -T auth-operator users 1 > "$d/operator-isolated.json"
 node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1]));if(!Array.isArray(r.items)||r.items.length>1)process.exit(1)' "$d/operator-isolated.json"
 echo 'SOURCE-04a2b PASS: restricted private runtime and standalone operator'
 echo 'AUTH-08c1 PASS: no published host ports and isolated backend network.'
