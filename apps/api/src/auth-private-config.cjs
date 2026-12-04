@@ -46,7 +46,13 @@ function readPrivateDeployment(env){
  if(!['true','false'].includes(web)||(web==='true'&&gateway!=='true'))fail('PRIVATE_WEB_ENABLED');
  const apiOrigin=origin(env,'PRIVATE_API_ORIGIN'),webOrigin=origin(env,'PRIVATE_WEB_ORIGIN');
  if(apiOrigin===webOrigin)fail('distinct_origins');
- const postgresPassword=hex(env,'PRIVATE_POSTGRES_PASSWORD'),redisPassword=hex(env,'PRIVATE_REDIS_PASSWORD');
+ // Legacy deployment is retained only until the explicit Compose cutover.
+ const databaseMode=env.PRIVATE_DB_MODE??'legacy';
+ if(!['legacy','runtime'].includes(databaseMode))fail('PRIVATE_DB_MODE');
+ if(databaseMode==='runtime'&&('PRIVATE_POSTGRES_PASSWORD' in env||'PRIVATE_OPERATOR_DB_PASSWORD' in env||'POSTGRES_PASSWORD' in env||'PGPASSWORD' in env||'SNAPSHOT_MAINTENANCE_DB_PASSWORD' in env))fail('privileged_database_secret');
+ if(databaseMode==='legacy'&&'PRIVATE_API_DB_PASSWORD' in env)fail('ambiguous_database_credentials');
+ const postgresPassword=hex(env,databaseMode==='runtime'?'PRIVATE_API_DB_PASSWORD':'PRIVATE_POSTGRES_PASSWORD'),redisPassword=hex(env,'PRIVATE_REDIS_PASSWORD');
+ const databaseRole=databaseMode==='runtime'?'collection_api_runtime':'smart_collection';
  const rateSecret=b64(env,'AUTH_PRIVATE_RATE_SECRET_B64'),mailKey=b64(env,'AUTH_PRIVATE_MAIL_KEY_B64');
  const smtpHost=required(env,'AUTH_PRIVATE_SMTP_HOST',253),smtpPort=required(env,'AUTH_PRIVATE_SMTP_PORT',5),smtpMode=required(env,'AUTH_PRIVATE_SMTP_MODE',8);
  const smtpUser=required(env,'AUTH_PRIVATE_SMTP_USER',512),smtpPassword=required(env,'AUTH_PRIVATE_SMTP_PASSWORD'),smtpFrom=required(env,'AUTH_PRIVATE_SMTP_FROM',254);
@@ -65,6 +71,6 @@ function readPrivateDeployment(env){
   if(new Set(keys[i]).size<8)fail('weak_secret');
   for(let j=0;j<i;j++)if(keys[i].equals(keys[j]))fail('reused_secret');
  }
- return {gatewayEnabled:gateway==='true',webEnabled:web==='true',apiOrigin,webOrigin,postgresPassword,redisPassword,...signing(env),rateSecret,mailKey,smtp:{host:smtpHost,port:Number(smtpPort),mode:smtpMode,user:smtpUser,password:smtpPassword,from:smtpFrom},nativeGoogle,webGoogle};
+ return {gatewayEnabled:gateway==='true',webEnabled:web==='true',apiOrigin,webOrigin,databaseMode,databaseRole,postgresPassword,redisPassword,...signing(env),rateSecret,mailKey,smtp:{host:smtpHost,port:Number(smtpPort),mode:smtpMode,user:smtpUser,password:smtpPassword,from:smtpFrom},nativeGoogle,webGoogle};
 }
 module.exports={readPrivateDeployment};
