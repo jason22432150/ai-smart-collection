@@ -82,6 +82,9 @@ jobs:
         run: node --test tests/source-article.test.cjs
       - name: SOURCE-02b offline integrated web capture tests
         run: node --test tests/source-web-capture.test.cjs
+      - name: SOURCE-04b1 private source runtime boundary tests
+        timeout-minutes: 2
+        run: node --test tests/source-runtime.test.cjs
       - name: Upload generated lockfile for deterministic follow-up
         uses: actions/upload-artifact@v4
         with:
