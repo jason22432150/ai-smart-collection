@@ -530,3 +530,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-03d2c1 權利核准與撤銷交易
 
 [可信核准、不可逆撤銷及原子清除](docs/architecture/source-03d2c1-rights-administration.md)：內部管理核心與 PostgreSQL 併發測試，正式操作者入口尚未啟用。
+
+## SOURCE-03d2c2 快照來源追溯
+
+[獨立最終 URL 雜湊、權利綁定與舊資料拒讀](docs/architecture/source-03d2c2-snapshot-provenance.md)：Migration 025、Writer/Reader/Lister 與 PostgreSQL 整合測試；不回填舊快照，正式服務仍停用。
