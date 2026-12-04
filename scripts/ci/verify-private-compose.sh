@@ -463,6 +463,47 @@ grep -qi '^set-cookie: __Host-smart_collection=.*Secure; HttpOnly; SameSite=Stri
 test "$("${web[@]}" "${browser[@]}" -b "$d/web-cookie" -o /dev/null -w '%{http_code}' -d '{}' "$weburl/api/web/bookmarks/list")" = 403
 test "$("${web[@]}" "${browser[@]}" -b "$d/web-cookie" -H @"$d/web-csrf" -o "$d/web-bookmarks.json" -w '%{http_code}' -d '{}' "$weburl/api/web/bookmarks/list")" = 200
 node -e 'const x=JSON.parse(require("fs").readFileSync(process.argv[1]));if(!x.data?.some(v=>v.canonicalUrl==="https://example.test/gateway-ci"))process.exit(1)' "$d/web-bookmarks.json"
+# SOURCE-04d: private BFF source routes, actual Cookie/CSRF and PostgreSQL.
+web_source_body="$(node -e 'process.stdout.write(JSON.stringify({bookmarkId:process.argv[1]}))' "$source_bookmark")"
+web_source=( "${web[@]}" "${browser[@]}" -b "$d/web-cookie" -H @"$d/web-csrf" )
+test "$("${web[@]}" "${browser[@]}" -b "$d/web-cookie" -o /dev/null -w '%{http_code}' --data-binary "$web_source_body" "$weburl/api/web/source/snapshots")" = 403
+test "$("${web_source[@]}" -o "$d/web-source-empty.json" -w '%{http_code}' --data-binary "$web_source_body" "$weburl/api/web/source/snapshots")" = 200
+node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.data.length!==0||v.nextCursor!==null)process.exit(1)' "$d/web-source-empty.json"
+web_source_request="$(node -e 'const v=JSON.parse(process.argv[1]);v.requestId="e7100000-0000-4000-8000-000000000001";process.stdout.write(JSON.stringify(v))' "$source_request")"
+test "$("${web_source[@]}" -o "$d/web-source-task.json" -w '%{http_code}' --data-binary "$web_source_request" "$weburl/api/web/source/tasks")" = 200
+web_source_job="$(node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.status!=="AWAITING_POLICY"||!v.created||v.networkEnabled!==false)process.exit(1);process.stdout.write(v.jobId)' "$d/web-source-task.json")"
+web_task_body="$(node -e 'process.stdout.write(JSON.stringify({bookmarkId:process.argv[1],jobId:process.argv[2]}))' "$source_bookmark" "$web_source_job")"
+test "$("${web_source[@]}" -o "$d/web-source-status.json" -w '%{http_code}' --data-binary "$web_task_body" "$weburl/api/web/source/task")" = 200
+node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.status!=="AWAITING_POLICY"||v.attemptCount!==0||"sessionId" in v)process.exit(1)' "$d/web-source-status.json"
+# Native and Web tasks use exact originating session, even for same account.
+test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/auth-header" "$url/api/v1/source/task?bookmarkId=$source_bookmark&jobId=$web_source_job")" = 404
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -v bookmark="$source_bookmark" -U smart_collection -d smart_collection <<'SQL'
+INSERT INTO public.source_storage_rights(owner_id,canonical_url_sha256,raw_content_sha256,final_url_sha256,rights_basis,rights_reference,issued_at,valid_until)
+SELECT owner_id,encode(sha256(convert_to(canonical_url,'UTF8')),'hex'),encode(sha256(convert_to('Web fixture body <script>not executable</script>','UTF8')),'hex'),
+ encode(sha256(convert_to(canonical_url,'UTF8')),'hex'),'OWNER_AUTHORIZED','ci:web-source',clock_timestamp()-interval '1 minute',clock_timestamp()+interval '10 minutes'
+FROM public.bookmarks WHERE id=:'bookmark'::uuid;
+INSERT INTO public.content_snapshots(id,owner_id,bookmark_id,canonical_url,operation,capture_method,parser_version,raw_content_sha256,captured_at,retention_until,rights_status,rights_basis,rights_reference,coverage,article_text,final_url_sha256)
+SELECT 'e7100000-0000-4000-8000-000000000011',owner_id,id,canonical_url,'INITIAL_CAPTURE','PLAIN_TEXT',1,
+ encode(sha256(convert_to('Web fixture body <script>not executable</script>','UTF8')),'hex'),
+ clock_timestamp(),clock_timestamp()+interval '5 minutes','STORAGE_APPROVED','OWNER_AUTHORIZED','ci:web-source','PARTIAL',
+ 'Web fixture body <script>not executable</script>',encode(sha256(convert_to(canonical_url,'UTF8')),'hex')
+FROM public.bookmarks WHERE id=:'bookmark'::uuid;
+SQL
+test "$("${web_source[@]}" -o "$d/web-source-page.json" -w '%{http_code}' --data-binary "$web_source_body" "$weburl/api/web/source/snapshots")" = 200
+node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.data.length!==1||v.data[0].snapshotId!=="e7100000-0000-4000-8000-000000000011"||"articleText" in v.data[0])process.exit(1)' "$d/web-source-page.json"
+web_detail_body="$(node -e 'process.stdout.write(JSON.stringify({bookmarkId:process.argv[1],snapshotId:"e7100000-0000-4000-8000-000000000011"}))' "$source_bookmark")"
+test "$("${web_source[@]}" -o "$d/web-source-detail.json" -D "$d/web-source-detail-headers" -w '%{http_code}' --data-binary "$web_detail_body" "$weburl/api/web/source/snapshot")" = 200
+grep -qi '^cache-control: no-store' "$d/web-source-detail-headers"
+node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.articleText!=="Web fixture body <script>not executable</script>"||v.contentTrust!=="UNTRUSTED_SOURCE"||v.sharingAuthorized!==false||v.aiProcessingAuthorized!==false||"rightsReference" in v)process.exit(1)' "$d/web-source-detail.json"
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -v owner="$source_owner" -U smart_collection -d smart_collection <<'SQL'
+UPDATE public.source_storage_rights SET revoked_at=clock_timestamp() WHERE owner_id=:'owner'::uuid AND rights_reference='ci:web-source';
+SQL
+test "$("${web_source[@]}" -o /dev/null -w '%{http_code}' --data-binary "$web_detail_body" "$weburl/api/web/source/snapshot")" = 404
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -v bookmark="$source_bookmark" -U smart_collection -d smart_collection <<'SQL'
+DELETE FROM public.source_capture_jobs WHERE bookmark_id=:'bookmark'::uuid;
+DELETE FROM public.content_snapshots WHERE bookmark_id=:'bookmark'::uuid;
+SQL
+echo 'SOURCE-04d PASS: real Web BFF source tasks, CSRF, version read and revocation.'
 test "$("${web[@]}" "${browser[@]}" -b "$d/web-cookie" -H @"$d/web-csrf" -o /dev/null -w '%{http_code}' -d '{}' "$weburl/api/web/logout")" = 200
 test "$("${web[@]}" -b "$d/web-cookie" -H 'X-Smart-Collection-Web: 1' -o /dev/null -w '%{http_code}' "$weburl/api/web/session")" = 401
 "${compose[@]}" exec -T web node -e 'Promise.all([fetch("http://172.30.239.3:3000/api/v1/me"),fetch("http://127.0.0.1:3000/api/web/session",{headers:{"X-Smart-Collection-Web":"1","X-Collection-Client-IP":"203.0.113.42"}})]).then(rs=>{if(rs.some(r=>r.status!==403))process.exit(1)}).catch(()=>process.exit(1))'
