@@ -11,6 +11,7 @@ const {createCaptureGrantService}=require(process.env.SOURCE_TEST_DIR+'/source-c
 const {createWebArticleSnapshotWriter}=require(process.env.SOURCE_TEST_DIR+'/source-web-capture.cjs');
 const {createPrivateSnapshotReader,createPrivateSnapshotLister}=require(process.env.SOURCE_TEST_DIR+'/source-snapshot-reader.cjs');
 const {pruneExpiredSnapshots}=require(process.env.SOURCE_TEST_DIR+'/source-snapshot-retention.cjs');
+const {createDatabaseSourceRights,createDatabaseAuthorizedSnapshots}=require(process.env.SOURCE_TEST_DIR+'/source-storage-rights.cjs');
 if(process.env.SOURCE_TEST_DISPOSABLE!=='1')throw Error('disposable CI only');
 const pool=new Pool({connectionString:process.env.DATABASE_URL,max:10,statement_timeout:15000,lock_timeout:8000});
 const prefix='snap_'+randomBytes(5).toString('hex'),ids=[],password='violet comet orchard 47';
@@ -238,6 +239,80 @@ async function checkRetention(a,b,ba,bb,first,other){
  await assert.rejects(reader()(readInput(a,ba,first.id)),{message:'snapshot_read_rejected'});
  console.log('SOURCE-03d1 PASS: bounded expired purge, advisory exclusion, skipped row locks, rollback, cross-owner expiry and live row preservation.');
 }
+async function checkDatabaseRights(a,b){
+ const sha=v=>createHash('sha256').update(v).digest('hex');
+ const rights=createDatabaseSourceRights({pool});
+ const make=(content=body,final=null)=>createDatabaseAuthorizedSnapshots({pool,accessTokens:tokens,grants,rightsPolicy:async()=>true,
+  transport:async(u,{beforeRequest})=>{
+   assert.equal(await beforeRequest(u),true);
+   if(final!==null)assert.equal(await beforeRequest(final),true);
+   return {finalUrl:final??u,body:content,contentType:'text/html'};
+  }
+ });
+ const add=async(s,bm,{final=bm.url,content=body,expired=false,reference='db-license:1'}={})=>{
+  await pool.query("INSERT INTO source_storage_rights(owner_id,canonical_url_sha256,raw_content_sha256,final_url_sha256,rights_basis,rights_reference,issued_at,valid_until) VALUES($1,$2,$3,$4,'LICENSE_PERMITS_STORAGE',$5,clock_timestamp()-interval '2 days',$6)",
+    [s.userId,sha(bm.url),sha(content),sha(final),reference,new Date(expired?Date.now()-86400000:expiry)]);
+ };
+ const revoke=async(s,bm,db=pool)=>db.query('UPDATE source_storage_rights SET revoked_at=clock_timestamp() WHERE owner_id=$1 AND canonical_url_sha256=$2 AND raw_content_sha256=$3',[s.userId,sha(bm.url),hash]);
+ const mine=await bookmark(a,'/db-rights'),theirs=await bookmark(b,'/db-rights');
+ const svc=make();
+ await assert.rejects(svc.capture(await input(a,mine)),{message:'snapshot_draft_rejected'});
+ assert.equal((await rows(mine)).length,0);
+ await add(a,mine);
+ // No grant or right is inherited from the other owner.
+ await assert.rejects(svc.capture(await input(b,theirs)),{message:'snapshot_draft_rejected'});
+ assert.equal((await rows(theirs)).length,0);
+ const r=await svc.capture(await input(a,mine));
+ const own=readInput(a,mine,r.snapshotId),base={accessToken:a.accessToken,bookmarkId:mine.id};
+ assert.equal(r.status,'CREATED');
+ const saved=(await rows(mine))[0];
+ assert.equal(saved.rights_reference,'db-license:1');assert.equal(saved.retention_until.getTime(),expiry);
+ assert.equal((await svc.read(own)).articleText,'測試本文');
+ assert.deepEqual((await svc.list(base)).data.map(v=>v.snapshotId),[r.snapshotId]);
+ await assert.rejects(svc.read(readInput(b,mine,r.snapshotId)),{message:'snapshot_read_rejected'});
+ assert.equal((await svc.capture(await input(a,mine))).status,'UNCHANGED');
+ await assert.rejects(make(Buffer.from('<article>changed</article>')).capture(await input(a,mine)),{message:'snapshot_draft_rejected'});
+ await assert.rejects(make(body,mine.url+'/redirect').capture(await input(a,mine)),{message:'snapshot_draft_rejected'});
+ const probe={userId:a.userId,canonicalUrl:mine.url,finalUrl:mine.url,rawContentSha256:hash,capturedAt:new Date().toISOString(),rightsBasis:'LICENSE_PERMITS_STORAGE',rightsReference:'wrong'};
+ const tx=await pool.connect();
+ try{
+  await tx.query('BEGIN');
+  assert.equal(await rights.transactionRightsPolicy(tx,probe),null);
+  assert.deepEqual(await rights.transactionReadPolicy(tx,{...probe,retentionUntil:new Date(expiry).toISOString()}),{status:'READ_DENIED'});
+ }finally{try{await tx.query('ROLLBACK');}finally{tx.release();}}
+ const expired=await bookmark(a,'/db-rights-expired');await add(a,expired,{expired:true});
+ await assert.rejects(svc.capture(await input(a,expired)),{message:'snapshot_draft_rejected'});
+ // Legacy fixture snapshots without matching durable rights must not be readable.
+ const orphan=await bookmark(a,'/db-rights-orphan');
+ const old=await writer()(await input(a,orphan));
+ await assert.rejects(svc.read(readInput(a,orphan,old.snapshotId)),{message:'snapshot_read_rejected'});
+ assert.deepEqual((await svc.list({accessToken:a.accessToken,bookmarkId:orphan.id})).data,[]);
+ // Commit a rights revocation while a real reader waits on the rights row.
+ const held=await pool.connect();let pending;
+ try{
+  await held.query('BEGIN');await revoke(a,mine,held);
+  const pid=(await held.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+  pending=svc.read(own).then(value=>({value}),error=>({error}));
+  let observed=false;const end=Date.now()+1500;
+  while(Date.now()<end){
+   const q=await pool.query("SELECT pid FROM pg_stat_activity WHERE $1::int=ANY(pg_blocking_pids(pid)) AND query LIKE 'SELECT rights_basis,rights_reference,valid_until,final_url_sha256 FROM source_storage_rights%FOR UPDATE'",[pid]);
+   if(q.rowCount){observed=true;break;}await new Promise(r=>setTimeout(r,20));
+  }
+  assert.ok(observed,'rights lock waiter not observed');await held.query('COMMIT');
+  assert.equal((await pending).error?.message,'snapshot_read_rejected');
+ }finally{try{await held.query('ROLLBACK');}finally{held.release();}if(pending)await pending;}
+ assert.deepEqual((await svc.list(base)).data,[]);
+ await assert.rejects(svc.capture(await input(a,mine)),{message:'snapshot_draft_rejected'});
+ // No revocation deletion yet: the row exists but is not readable.
+ assert.equal((await rows(mine)).length,1);
+ await pool.query('DELETE FROM bookmarks WHERE id=$1 AND owner_id=$2',[mine.id,a.userId]);
+ const recreated=await bookmark(a,'/db-rights');
+ await assert.rejects(svc.capture(await input(a,recreated)),{message:'snapshot_draft_rejected'});
+ await add(b,theirs);
+ const independent=await svc.capture(await input(b,theirs));
+ assert.equal((await svc.read(readInput(b,theirs,independent.snapshotId))).snapshotId,independent.snapshotId);
+ console.log('SOURCE-03d2b PASS: durable rights capture/read/list, unknown and expired denial, final URL/content/reference binding, real rights lock revocation and owner isolation.');
+}
 async function main(){
  const a=await user('alice'),b=await user('bob'),race=await user('race');
  const ba=await bookmark(a),bb=await bookmark(b),br=await bookmark(race);
@@ -279,6 +354,7 @@ async function main(){
  await revocationRace(race,br);
  await checkReader(a,b,ba,bb,first,other);
  await checkLister(a,b,bb,other);
+ await checkDatabaseRights(a,b);
  await readRevocationRace(b,bb,other.snapshotId);
  await assert.rejects(lister()({accessToken:b.accessToken,bookmarkId:bb.id}),{message:'snapshot_read_rejected'});
  // Expired rows are never revived. Set the original timestamp back in the disposable fixture.
