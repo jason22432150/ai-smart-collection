@@ -11,7 +11,7 @@ const {createCaptureGrantService}=require(process.env.SOURCE_TEST_DIR+'/source-c
 const {createWebArticleSnapshotWriter}=require(process.env.SOURCE_TEST_DIR+'/source-web-capture.cjs');
 const {createPrivateSnapshotReader,createPrivateSnapshotLister}=require(process.env.SOURCE_TEST_DIR+'/source-snapshot-reader.cjs');
 const {pruneExpiredSnapshots}=require(process.env.SOURCE_TEST_DIR+'/source-snapshot-retention.cjs');
-const {createDatabaseSourceRights,createDatabaseAuthorizedSnapshots}=require(process.env.SOURCE_TEST_DIR+'/source-storage-rights.cjs');
+const {createDatabaseSourceRights,createDatabaseAuthorizedSnapshots,createSourceRightsAdministration}=require(process.env.SOURCE_TEST_DIR+'/source-storage-rights.cjs');
 if(process.env.SOURCE_TEST_DISPOSABLE!=='1')throw Error('disposable CI only');
 const pool=new Pool({connectionString:process.env.DATABASE_URL,max:10,statement_timeout:15000,lock_timeout:8000});
 const prefix='snap_'+randomBytes(5).toString('hex'),ids=[],password='violet comet orchard 47';
@@ -313,6 +313,101 @@ async function checkDatabaseRights(a,b){
  assert.equal((await svc.read(readInput(b,theirs,independent.snapshotId))).snapshotId,independent.snapshotId);
  console.log('SOURCE-03d2b PASS: durable rights capture/read/list, unknown and expired denial, final URL/content/reference binding, real rights lock revocation and owner isolation.');
 }
+async function checkRightsAdministration(a,b){
+ const sha=v=>createHash('sha256').update(v).digest('hex');
+ const err={message:'storage_rights_mutation_rejected'};
+ const auth=async p=>Object.isFrozen(p)&&['APPROVE','REVOKE'].includes(p.action);
+ const admin=createSourceRightsAdministration({pool,authorizeMutation:auth});
+ const svc=createDatabaseAuthorizedSnapshots({pool,accessTokens:tokens,grants,rightsPolicy:async()=>true,
+  transport:async(u,{beforeRequest})=>{
+   assert.equal(await beforeRequest(u),true);return {finalUrl:u,body,contentType:'text/html'};
+  }
+ });
+ const mine=await bookmark(a,'/admin-rights'),other=await bookmark(b,'/admin-rights');
+ const grant=(s,bm)=>({userId:s.userId,canonicalUrl:bm.url,finalUrl:bm.url,rawContentSha256:hash,
+  rightsBasis:'LICENSE_PERMITS_STORAGE',rightsReference:'admin-fixture:1',validUntil:expiry});
+ const p=grant(a,mine),q=grant(b,other);
+ const denied=createSourceRightsAdministration({pool,authorizeMutation:async()=>false});
+ await assert.rejects(denied.approve({...p,approved:true}),err);
+ await assert.rejects(denied.revoke({...p,approved:true}),err);
+ await assert.rejects(admin.revoke(p),err);
+ await assert.rejects(admin.approve({...p,finalUrl:'https://other.example.org/'}),err);
+ await assert.rejects(admin.approve({...p,rightsReference:'https://example.org/secret'}),err);
+ const record=async x=>(await pool.query('SELECT revoked_at,valid_until FROM source_storage_rights WHERE owner_id=$1 AND canonical_url_sha256=$2 AND raw_content_sha256=$3',[x.userId,sha(x.canonicalUrl),x.rawContentSha256])).rows[0];
+ assert.equal(await record(p),undefined);
+ const approvals=await Promise.all([admin.approve(p),admin.approve(p)]);
+ assert.deepEqual(approvals.map(x=>x.outcome).sort(),['APPROVED','UNCHANGED']);
+ await assert.rejects(admin.approve({...p,validUntil:expiry+1000}),err);
+ await assert.rejects(admin.approve({...p,rightsReference:'admin-fixture:2'}),err);
+ assert.deepEqual(await admin.approve(q),{outcome:'APPROVED'});
+ const first=await svc.capture(await input(a,mine)),second=await svc.capture(await input(b,other));
+ assert.equal((await svc.read(readInput(a,mine,first.snapshotId))).snapshotId,first.snapshotId);
+ // A second parser version with the same source identity must also be removed.
+ await pool.query("INSERT INTO content_snapshots(owner_id,bookmark_id,canonical_url,operation,capture_method,parser_version,raw_content_sha256,captured_at,retention_until,rights_status,rights_basis,rights_reference,coverage,article_text) SELECT owner_id,bookmark_id,canonical_url,operation,capture_method,2,raw_content_sha256,captured_at,retention_until,rights_status,rights_basis,rights_reference,coverage,article_text FROM content_snapshots WHERE id=$1",[first.snapshotId]);
+ const broken={connect:async()=>{
+  const c=await pool.connect();let deleted=false;
+  return {query:async(sql,params)=>{
+   if(sql==='COMMIT'&&deleted)throw Error('fixture before commit');
+   const r=await c.query(sql,params);
+   if(sql.startsWith('DELETE FROM content_snapshots')){assert.equal(r.rowCount,2);deleted=true;}
+   return r;
+  },release:destroy=>c.release(destroy)};
+ }};
+ await assert.rejects(createSourceRightsAdministration({pool:broken,authorizeMutation:auth}).revoke(p),err);
+ assert.equal((await record(p)).revoked_at,null);assert.equal((await rows(mine)).length,2);
+ assert.deepEqual(await admin.revoke(p),{outcome:'REVOKED',deleted:2});
+ const revoked=(await record(p)).revoked_at.getTime();
+ assert.deepEqual(await admin.revoke(p),{outcome:'ALREADY_REVOKED',deleted:0});
+ assert.equal((await record(p)).revoked_at.getTime(),revoked);
+ assert.equal((await rows(mine)).length,0);assert.equal((await rows(other)).length,1);
+ await assert.rejects(admin.approve(p),err);
+ await assert.rejects(svc.read(readInput(a,mine,first.snapshotId)),{message:'snapshot_read_rejected'});
+ await assert.rejects(svc.capture(await input(a,mine)),{message:'snapshot_draft_rejected'});
+ assert.equal((await svc.read(readInput(b,other,second.snapshotId))).snapshotId,second.snapshotId);
+ // Writer has passed preflight, but revocation commits before the write begins.
+ const race=await bookmark(a,'/admin-race'),rp=grant(a,race);
+ await admin.approve(rp);
+ const rights=createDatabaseSourceRights({pool});
+ let signal,release;const ready=new Promise(r=>signal=r),gate=new Promise(r=>release=r);
+ const delayed=writer({storage:async x=>{const result=await rights.snapshotPolicy(x);signal();await gate;return result;},transactionPolicy:rights.transactionRightsPolicy});
+ const pending=delayed(await input(a,race)).then(value=>({value}),error=>({error}));
+ try{
+  await Promise.race([ready,pending.then(()=>{throw Error('preflight failed before gate');})]);
+  assert.deepEqual(await admin.revoke(rp),{outcome:'REVOKED',deleted:0});
+ }finally{release();await pending;}
+ assert.equal((await pending).error?.message,'snapshot_write_rejected');
+ assert.equal((await rows(race)).length,0);
+ // Writer holds the transaction after INSERT. Revocation waits for its account
+ // lock, then deletes the committed row. Observe the DB wait, not a sleep guess.
+ const race2=await bookmark(a,'/admin-race2'),rp2=grant(a,race2);
+ await admin.approve(rp2);
+ let signal2,release2;const ready2=new Promise(r=>signal2=r),gate2=new Promise(r=>release2=r);
+ const heldPool={connect:async()=>{
+  const c=await pool.connect();
+  return {query:async(sql,params)=>{
+   const r=await c.query(sql,params);
+   if(sql.startsWith('INSERT INTO content_snapshots')){signal2((await c.query('SELECT pg_backend_pid() AS pid')).rows[0].pid);await gate2;}
+   return r;
+  },release:destroy=>c.release(destroy)};
+ }};
+ const pendingWrite=writer({db:heldPool,storage:rights.snapshotPolicy,transactionPolicy:rights.transactionRightsPolicy})(await input(a,race2)).then(value=>({value}),error=>({error}));
+ let pendingRevoke;
+ try{
+  const pid=await Promise.race([ready2,pendingWrite.then(()=>{throw Error('write failed before gate');})]);
+  pendingRevoke=admin.revoke(rp2).then(value=>({value}),error=>({error}));
+  let observed=false;const end=Date.now()+1500;
+  while(Date.now()<end){
+   const r=await pool.query("SELECT pid FROM pg_stat_activity WHERE $1::int=ANY(pg_blocking_pids(pid)) AND query='SELECT id FROM auth_users WHERE id=$1 FOR UPDATE'",[pid]);
+   if(r.rowCount){observed=true;break;}await new Promise(r=>setTimeout(r,20));
+  }
+  assert.ok(observed,'revocation did not wait on account lock');
+ }finally{release2();await pendingWrite;if(pendingRevoke)await pendingRevoke;}
+ assert.equal((await pendingWrite).value?.status,'CREATED');
+ assert.deepEqual((await pendingRevoke).value,{outcome:'REVOKED',deleted:1});
+ assert.equal((await rows(race2)).length,0);
+ await assert.rejects(svc.capture(await input(a,race2)),{message:'snapshot_draft_rejected'});
+ console.log('SOURCE-03d2c1 PASS: authorized issuance, immutable rights, atomic revoke/delete, rollback, owner isolation and both write/revoke orderings.');
+}
 async function main(){
  const a=await user('alice'),b=await user('bob'),race=await user('race');
  const ba=await bookmark(a),bb=await bookmark(b),br=await bookmark(race);
@@ -355,6 +450,7 @@ async function main(){
  await checkReader(a,b,ba,bb,first,other);
  await checkLister(a,b,bb,other);
  await checkDatabaseRights(a,b);
+ await checkRightsAdministration(a,b);
  await readRevocationRace(b,bb,other.snapshotId);
  await assert.rejects(lister()({accessToken:b.accessToken,bookmarkId:bb.id}),{message:'snapshot_read_rejected'});
  // Expired rows are never revived. Set the original timestamp back in the disposable fixture.

@@ -70,4 +70,70 @@ function createDatabaseAuthorizedSnapshots({pool,accessTokens,grants,transport,r
   list:createPrivateSnapshotLister({pool,accessTokens,transactionReadPolicy:rights.transactionReadPolicy})
  });
 }
-module.exports={createDatabaseSourceRights,createDatabaseAuthorizedSnapshots};
+// Internal trusted administration only. The injected authorizer MUST verify
+// operator authority and actual rights evidence, not merely caller consent.
+// No request/HTTP binding. Approval and revocation are serialized by owner lock.
+const {ACTIVE_APPROVED_SQL}=require('./auth-eligibility.cjs');
+const MAX_WINDOW=30*86400000;
+class StorageRightsMutationError extends Error{
+ constructor(){super('storage_rights_mutation_rejected');this.name='StorageRightsMutationError';}
+}
+const rejectMutation=()=>{throw new StorageRightsMutationError();};
+const LOCK_RECORD="SELECT rights_basis,rights_reference,final_url_sha256,valid_until,revoked_at FROM source_storage_rights WHERE owner_id=$1 AND canonical_url_sha256=$2 AND raw_content_sha256=$3 FOR UPDATE";
+const ISSUE="WITH stamp AS MATERIALIZED (SELECT date_trunc('milliseconds',clock_timestamp()) AS t) INSERT INTO source_storage_rights(owner_id,canonical_url_sha256,raw_content_sha256,final_url_sha256,rights_basis,rights_reference,issued_at,valid_until) SELECT $1,$2,$3,$4,$5,$6,stamp.t,$7::timestamptz FROM stamp WHERE $7::timestamptz>clock_timestamp() AND $7::timestamptz<=stamp.t+interval '720 hours' ON CONFLICT DO NOTHING";
+const REVOKE="UPDATE source_storage_rights SET revoked_at=clock_timestamp() WHERE owner_id=$1 AND canonical_url_sha256=$2 AND raw_content_sha256=$3 AND revoked_at IS NULL";
+const PURGE="DELETE FROM content_snapshots WHERE owner_id=$1 AND canonical_url=$2 AND raw_content_sha256=$3";
+function createSourceRightsAdministration({pool,authorizeMutation}={}){
+ if(typeof pool?.connect!=='function'||typeof authorizeMutation!=='function')throw TypeError('invalid_storage_rights_administration_configuration');
+ async function mutate(input,action){
+  let client,started=false,committing=false;
+  try{
+   const {userId,canonicalUrl,rawContentSha256}=input??{};
+   if(typeof userId!=='string'||!UUID.test(userId)||typeof rawContentSha256!=='string'||!HASH.test(rawContentSha256)||!safeUrl(canonicalUrl))rejectMutation();
+   const p={action,userId,canonicalUrl,rawContentSha256};
+   if(action==='APPROVE'){
+    const {finalUrl,rightsBasis,rightsReference,validUntil}=input;
+    if(!validFinal({canonicalUrl,finalUrl})||!BASIS.has(rightsBasis)||typeof rightsReference!=='string'||rightsReference.trim()!==rightsReference||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/.test(rightsReference)||!Number.isSafeInteger(validUntil)||validUntil<=Date.now()||validUntil>Date.now()+MAX_WINDOW)rejectMutation();
+    Object.assign(p,{finalUrl,rightsBasis,rightsReference,validUntil});
+   }
+   Object.freeze(p);
+   // Authorizer is server-owned. No caller-supplied approved flag is trusted.
+   if(await authorizeMutation(p)!==true)rejectMutation();
+   const params=[userId,digest(canonicalUrl),rawContentSha256];
+   client=await pool.connect();await client.query('BEGIN');started=true;
+   await client.query("SET LOCAL lock_timeout='2s'");
+   await client.query("SET LOCAL statement_timeout='5s'");
+   if((await client.query('SELECT id FROM auth_users WHERE id=$1 FOR UPDATE',[userId])).rowCount!==1)rejectMutation();
+   let result;
+   if(action==='APPROVE'){
+    if((await client.query('SELECT u.id FROM auth_users u WHERE u.id=$1 AND '+ACTIVE_APPROVED_SQL,[userId])).rowCount!==1)rejectMutation();
+    if(p.validUntil<=Date.now())rejectMutation();
+    const issued=await client.query(ISSUE,[...params,digest(p.finalUrl),p.rightsBasis,p.rightsReference,new Date(p.validUntil).toISOString()]);
+    if(issued.rowCount===1)result={outcome:'APPROVED'};
+    else if(issued.rowCount===0){
+     const q=await client.query(LOCK_RECORD,params),r=q.rows?.[0];
+     if(q.rowCount!==1||r.revoked_at!==null||r.rights_basis!==p.rightsBasis||r.rights_reference!==p.rightsReference||r.final_url_sha256!==digest(p.finalUrl)||new Date(r.valid_until).getTime()!==p.validUntil||p.validUntil<=Date.now())rejectMutation();
+     result={outcome:'UNCHANGED'};
+    }else rejectMutation();
+   }else{
+    // Revocation is allowed even for suspended accounts, but only for existing
+    // rights. Delete every parser version for this exact owner/source/content.
+    const q=await client.query(LOCK_RECORD,params);
+    if(q.rowCount!==1)rejectMutation();
+    const changed=await client.query(REVOKE,params);
+    if(changed.rowCount!==(q.rows[0].revoked_at===null?1:0))rejectMutation();
+    const deleted=await client.query(PURGE,[userId,canonicalUrl,rawContentSha256]);
+    if(!Number.isSafeInteger(deleted.rowCount)||deleted.rowCount<0)rejectMutation();
+    result={outcome:changed.rowCount===1?'REVOKED':'ALREADY_REVOKED',deleted:deleted.rowCount};
+   }
+   committing=true;await client.query('COMMIT');committing=false;started=false;
+   return Object.freeze(result);
+  }catch{
+   if(started){try{await client.query('ROLLBACK');}catch{try{client.release(true);}catch{}client=null;}}
+   if(committing&&client){try{client.release(true);}catch{}client=null;}
+   rejectMutation();
+  }finally{if(client)client.release();}
+ }
+ return Object.freeze({approve:input=>mutate(input,'APPROVE'),revoke:input=>mutate(input,'REVOKE')});
+}
+module.exports={createDatabaseSourceRights,createDatabaseAuthorizedSnapshots,createSourceRightsAdministration,StorageRightsMutationError};
