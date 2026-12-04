@@ -578,3 +578,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04b2b 離線審查 Worker 租約
 
 [原子領取、租約檢查與隔離復原](docs/architecture/source-04b2b-offline-review-leases.md)：預設 NOLOGIN 的專用角色只可領取與拒絕離線審查任務；過期租約不重新派送，隔離復原清除所有任務。尚未開啟外網 Worker。
+
+## SOURCE-04b2c 獨立離線審查 Worker
+
+[專用容器、隔離網路及受限角色](docs/architecture/source-04b2c-isolated-review-worker.md)：opt-in deny-only 模式只供離線任務生命週期驗證，不可用於正式使用者擷取；沒有外網擷取能力。
