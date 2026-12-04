@@ -6,12 +6,14 @@ ALTER TABLE public.source_capture_jobs ADD COLUMN IF NOT EXISTS result_code text
 ALTER TABLE public.source_capture_jobs DROP CONSTRAINT IF EXISTS source_capture_jobs_outcome_check;
 ALTER TABLE public.source_capture_jobs ADD CONSTRAINT source_capture_jobs_outcome_check CHECK(
  attempt_count BETWEEN 0 AND 3
- AND (result_code IS NULL OR result_code IN ('VALIDATED','HTTP_429','HTTP_503','HTTP_PERMANENT'))
+ AND (result_code IS NULL OR result_code IN ('VALIDATED','HTTP_429','HTTP_503','HTTP_PERMANENT','SNAPSHOT_STORED'))
  AND ((status='RETRY_WAIT' AND attempt_count BETWEEN 1 AND 2 AND next_attempt_at IS NOT NULL
        AND isfinite(next_attempt_at) AND next_attempt_at>created_at AND next_attempt_at<expires_at
        AND result_code IS NOT NULL AND result_code IN ('HTTP_429','HTTP_503'))
       OR (status<>'RETRY_WAIT' AND next_attempt_at IS NULL))
  AND (status<>'VALIDATED' OR (attempt_count>=1 AND result_code IS NOT NULL AND result_code='VALIDATED'))
+ AND ((status='CAPTURED' AND attempt_count>=1 AND result_code IS NOT NULL AND result_code='SNAPSHOT_STORED')
+      OR (status<>'CAPTURED' AND result_code IS DISTINCT FROM 'SNAPSHOT_STORED'))
  AND (status<>'FAILED' OR (attempt_count>=1 AND result_code IS NOT NULL AND result_code IN ('HTTP_429','HTTP_503','HTTP_PERMANENT')))
 );
 CREATE OR REPLACE FUNCTION public.finish_source_fetch(
