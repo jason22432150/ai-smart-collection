@@ -65,6 +65,9 @@ jobs:
         run: bash scripts/ci/verify-source-tls.sh
       - name: SOURCE-04b2d3c static egress policy tests
         run: node --test tests/source-egress-policy.test.cjs
+      - name: SOURCE-04b4b bounded snapshot IPC protocol
+        timeout-minutes: 3
+        run: node --test tests/source-egress-snapshot-ipc.test.cjs
       - name: SOURCE-04b2d3c isolated kernel firewall verification
         timeout-minutes: 3
         run: bash scripts/ci/verify-source-egress-firewall.sh

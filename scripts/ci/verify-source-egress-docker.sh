@@ -313,6 +313,67 @@ SQL
  for migration in apps/api/db/030_source_capture_review_lease.sql apps/api/db/034_source_fetch_outcomes.sql apps/api/db/035_source_fetch_snapshot.sql; do db < "$migration"; done
  test "$(db -Atc "SELECT count(*) FROM public.source_capture_jobs WHERE status='CAPTURED'")" = 3
  echo 'SOURCE-04b4a PASS: atomic storage, duplicate, new version and storage-rights denial'
+ # SOURCE-04b4b: actual TLS -> bounded IPC -> restricted DB snapshot.
+ db <<'SQL'
+INSERT INTO public.source_read_evidence(owner_id,canonical_url_sha256,target_url_sha256,operation,basis,evidence_reference,issued_at,valid_until)
+SELECT owner_id,encode(sha256(convert_to(canonical_url,'UTF8')),'hex'),encode(sha256(convert_to(canonical_url,'UTF8')),'hex'),
+ 'REFRESH_SOURCE','LICENSE_PERMITS_TRANSIENT_READ','ci:snapshot-ipc-read',clock_timestamp()-interval '1 minute',clock_timestamp()+interval '10 minutes'
+FROM public.bookmarks WHERE id='e5000000-0000-4000-8000-000000000003';
+SQL
+ for snapshot_case in snapshot-deny snapshot duplicate; do
+  mode=snapshot
+  if [ "$snapshot_case" = snapshot-deny ]; then mode=snapshot-deny; fi
+  if [ "$snapshot_case" = snapshot ]; then
+   db <<'SQL'
+INSERT INTO public.source_storage_rights(owner_id,canonical_url_sha256,raw_content_sha256,final_url_sha256,rights_basis,rights_reference,issued_at,valid_until)
+SELECT owner_id,encode(sha256(convert_to(canonical_url,'UTF8')),'hex'),
+ encode(sha256(convert_to('isolated Docker TLS fixture','UTF8')),'hex'),encode(sha256(convert_to(canonical_url,'UTF8')),'hex'),
+ 'LICENSE_PERMITS_STORAGE','ci:snapshot-ipc-storage',clock_timestamp()-interval '1 minute',clock_timestamp()+interval '10 minutes'
+FROM public.bookmarks WHERE id='e5000000-0000-4000-8000-000000000003';
+SQL
+  fi
+  job="$(db -At <<'SQL'
+INSERT INTO public.source_capture_jobs(owner_id,session_id,bookmark_id,request_id,source_url_sha256,operation,consent,created_at,expires_at)
+SELECT owner_id,'e5000000-0000-4000-8000-000000000002',id,gen_random_uuid(),
+ encode(sha256(convert_to(canonical_url,'UTF8')),'hex'),'REFRESH_SOURCE','EXPLICIT_REFRESH_PERMISSION',
+ clock_timestamp(),clock_timestamp()+interval '4 minutes'
+FROM public.bookmarks WHERE id='e5000000-0000-4000-8000-000000000003' RETURNING id;
+SQL
+)"
+  [[ "$job" =~ ^[0-9a-f-]{36}$ ]]
+  test "$(sudo readlink /proc/$ap/ns/net)" = "$ans"
+  test "$(sudo readlink /proc/$dp/ns/net)" = "$dns"
+  a nft -s list table inet collection_egress > "$d/pre-snapshot.nft"
+  cmp "$d/installed.nft" "$d/pre-snapshot.nft"
+  before="$(docker exec "$peer" cat /tmp/requests)"
+  broker="$(docker create -i --log-driver none --network "container:$database" "${common[@]}" \
+   -e CI_FETCH_DB_PASSWORD --mount "type=bind,src=$PWD/tests/source-egress-postgres-docker.fixture.cjs,dst=/workspace/ci-broker.cjs,readonly" \
+   --entrypoint node "${SOURCE_EGRESS_API_IMAGE:-}" /workspace/ci-broker.cjs "$mode")"
+  egress="$(docker create -i --log-driver none --network "container:$anchor" "${common[@]}" \
+   --mount "type=bind,src=$d/ca.crt,dst=/fixture-ca.crt,readonly" \
+   -e NODE_EXTRA_CA_CERTS=/fixture-ca.crt "$tag" node fixture.cjs snapshot)"
+  node scripts/ci/source-egress-docker-relay.cjs "$broker" "$egress" "$mode" "$database"
+  after="$(docker exec "$peer" cat /tmp/requests)"
+  test "$after" = "$((before+1))"
+  expected='CAPTURED|SNAPSHOT_STORED'
+  count=1
+  if [ "$mode" = snapshot-deny ]; then expected='CANCELLED|'; count=0; fi
+  test "$(db -At -v job="$job" <<'SQL'
+SELECT status||'|'||coalesce(result_code,'') FROM public.source_capture_jobs WHERE id=:'job'::uuid;
+SQL
+)" = "$expected"
+  test "$(db -Atc "SELECT count(*) FROM public.content_snapshots WHERE bookmark_id='e5000000-0000-4000-8000-000000000003'")" = "$count"
+  if [ "$count" = 1 ]; then
+   test "$(db -Atc "SELECT article_text FROM public.content_snapshots WHERE bookmark_id='e5000000-0000-4000-8000-000000000003'")" = 'isolated Docker TLS fixture'
+   version="$(db -Atc "SELECT id||'|'||retention_until::text FROM public.content_snapshots WHERE bookmark_id='e5000000-0000-4000-8000-000000000003'")"
+   if [ "$snapshot_case" = snapshot ]; then first_version="$version"; else test "$version" = "$first_version"; fi
+  fi
+  docker rm "$broker" "$egress" >/dev/null
+  broker=; egress=
+  a nft -s list table inet collection_egress > "$d/post-snapshot.nft"
+  cmp "$d/installed.nft" "$d/post-snapshot.nft"
+ done
+ echo 'SOURCE-04b4b PASS: isolated real TLS, bounded snapshot IPC, denied rights and deduplication'
  db -c 'ALTER ROLE source_fetch_worker NOLOGIN PASSWORD NULL'
  test "$(db -Atc "SELECT rolcanlogin FROM pg_roles WHERE rolname='source_fetch_worker'")" = f
  unset POSTGRES_PASSWORD CI_FETCH_DB_PASSWORD

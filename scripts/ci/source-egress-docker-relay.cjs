@@ -6,9 +6,9 @@ const assert=require('node:assert/strict');
 const [broker,egress,mode,database]=process.argv.slice(2);
 assert.equal(process.env.GITHUB_ACTIONS,'true');
 assert.ok(/^[0-9a-f]{64}$/.test(broker)&&/^[0-9a-f]{64}$/.test(egress)&&broker!==egress);
-assert.ok(['allow','deny','disconnect','idle'].includes(mode));
+assert.ok(['allow','deny','disconnect','idle','snapshot','snapshot-deny'].includes(mode));
 if(database)assert.ok(/^[0-9a-f]{64}$/.test(database)&&database!==broker&&database!==egress);
-else assert.notEqual(mode,'idle');
+else assert.ok(!['idle','snapshot','snapshot-deny'].includes(mode));
 function inspect(id){
  return JSON.parse(execFileSync('docker',['inspect',id],{encoding:'utf8',timeout:5000}))[0];
 }
@@ -46,7 +46,7 @@ async function main(){
   await Promise.race([Promise.all(children.map(c=>c.done)),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('relay_timeout')),25000);})]);
   const states=[inspect(broker).State,inspect(egress).State];
   assert.ok(states.every(s=>s.Status==='exited'&&!s.OOMKilled&&!s.Error));
-  assert.deepEqual(states.map(s=>s.ExitCode),mode==='allow'?[0,0]:mode==='deny'?[3,1]:mode==='idle'?[4,1]:[3,7]);
+  assert.deepEqual(states.map(s=>s.ExitCode),['allow','snapshot'].includes(mode)?[0,0]:['deny','snapshot-deny'].includes(mode)?[3,1]:mode==='idle'?[4,1]:[3,7]);
   console.log('SOURCE-04b2d3f '+mode+' PASS');
  }finally{
   clearTimeout(timer);

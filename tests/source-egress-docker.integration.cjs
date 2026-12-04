@@ -73,11 +73,11 @@ async function probe(filtered){
  await assert.rejects(fetch('https://other.example.org/'),{message:'source_dns_failed'});
  console.log('SOURCE-04b2d3d '+(filtered?'filtered':'baseline')+' PASS');
 }
-async function ipc(){
+async function ipc(snapshotMode=false){
  verifyProcess();
  assert.ok(networkInterfaces()['egress-client']);
- const r=await egressSession({input:process.stdin,output:process.stdout,transport:createPublicWebTransport({resolveHost:policy().resolveHost})});
- assert.deepEqual(r,{outcome:'VALIDATED',networkEnabled:false,persistentStorageAuthorized:false,aiProcessingAuthorized:false});
+ const r=await egressSession({input:process.stdin,output:process.stdout,transport:createPublicWebTransport({resolveHost:policy().resolveHost}),snapshotMode});
+ assert.deepEqual(r,{outcome:snapshotMode?'CAPTURED':'VALIDATED',networkEnabled:false,persistentStorageAuthorized:false,aiProcessingAuthorized:false});
 }
 async function disconnect(){
  verifyProcess();
@@ -88,7 +88,8 @@ async function disconnect(){
  channel.close();
  process.exitCode=7;
 }
-if(mode==='ipc')ipc().catch(()=>{process.exitCode=1;});
+if(mode==='snapshot')ipc(true).catch(()=>{process.exitCode=1;});
+else if(mode==='ipc')ipc().catch(()=>{process.exitCode=1;});
 else if(mode==='disconnect')disconnect().catch(()=>{process.exitCode=1;});
 else if(mode==='rules')process.stdout.write(policy().rules);
 else if(mode==='serve')serve().catch(e=>{console.error(e.message);process.exit(1);});

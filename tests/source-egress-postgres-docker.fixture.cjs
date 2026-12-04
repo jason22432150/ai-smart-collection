@@ -6,7 +6,7 @@ const {networkInterfaces}=require('node:os');
 const {readFileSync}=require('node:fs');
 const {createEgressBroker}=require('./apps/api/dist/source-egress-broker.cjs');
 const mode=process.argv[2];
-assert.ok(['allow','deny','disconnect','idle'].includes(mode));
+assert.ok(['allow','deny','disconnect','idle','snapshot','snapshot-deny'].includes(mode));
 assert.equal(process.getuid(),1000);
 assert.deepEqual(Object.keys(networkInterfaces()),['lo']);
 const status=readFileSync('/proc/self/status','utf8');
@@ -21,8 +21,8 @@ async function main(){
  assert.deepEqual(r,{who:'source_fetch_worker',login:'source_fetch_worker',address:'127.0.0.1',rolsuper:false,rolcreatedb:false,rolcreaterole:false,rolinherit:false,rolreplication:false,rolbypassrls:false});
  for(const sql of ['SELECT * FROM public.auth_users','SELECT * FROM public.source_capture_jobs','SELECT * FROM public.source_read_evidence','SELECT * FROM public.bookmarks','SET ROLE smart_collection','SELECT * FROM public.claim_source_review()'])
   await assert.rejects(pool.query(sql),e=>e.code==='42501');
- const result=await createEgressBroker({pool}).run({input:process.stdin,output:process.stdout});
- assert.deepEqual(result,{outcome:mode==='allow'?'VALIDATED':mode==='idle'?'IDLE':'REJECTED',networkEnabled:false,persistentStorageAuthorized:false,aiProcessingAuthorized:false});
- process.exitCode=mode==='allow'?0:mode==='idle'?4:3;
+ const result=await createEgressBroker({pool,snapshotMode:mode.startsWith('snapshot')}).run({input:process.stdin,output:process.stdout});
+ assert.deepEqual(result,{outcome:mode==='snapshot'?'CAPTURED':mode==='allow'?'VALIDATED':mode==='idle'?'IDLE':'REJECTED',networkEnabled:false,persistentStorageAuthorized:false,aiProcessingAuthorized:false});
+ process.exitCode=['allow','snapshot'].includes(mode)?0:mode==='idle'?4:3;
 }
 main().catch(()=>{process.exitCode=1;}).finally(()=>pool.end().catch(()=>{process.exitCode=1;}));
