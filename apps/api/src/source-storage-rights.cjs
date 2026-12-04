@@ -49,11 +49,11 @@ function createDatabaseSourceRights({pool}={}){
   return r&&matches(r,p)&&r.finalHash===digest(p.finalUrl)?approved(r):null;
  }
  async function transactionReadPolicy(client,p){
-  if(typeof client?.query!=='function'||!key(p))return denied;
+  if(typeof client?.query!=='function'||!key(p)||typeof p.finalUrlSha256!=='string'||!HASH.test(p.finalUrlSha256))return denied;
   const retention=stamp(p.retentionUntil);
   if(!Number.isFinite(retention)||retention<=Date.now()||retention<=stamp(p.capturedAt))return denied;
   const r=await lookup(client,p,true);
-  if(!r||!matches(r,p)||retention>r.until)return denied;
+  if(!r||!matches(r,p)||r.finalHash!==p.finalUrlSha256||retention>r.until)return denied;
   return Object.freeze({status:'READ_APPROVED',basis:r.basis,reference:r.reference,expiresAt:Math.min(retention,r.until)});
  }
  return Object.freeze({snapshotPolicy,transactionRightsPolicy,transactionReadPolicy});

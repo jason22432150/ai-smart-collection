@@ -267,13 +267,14 @@ async function checkDatabaseRights(a,b){
  assert.equal(r.status,'CREATED');
  const saved=(await rows(mine))[0];
  assert.equal(saved.rights_reference,'db-license:1');assert.equal(saved.retention_until.getTime(),expiry);
+ assert.equal(saved.final_url_sha256,sha(mine.url));
  assert.equal((await svc.read(own)).articleText,'測試本文');
  assert.deepEqual((await svc.list(base)).data.map(v=>v.snapshotId),[r.snapshotId]);
  await assert.rejects(svc.read(readInput(b,mine,r.snapshotId)),{message:'snapshot_read_rejected'});
  assert.equal((await svc.capture(await input(a,mine))).status,'UNCHANGED');
  await assert.rejects(make(Buffer.from('<article>changed</article>')).capture(await input(a,mine)),{message:'snapshot_draft_rejected'});
  await assert.rejects(make(body,mine.url+'/redirect').capture(await input(a,mine)),{message:'snapshot_draft_rejected'});
- const probe={userId:a.userId,canonicalUrl:mine.url,finalUrl:mine.url,rawContentSha256:hash,capturedAt:new Date().toISOString(),rightsBasis:'LICENSE_PERMITS_STORAGE',rightsReference:'wrong'};
+ const probe={userId:a.userId,canonicalUrl:mine.url,finalUrl:mine.url,finalUrlSha256:sha(mine.url),rawContentSha256:hash,capturedAt:new Date().toISOString(),rightsBasis:'LICENSE_PERMITS_STORAGE',rightsReference:'wrong'};
  const tx=await pool.connect();
  try{
   await tx.query('BEGIN');
@@ -287,6 +288,29 @@ async function checkDatabaseRights(a,b){
  const old=await writer()(await input(a,orphan));
  await assert.rejects(svc.read(readInput(a,orphan,old.snapshotId)),{message:'snapshot_read_rejected'});
  assert.deepEqual((await svc.list({accessToken:a.accessToken,bookmarkId:orphan.id})).data,[]);
+ // Independent capture provenance must match the authoritative final URL.
+ const redirect=await bookmark(a,'/provenance-redirect'),final=redirect.url+'/final';
+ await add(a,redirect,{final});
+ const redirected=await make(body,final).capture(await input(a,redirect));
+ assert.equal((await rows(redirect))[0].final_url_sha256,sha(final));
+ assert.equal((await svc.read(readInput(a,redirect,redirected.snapshotId))).snapshotId,redirected.snapshotId);
+ assert.equal((await svc.list({accessToken:a.accessToken,bookmarkId:redirect.id})).data.length,1);
+ await assert.rejects(svc.capture(await input(a,redirect)),{message:'snapshot_draft_rejected'});
+ assert.equal((await make(body,final).capture(await input(a,redirect))).status,'UNCHANGED');
+ const legacy=await bookmark(a,'/provenance-legacy');await add(a,legacy);
+ const legacyRows=await pool.query("INSERT INTO content_snapshots(owner_id,bookmark_id,canonical_url,operation,capture_method,parser_version,raw_content_sha256,captured_at,retention_until,rights_status,rights_basis,rights_reference,coverage,article_text,final_url_sha256) VALUES($1,$2,$3,'INITIAL_CAPTURE','PLAIN_TEXT',1,$4,clock_timestamp(),$5,'STORAGE_APPROVED','LICENSE_PERMITS_STORAGE','db-license:1','PARTIAL','legacy',NULL),($1,$2,$3,'INITIAL_CAPTURE','PLAIN_TEXT',2,$4,clock_timestamp(),$5,'STORAGE_APPROVED','LICENSE_PERMITS_STORAGE','db-license:1','PARTIAL','wrong redirect',$6) RETURNING id,final_url_sha256",[a.userId,legacy.id,legacy.url,hash,new Date(expiry),sha(legacy.url+'/wrong')]);
+ for(const row of legacyRows.rows){
+  await assert.rejects(svc.read(readInput(a,legacy,row.id)),{message:'snapshot_read_rejected'});
+  await assert.rejects(svc.list({accessToken:a.accessToken,bookmarkId:legacy.id,after:row.id}),{message:'snapshot_read_rejected'});
+  await assert.rejects(pool.query('UPDATE content_snapshots SET final_url_sha256=$2 WHERE id=$1',[row.id,sha(legacy.url)]),{code:'23514'});
+ }
+ assert.deepEqual((await svc.list({accessToken:a.accessToken,bookmarkId:legacy.id})).data,[]);
+ // An existing NULL provenance duplicate cannot be silently upgraded or reused.
+ await assert.rejects(svc.capture(await input(a,legacy)),{message:'snapshot_write_rejected'});
+ assert.equal((await rows(legacy)).length,2);
+ assert.equal((await rows(legacy)).filter(x=>x.final_url_sha256===null).length,1);
+ await assert.rejects(pool.query('UPDATE content_snapshots SET final_url_sha256=NULL WHERE id=$1',[redirected.snapshotId]),{code:'23514'});
+ console.log('SOURCE-03d2c2 PASS: redirect digest binding, immutable provenance, legacy and mismatched digest denial, cursor isolation and duplicate rejection.');
  // Commit a rights revocation while a real reader waits on the rights row.
  const held=await pool.connect();let pending;
  try{
