@@ -1,14 +1,15 @@
 'use strict';
 // Disposable Compose CI only; the network transport and rights policy are fixtures.
 const assert=require('node:assert/strict');
-const {randomBytes,generateKeyPairSync,createHash}=require('node:crypto');
+const {randomBytes,randomUUID,generateKeyPairSync,createHash}=require('node:crypto');
 const {Pool}=require('pg');
 const {registerEmailAccount}=require('./apps/api/dist/auth-email-password.cjs');
 const {issueEmailVerificationToken,activateEmailAccount}=require('./apps/api/dist/auth-email-verification.cjs');
-const {approveAccount}=require('./apps/api/dist/auth-admission.cjs');
+const {approveAccount,suspendAccount}=require('./apps/api/dist/auth-admission.cjs');
 const {createAccessTokenService}=require('./apps/api/dist/auth-access-token.cjs');
 const {createCaptureGrantService}=require(process.env.SOURCE_TEST_DIR+'/source-capture-grant.cjs');
 const {createWebArticleSnapshotWriter}=require(process.env.SOURCE_TEST_DIR+'/source-web-capture.cjs');
+const {createPrivateSnapshotReader}=require(process.env.SOURCE_TEST_DIR+'/source-snapshot-reader.cjs');
 if(process.env.SOURCE_TEST_DISPOSABLE!=='1')throw Error('disposable CI only');
 const pool=new Pool({connectionString:process.env.DATABASE_URL,max:10,statement_timeout:15000,lock_timeout:8000});
 const prefix='snap_'+randomBytes(5).toString('hex'),ids=[],password='violet comet orchard 47';
@@ -64,6 +65,71 @@ async function revocationRace(s,b){
   assert.equal(result.error?.message,'snapshot_write_rejected');assert.equal((await rows(b)).length,0);
  }finally{try{await held.query('ROLLBACK');}finally{held.release();}if(pending)await pending;}
 }
+const readPolicy=async(c,p)=>({status:'READ_APPROVED',basis:p.rightsBasis,reference:p.rightsReference,expiresAt:expiry});
+const reader=(transactionReadPolicy=readPolicy)=>createPrivateSnapshotReader({pool,accessTokens:tokens,transactionReadPolicy});
+const readInput=(s,b,id)=>({accessToken:s.accessToken,bookmarkId:b.id,snapshotId:id});
+async function readRevocationRace(s,b,id){
+ const held=await pool.connect();let pending;
+ try{
+  await held.query('BEGIN');
+  await held.query('SELECT id FROM auth_users WHERE id=$1 FOR UPDATE',[s.userId]);
+  const pid=(await held.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+  pending=reader()(readInput(s,b,id)).then(value=>({value}),error=>({error}));
+  let observed=false;const end=Date.now()+1500;
+  while(Date.now()<end){
+   const q=await pool.query("SELECT pid FROM pg_stat_activity WHERE $1::int=ANY(pg_blocking_pids(pid)) AND query='SELECT id FROM auth_users WHERE id=$1 FOR UPDATE'",[pid]);
+   if(q.rowCount){observed=true;break;}await new Promise(r=>setTimeout(r,20));
+  }
+  assert.ok(observed,'snapshot reader lock waiter not observed');
+  await held.query('UPDATE auth_sessions SET revoked_at=clock_timestamp() WHERE id=$1',[s.sessionId]);
+  await held.query('COMMIT');
+  const result=await pending;assert.equal(result.error?.message,'snapshot_read_rejected');assert.equal(result.value,undefined);
+ }finally{try{await held.query('ROLLBACK');}finally{held.release();}if(pending)await pending;}
+}
+async function checkReader(a,b,ba,bb,first,other){
+ assert.throws(()=>createPrivateSnapshotReader({pool,accessTokens:tokens}),{message:'invalid_snapshot_reader_configuration'});
+ const own=readInput(a,ba,first.id);
+ let policyCalls=0;
+ const read=reader(async(c,p)=>{
+  policyCalls++;assert.equal(typeof c.query,'function');
+  assert.equal(p.userId,a.userId);assert.equal(p.sessionId,a.sessionId);assert.equal(p.snapshotId,first.id);
+  assert.equal(p.rawContentSha256,hash);assert.equal(p.canonicalUrl,ba.url);
+  assert.equal(Object.hasOwn(p,'articleText'),false);
+  return readPolicy(c,p);
+ });
+ const d=await read({...own,ownerId:b.userId,sharingAuthorized:true});
+ assert.equal(d.snapshotId,first.id);assert.equal(d.bookmarkId,ba.id);assert.equal(d.articleText,'測試本文');
+ assert.equal(d.metadata.title,'測試標題');assert.equal(d.accessScope,'PRIVATE');assert.equal(d.coverage,'PARTIAL');
+ assert.equal(d.contentTrust,'UNTRUSTED_SOURCE');assert.equal(d.aiProcessingAuthorized,false);assert.equal(d.sharingAuthorized,false);
+ assert.equal(Object.isFrozen(d),true);assert.equal(Object.isFrozen(d.metadata),true);
+ for(const key of ['rightsReference','rightsBasis','sessionId','accessToken','ownerId','canonicalUrl'])assert.equal(Object.hasOwn(d,key),false);
+ for(const i of [readInput(b,ba,first.id),readInput(a,bb,other.snapshotId),readInput(a,ba,other.snapshotId),
+  readInput(a,ba,randomUUID()),{...own,snapshotId:'invalid'},{...own,accessToken:'invalid'}]){
+  await assert.rejects(read(i),{message:'snapshot_read_rejected'});
+ }
+ assert.equal(policyCalls,1);
+ for(const policy of [async()=>true,async()=>null,async()=>{throw Error('private rights details');},
+  async(c,p)=>({...await readPolicy(c,p),status:'STORAGE_APPROVED'}),
+  async(c,p)=>({...await readPolicy(c,p),reference:'other'}),
+  async(c,p)=>({...await readPolicy(c,p),expiresAt:Date.now()-1})]){
+  await assert.rejects(reader(policy)(own),{message:'snapshot_read_rejected'});
+ }
+ // The row is eligible before policy evaluation but becomes expired inside the
+ // transaction; final read must reject and rollback the injected mutation.
+ await assert.rejects(reader(async(c,p)=>{
+  await c.query("UPDATE content_snapshots SET captured_at=clock_timestamp()-interval '2 days',retention_until=clock_timestamp()-interval '1 day' WHERE id=$1",[p.snapshotId]);
+  return readPolicy(c,p);
+ })(own),{message:'snapshot_read_rejected'});
+ assert.equal((await rows(ba))[0].retention_until.getTime(),expiry);
+ const temp=await bookmark(a,'/reader-deleted');
+ const tmp=await writer()(await input(a,temp));
+ await pool.query('DELETE FROM bookmarks WHERE id=$1 AND owner_id=$2',[temp.id,a.userId]);
+ await assert.rejects(reader()(readInput(a,temp,tmp.snapshotId)),{message:'snapshot_read_rejected'});
+ const blocked=await user('readblocked'),blockBookmark=await bookmark(blocked);
+ const blockSnap=await writer()(await input(blocked,blockBookmark));
+ await suspendAccount(pool,blocked.userId);
+ await assert.rejects(reader()(readInput(blocked,blockBookmark,blockSnap.snapshotId)),{message:'snapshot_read_rejected'});
+}
 async function main(){
  const a=await user('alice'),b=await user('bob'),race=await user('race');
  const ba=await bookmark(a),bb=await bookmark(b),br=await bookmark(race);
@@ -103,11 +169,15 @@ async function main(){
  await assert.rejects(writer({db})(await input(a,failed)),{message:'snapshot_write_rejected'});
  assert.equal((await rows(failed)).length,0);
  await revocationRace(race,br);
+ await checkReader(a,b,ba,bb,first,other);
+ await readRevocationRace(b,bb,other.snapshotId);
  // Expired rows are never revived. Set the original timestamp back in the disposable fixture.
  await pool.query("UPDATE content_snapshots SET captured_at=clock_timestamp()-interval '2 days',retention_until=clock_timestamp()-interval '1 day' WHERE id=$1",[first.id]);
  await assert.rejects(capture(await input(a,ba)),{message:'snapshot_write_rejected'});
  assert.equal((await rows(ba)).length,1);assert.ok((await rows(ba))[0].retention_until.getTime()<Date.now());
  assert.equal((await rows(bb))[0].id,other.snapshotId);
+ await assert.rejects(reader()(readInput(a,ba,first.id)),{message:'snapshot_read_rejected'});
+ console.log('SOURCE-03c1 PASS: private read ACL, explicit rights, expiry, deleted bookmark, suspension and locked session revocation.');
  console.log('SOURCE-03b3 PASS: real PostgreSQL writes, concurrent dedupe, private scope, expiry, policy rejection, post-insert rollback and locked session revocation.');
 }
 (async()=>{try{await main();}catch(e){console.error('SOURCE-03b3 FAIL:',e.name,e.message);process.exitCode=1;}finally{
