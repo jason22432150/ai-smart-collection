@@ -9,4 +9,4 @@ if [[ ! -f "$env_file" ]]; then
   exit 2
 fi
 export PRIVATE_ENV_FILE="$env_file"
-exec docker compose --project-name ai-smart-collection-private --env-file "$env_file" -f infra/compose.private.yaml --profile auth-operator run --rm --no-deps -T auth-operator "$@"
+exec docker compose --project-name ai-smart-collection-private --env-file "$env_file" -f infra/compose.private.yaml --profile auth-operator run --rm --no-deps --build -T auth-operator "$@"
