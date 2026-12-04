@@ -9,10 +9,12 @@ function fixture(){
 }
 test('generated secrets differ and placeholders prevent launch',()=>{
  const a=parsePrivateEnv(generateTemplate()),b=parsePrivateEnv(generateTemplate());
- for(const k of ['PRIVATE_POSTGRES_PASSWORD','PRIVATE_REDIS_PASSWORD','AUTH_PRIVATE_KEY_B64','AUTH_PRIVATE_RATE_SECRET_B64','AUTH_PRIVATE_MAIL_KEY_B64'])assert.notEqual(a[k],b[k]);
+ for(const k of ['PRIVATE_POSTGRES_PASSWORD','PRIVATE_API_DB_PASSWORD','PRIVATE_REDIS_PASSWORD','AUTH_PRIVATE_KEY_B64','AUTH_PRIVATE_RATE_SECRET_B64','AUTH_PRIVATE_MAIL_KEY_B64'])assert.notEqual(a[k],b[k]);
  assert.throws(()=>validateLaunchEnv(a));
  const env=parsePrivateEnv(fixture());
  assert.equal(env.AUTH_PRIVATE_SMTP_PASSWORD,'fixture-password!%');
+ assert.notEqual(env.PRIVATE_POSTGRES_PASSWORD,env.PRIVATE_API_DB_PASSWORD);
+ assert.throws(()=>validateLaunchEnv({...env,PRIVATE_API_DB_PASSWORD:env.PRIVATE_POSTGRES_PASSWORD}),/database_separation/);
  assert.deepEqual(validateLaunchEnv(env),{configurationValid:true,bind:'127.0.0.1',googleConfigured:false,apiOrigin:'https://api.collection-demo.net',webOrigin:'https://collection.collection-demo.net'});
 });
 test('dotenv rejects unknown overrides, duplicates and substitution',()=>{
