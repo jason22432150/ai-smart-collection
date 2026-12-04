@@ -265,6 +265,54 @@ SQL
  test "$(db -Atc 'SELECT count(*) FROM public.content_snapshots')" = 0
  test "$(db -Atc "SELECT count(*) FROM public.source_capture_jobs WHERE status IN ('RETRY_WAIT','FETCH_LEASE')")" = 0
  echo 'SOURCE-04b3 PASS: real retry limits, terminal outcomes and revocation of scheduled retry'
+ # SOURCE-04b4a: exact content storage rights and atomic job completion.
+ db <<'SQL'
+INSERT INTO public.bookmarks(id,owner_id,canonical_url,original_url)
+VALUES('e6000000-0000-4000-8000-000000000003','e5000000-0000-4000-8000-000000000001',
+ 'https://article.example.org/snapshot-fixture','https://article.example.org/snapshot-fixture');
+INSERT INTO public.source_read_evidence(owner_id,canonical_url_sha256,target_url_sha256,operation,basis,evidence_reference,issued_at,valid_until)
+SELECT b.owner_id,encode(sha256(convert_to(b.canonical_url,'UTF8')),'hex'),encode(sha256(convert_to(b.canonical_url,'UTF8')),'hex'),
+ v.op,'LICENSE_PERMITS_TRANSIENT_READ','ci:snapshot-read',clock_timestamp()-interval '1 minute',clock_timestamp()+interval '10 minutes'
+FROM public.bookmarks b CROSS JOIN (VALUES('INITIAL_CAPTURE'),('REFRESH_SOURCE')) v(op)
+WHERE b.id='e6000000-0000-4000-8000-000000000003';
+INSERT INTO public.source_storage_rights(owner_id,canonical_url_sha256,raw_content_sha256,final_url_sha256,rights_basis,rights_reference,issued_at,valid_until,revoked_at)
+SELECT b.owner_id,encode(sha256(convert_to(b.canonical_url,'UTF8')),'hex'),encode(sha256(convert_to(v.content,'UTF8')),'hex'),
+ encode(sha256(convert_to(b.canonical_url,'UTF8')),'hex'),'LICENSE_PERMITS_STORAGE','ci:snapshot-storage',
+ clock_timestamp()-interval '1 minute',clock_timestamp()+interval '10 minutes',
+ CASE WHEN v.content='fixture revoked' THEN clock_timestamp() END
+FROM public.bookmarks b CROSS JOIN (VALUES('fixture version one'),('fixture version two'),('fixture revoked')) v(content)
+WHERE b.id='e6000000-0000-4000-8000-000000000003';
+SQL
+ for mode in created duplicate new-version missing revoked; do
+  operation=REFRESH_SOURCE; consent=EXPLICIT_REFRESH_PERMISSION
+  if [ "$mode" = created ]; then operation=INITIAL_CAPTURE; consent=INITIAL_CAPTURE_PERMISSION; fi
+  job="$(db -At -v operation="$operation" -v consent="$consent" <<'SQL'
+INSERT INTO public.source_capture_jobs(owner_id,session_id,bookmark_id,request_id,source_url_sha256,operation,consent,created_at,expires_at)
+SELECT owner_id,'e5000000-0000-4000-8000-000000000002',id,gen_random_uuid(),
+ encode(sha256(convert_to(canonical_url,'UTF8')),'hex'),:'operation',:'consent',clock_timestamp(),clock_timestamp()+interval '4 minutes'
+FROM public.bookmarks WHERE id='e6000000-0000-4000-8000-000000000003' RETURNING id;
+SQL
+)"
+  [[ "$job" =~ ^[0-9a-f-]{36}$ ]]
+  docker run --rm --network "container:$database" "${common[@]}" --log-driver none \
+   -e CI_FETCH_DB_PASSWORD --mount "type=bind,src=$PWD/tests/source-fetch-snapshot.integration.cjs,dst=/workspace/ci-snapshot.cjs,readonly" \
+   --entrypoint node "${SOURCE_EGRESS_API_IMAGE:-}" /workspace/ci-snapshot.cjs "$mode"
+  expected='CAPTURED|SNAPSHOT_STORED|true|true'
+  if [ "$mode" = missing ] || [ "$mode" = revoked ]; then expected='CANCELLED||true|true'; fi
+  test "$(db -At -v job="$job" <<'SQL'
+SELECT status||'|'||coalesce(result_code,'')||'|'||(lease_id IS NULL)::text||'|'||(lease_until IS NULL)::text
+FROM public.source_capture_jobs WHERE id=:'job'::uuid;
+SQL
+)" = "$expected"
+  count=2
+  if [ "$mode" = created ] || [ "$mode" = duplicate ]; then count=1; fi
+  test "$(db -Atc 'SELECT count(*) FROM public.content_snapshots')" = "$count"
+ done
+ test "$(db -Atc "SELECT count(*) FROM public.content_snapshots WHERE article_text IN ('fixture version one','fixture version two') AND access_scope='PRIVATE' AND content_trust='UNTRUSTED_SOURCE' AND final_url_sha256 IS NOT NULL")" = 2
+ # Check replay with terminal captured rows present.
+ for migration in apps/api/db/030_source_capture_review_lease.sql apps/api/db/034_source_fetch_outcomes.sql apps/api/db/035_source_fetch_snapshot.sql; do db < "$migration"; done
+ test "$(db -Atc "SELECT count(*) FROM public.source_capture_jobs WHERE status='CAPTURED'")" = 3
+ echo 'SOURCE-04b4a PASS: atomic storage, duplicate, new version and storage-rights denial'
  db -c 'ALTER ROLE source_fetch_worker NOLOGIN PASSWORD NULL'
  test "$(db -Atc "SELECT rolcanlogin FROM pg_roles WHERE rolname='source_fetch_worker'")" = f
  unset POSTGRES_PASSWORD CI_FETCH_DB_PASSWORD
