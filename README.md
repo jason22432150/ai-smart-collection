@@ -506,3 +506,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-03b3 PostgreSQL 快照寫入整合驗證
 
 [真實資料庫、併發去重與 Session 撤銷競態](docs/architecture/source-03b3-postgresql-integration.md)：僅在 disposable CI 執行，保留正式 Writer 停用。
+
+## SOURCE-03c1 私人快照單筆讀取
+
+[即時 Session、owner ACL、獨立讀取權利與過期拒讀](docs/architecture/source-03c1-snapshot-reader.md)：內部 Reader 與 disposable PostgreSQL 整合測試；不啟用 HTTP、分享或 AI。
