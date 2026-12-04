@@ -60,6 +60,8 @@ RUN npm run build --workspace @smart-collection/api \
  && cp apps/api/src/source-read-evidence-admin.cjs apps/api/dist/source-read-evidence-admin.cjs \
  && cp apps/api/src/source-fetch-lease.cjs apps/api/dist/source-fetch-lease.cjs \
  && cp apps/api/src/source-egress-validation.cjs apps/api/dist/source-egress-validation.cjs \
+ && cp apps/api/src/source-egress-ipc.cjs apps/api/dist/source-egress-ipc.cjs \
+ && cp apps/api/src/source-egress-broker.cjs apps/api/dist/source-egress-broker.cjs \
  && cp apps/api/src/source-capture-grant.cjs apps/api/dist/source-capture-grant.cjs \
  && cp apps/api/src/source-resolver.cjs apps/api/dist/source-resolver.cjs \
  && cp apps/api/src/source-https.cjs apps/api/dist/source-https.cjs \
