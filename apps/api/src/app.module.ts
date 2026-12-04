@@ -6,8 +6,9 @@ import { AuthContext } from './auth-context';
 import { AuthRuntime } from './auth-runtime';
 import { AuthController, MeController } from './auth.controller';
 import { DbService } from './db.service';
+import { SourceRuntime } from './source-runtime';
 @Module({
  controllers:[HealthController,BookmarksController,AuthController,MeController],
- providers:[DbService,AuthRuntime,AuthContext,{provide:APP_GUARD,useExisting:AuthContext}],
+ providers:[DbService,AuthRuntime,SourceRuntime,AuthContext,{provide:APP_GUARD,useExisting:AuthContext}],
 })
 export class AppModule {}
