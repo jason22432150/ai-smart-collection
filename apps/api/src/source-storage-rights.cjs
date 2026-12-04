@@ -82,7 +82,6 @@ const rejectMutation=()=>{throw new StorageRightsMutationError();};
 const LOCK_RECORD="SELECT rights_basis,rights_reference,final_url_sha256,valid_until,revoked_at FROM source_storage_rights WHERE owner_id=$1 AND canonical_url_sha256=$2 AND raw_content_sha256=$3 FOR UPDATE";
 const ISSUE="WITH stamp AS MATERIALIZED (SELECT date_trunc('milliseconds',clock_timestamp()) AS t) INSERT INTO source_storage_rights(owner_id,canonical_url_sha256,raw_content_sha256,final_url_sha256,rights_basis,rights_reference,issued_at,valid_until) SELECT $1,$2,$3,$4,$5,$6,stamp.t,$7::timestamptz FROM stamp WHERE $7::timestamptz>clock_timestamp() AND $7::timestamptz<=stamp.t+interval '720 hours' ON CONFLICT DO NOTHING";
 const REVOKE="UPDATE source_storage_rights SET revoked_at=clock_timestamp() WHERE owner_id=$1 AND canonical_url_sha256=$2 AND raw_content_sha256=$3 AND revoked_at IS NULL";
-const PURGE="DELETE FROM content_snapshots WHERE owner_id=$1 AND canonical_url=$2 AND raw_content_sha256=$3";
 function createSourceRightsAdministration({pool,authorizeMutation}={}){
  if(typeof pool?.connect!=='function'||typeof authorizeMutation!=='function')throw TypeError('invalid_storage_rights_administration_configuration');
  async function mutate(input,action){
@@ -117,14 +116,13 @@ function createSourceRightsAdministration({pool,authorizeMutation}={}){
     }else rejectMutation();
    }else{
     // Revocation is allowed even for suspended accounts, but only for existing
-    // rights. Delete every parser version for this exact owner/source/content.
+    // rights. Commit the tombstone independently of physical cleanup. The
+    // durable rights policy immediately denies access; maintenance retries purge.
     const q=await client.query(LOCK_RECORD,params);
     if(q.rowCount!==1)rejectMutation();
     const changed=await client.query(REVOKE,params);
     if(changed.rowCount!==(q.rows[0].revoked_at===null?1:0))rejectMutation();
-    const deleted=await client.query(PURGE,[userId,canonicalUrl,rawContentSha256]);
-    if(!Number.isSafeInteger(deleted.rowCount)||deleted.rowCount<0)rejectMutation();
-    result={outcome:changed.rowCount===1?'REVOKED':'ALREADY_REVOKED',deleted:deleted.rowCount};
+    result={outcome:changed.rowCount===1?'REVOKED':'ALREADY_REVOKED',cleanupRequired:true};
    }
    committing=true;await client.query('COMMIT');committing=false;started=false;
    return Object.freeze(result);
