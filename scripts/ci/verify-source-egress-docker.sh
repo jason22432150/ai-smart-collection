@@ -213,7 +213,7 @@ SQL
   cmp "$d/installed.nft" "$d/post-db-ipc.nft"
  done
  # SOURCE-04b3: real DB outcome state and bounded retry, synthetic HTTP only.
- for mode in retry success permanent schedule; do
+ for mode in retry success permanent retry-after schedule; do
   job="$(db -At <<'SQL'
 INSERT INTO public.source_capture_jobs(owner_id,session_id,bookmark_id,request_id,source_url_sha256,operation,consent,created_at,expires_at)
 SELECT owner_id,'e5000000-0000-4000-8000-000000000002',id,gen_random_uuid(),
@@ -229,7 +229,7 @@ SQL
   expected='FAILED|3|HTTP_503|true|true|true'
   case "$mode" in
    success) expected='VALIDATED|1|VALIDATED|true|true|true';;
-   permanent) expected='FAILED|1|HTTP_PERMANENT|true|true|true';;
+   permanent|retry-after) expected='FAILED|1|HTTP_PERMANENT|true|true|true';;
    schedule) expected='RETRY_WAIT|1|HTTP_429|true|true|false';;
   esac
   test "$(db -At -v job="$job" <<'SQL'
