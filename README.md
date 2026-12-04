@@ -630,3 +630,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04b4a 文章快照與版本保存交易
 
 [原子化快照、精確保存權與版本去重](docs/architecture/source-04b4a-snapshot-transaction.md)：受限角色的租約保存交易，尚未開放跨容器正文傳輸或正式文章擷取。
+
+## SOURCE-04b4b 跨容器文章快照傳輸
+
+[有界 IPC、內容指紋與保存交易](docs/architecture/source-04b4b-snapshot-ipc.md)：隔離 TLS 容器至受限 PostgreSQL Broker 的選用快照模式，尚未啟用正式擷取服務。
