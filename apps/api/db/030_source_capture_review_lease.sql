@@ -4,7 +4,7 @@ BEGIN;
 ALTER TABLE public.source_capture_jobs ADD COLUMN IF NOT EXISTS lease_id uuid;
 ALTER TABLE public.source_capture_jobs ADD COLUMN IF NOT EXISTS lease_until timestamptz;
 ALTER TABLE public.source_capture_jobs DROP CONSTRAINT IF EXISTS source_capture_jobs_status_check;
-ALTER TABLE public.source_capture_jobs ADD CONSTRAINT source_capture_jobs_status_check CHECK(status IN ('AWAITING_POLICY','POLICY_REVIEW','FETCH_LEASE','POLICY_DENIED','CANCELLED'));
+ALTER TABLE public.source_capture_jobs ADD CONSTRAINT source_capture_jobs_status_check CHECK(status IN ('AWAITING_POLICY','POLICY_REVIEW','FETCH_LEASE','POLICY_DENIED','CANCELLED','RETRY_WAIT','VALIDATED','FAILED'));
 ALTER TABLE public.source_capture_jobs DROP CONSTRAINT IF EXISTS source_capture_jobs_lease_check;
 ALTER TABLE public.source_capture_jobs ADD CONSTRAINT source_capture_jobs_lease_check CHECK(
  (status IN ('POLICY_REVIEW','FETCH_LEASE') AND lease_id IS NOT NULL AND lease_until IS NOT NULL AND isfinite(lease_until)
