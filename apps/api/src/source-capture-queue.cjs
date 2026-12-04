@@ -33,7 +33,7 @@ function createSourceCaptureQueue({pool,accessTokens}={}){
    const hash=createHash('sha256').update(url,'utf8').digest('hex');
    const result=await client.query('SELECT * FROM public.enqueue_source_capture_job($1,$2,$3,$4,$5,$6,$7,$8)',[actor.userId,actor.sessionId,bookmarkId,requestId,hash,operation,consent,new Date(actor.expiresAt*1000).toISOString()]);
    const r=result.rows?.[0],expiresAt=new Date(r?.expires_at).getTime();
-   if(result.rowCount!==1||!validId(r?.job_id)||r.status!=='AWAITING_POLICY'||typeof r.created!=='boolean'||
+   if(result.rowCount!==1||!validId(r?.job_id)||!['AWAITING_POLICY','POLICY_REVIEW','POLICY_DENIED','CANCELLED'].includes(r.status)||typeof r.created!=='boolean'||
      !Number.isFinite(expiresAt)||expiresAt<=Date.now()||actor.expiresAt*1000<=Date.now())reject();
    committing=true;await client.query('COMMIT');committing=false;started=false;
    return Object.freeze({jobId:r.job_id,status:r.status,expiresAt:new Date(expiresAt).toISOString(),created:r.created,networkEnabled:false});
