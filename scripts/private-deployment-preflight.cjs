@@ -4,6 +4,8 @@ const {timingSafeEqual}=require('node:crypto');
 // Host configuration contains both privileged and API credentials; only project
 // explicitly allowed fields into the same contract used by the API.
 function preflightCompose(env){
+ if(env.NODE_ENV!=='production'||env.AUTH_MODE!=='private'||env.ALLOW_DEMO_AUTH!=='false')throw Error('invalid_private_mode');
+ if(Object.keys(env).some(k=>k.startsWith('AUTH_PREVIEW_')||['DEMO_BEARER_TOKEN','WEB_AUTH_PREVIEW','WEB_GOOGLE_PREVIEW'].includes(k)))throw Error('invalid_private_mode');
  const admin=env.PRIVATE_POSTGRES_PASSWORD,api=env.PRIVATE_API_DB_PASSWORD,maintenance=env.SNAPSHOT_MAINTENANCE_DB_PASSWORD;
  const valid=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)&&new Set(v).size>=8;
  if(!valid(admin)||!valid(api)||timingSafeEqual(Buffer.from(admin),Buffer.from(api)))throw Error('invalid_private_database_separation');
@@ -14,7 +16,10 @@ function preflightCompose(env){
   const key='AUTH_PRIVATE_'+scope+'_GOOGLE_'+field;
   projected[key]=env[key]??'';
  }
- return readPrivateDeployment({...projected,NODE_ENV:'production',AUTH_MODE:'private',ALLOW_DEMO_AUTH:'false',PRIVATE_DB_MODE:'runtime',PRIVATE_API_DB_PASSWORD:api});
+ const config=readPrivateDeployment({...projected,NODE_ENV:'production',AUTH_MODE:'private',ALLOW_DEMO_AUTH:'false',PRIVATE_DB_MODE:'runtime',PRIVATE_API_DB_PASSWORD:api});
+ const secretKeys=[config.redisPassword,config.rateSecret.toString('hex'),config.mailKey.toString('hex'),...(config.nativeGoogle?[config.nativeGoogle.secret.toString('hex'),config.webGoogle.secret.toString('hex')]:[])];
+ if(secretKeys.includes(admin)||(maintenance&&secretKeys.includes(maintenance)))throw Error('invalid_private_database_separation');
+ return config;
 }
 module.exports={readPrivateDeployment,preflightCompose};
 if(require.main===module){
