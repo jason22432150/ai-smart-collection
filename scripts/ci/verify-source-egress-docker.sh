@@ -212,6 +212,59 @@ SQL
   a nft -s list table inet collection_egress > "$d/post-db-ipc.nft"
   cmp "$d/installed.nft" "$d/post-db-ipc.nft"
  done
+ # SOURCE-04b3: real DB outcome state and bounded retry, synthetic HTTP only.
+ for mode in retry success permanent schedule; do
+  job="$(db -At <<'SQL'
+INSERT INTO public.source_capture_jobs(owner_id,session_id,bookmark_id,request_id,source_url_sha256,operation,consent,created_at,expires_at)
+SELECT owner_id,'e5000000-0000-4000-8000-000000000002',id,gen_random_uuid(),
+ encode(sha256(convert_to(canonical_url,'UTF8')),'hex'),'INITIAL_CAPTURE','INITIAL_CAPTURE_PERMISSION',
+ clock_timestamp(),clock_timestamp()+interval '4 minutes'
+FROM public.bookmarks WHERE id='e5000000-0000-4000-8000-000000000003' RETURNING id;
+SQL
+)"
+  [[ "$job" =~ ^[0-9a-f-]{36}$ ]]
+  docker run --rm --network "container:$database" "${common[@]}" --log-driver none \
+   -e CI_FETCH_DB_PASSWORD --mount "type=bind,src=$PWD/tests/source-fetch-outcomes.integration.cjs,dst=/workspace/ci-outcomes.cjs,readonly" \
+   --entrypoint node "${SOURCE_EGRESS_API_IMAGE:-}" /workspace/ci-outcomes.cjs "$mode"
+  expected='FAILED|3|HTTP_503|true|true|true'
+  case "$mode" in
+   success) expected='VALIDATED|1|VALIDATED|true|true|true';;
+   permanent) expected='FAILED|1|HTTP_PERMANENT|true|true|true';;
+   schedule) expected='RETRY_WAIT|1|HTTP_429|true|true|false';;
+  esac
+  test "$(db -At -v job="$job" <<'SQL'
+SELECT status||'|'||attempt_count||'|'||result_code||'|'||(lease_id IS NULL)::text||'|'||(lease_until IS NULL)::text||'|'||(next_attempt_at IS NULL)::text
+FROM public.source_capture_jobs WHERE id=:'job'::uuid;
+SQL
+)" = "$expected"
+ done
+ # Revoke through a real separate restricted operator login; no admin impersonation.
+ export CI_RIGHTS_DB_PASSWORD="$(openssl rand -hex 32)"
+ docker exec -i -e CI_RIGHTS_DB_PASSWORD "$database" sh -ec 'export PGPASSWORD="$POSTGRES_PASSWORD"; exec psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U smart_collection -d smart_collection' <<'SQL'
+\getenv rights_password CI_RIGHTS_DB_PASSWORD
+SET password_encryption='scram-sha-256';
+ALTER ROLE source_rights_operator LOGIN PASSWORD :'rights_password';
+SQL
+ test "$(docker exec -i -e CI_RIGHTS_DB_PASSWORD "$database" sh -ec 'PGPASSWORD="$CI_RIGHTS_DB_PASSWORD" psql -X -Atq -v ON_ERROR_STOP=1 -h 127.0.0.1 -U source_rights_operator -d smart_collection' <<'SQL'
+SELECT outcome||'|'||cancelled FROM public.revoke_source_read_evidence(
+'e5000000-0000-4000-8000-000000000001',
+encode(sha256(convert_to('https://article.example.org/fixture','UTF8')),'hex'),
+encode(sha256(convert_to('https://article.example.org/fixture','UTF8')),'hex'),'INITIAL_CAPTURE');
+SQL
+)" = 'REVOKED|1'
+ test "$(db -At -v job="$job" <<'SQL'
+SELECT status||'|'||attempt_count||'|'||(next_attempt_at IS NULL)::text
+FROM public.source_capture_jobs WHERE id=:'job'::uuid;
+SQL
+)" = 'CANCELLED|1|true'
+ docker run --rm --network "container:$database" "${common[@]}" --log-driver none \
+  -e CI_FETCH_DB_PASSWORD --mount "type=bind,src=$PWD/tests/source-fetch-outcomes.integration.cjs,dst=/workspace/ci-outcomes.cjs,readonly" \
+  --entrypoint node "${SOURCE_EGRESS_API_IMAGE:-}" /workspace/ci-outcomes.cjs idle
+ db -c 'ALTER ROLE source_rights_operator NOLOGIN PASSWORD NULL'
+ unset CI_RIGHTS_DB_PASSWORD
+ test "$(db -Atc 'SELECT count(*) FROM public.content_snapshots')" = 0
+ test "$(db -Atc "SELECT count(*) FROM public.source_capture_jobs WHERE status IN ('RETRY_WAIT','FETCH_LEASE')")" = 0
+ echo 'SOURCE-04b3 PASS: real retry limits, terminal outcomes and revocation of scheduled retry'
  db -c 'ALTER ROLE source_fetch_worker NOLOGIN PASSWORD NULL'
  test "$(db -Atc "SELECT rolcanlogin FROM pg_roles WHERE rolname='source_fetch_worker'")" = f
  unset POSTGRES_PASSWORD CI_FETCH_DB_PASSWORD
