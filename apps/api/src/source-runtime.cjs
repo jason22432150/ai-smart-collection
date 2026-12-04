@@ -9,7 +9,7 @@ function validInput(input,fields){
  return input!==null&&typeof input==='object'&&!Array.isArray(input)&&
  Object.keys(input).length===fields.length&&fields.every(k=>Object.hasOwn(input,k))&&
  typeof input.accessToken==='string'&&input.accessToken.length>0&&input.accessToken.length<=4096&&
- typeof input.bookmarkId==='string'&&Object.hasOwn(consentFor,input.operation);
+ typeof input.bookmarkId==='string'&&typeof input.operation==='string'&&Object.hasOwn(consentFor,input.operation);
 }
 // Server-owned dependency injection only. No HTTP endpoints, persistent consent,
 // rights issuance, storage policy or production network capability is supplied here.
