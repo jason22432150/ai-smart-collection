@@ -554,3 +554,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04a1 維護服務最小權限
 
 [獨立維護角色、受限清除函式與部署前置設定](docs/architecture/source-04a1-maintenance-least-privilege.md)：維護 Worker 不再使用管理者帳號；啟用前需配置獨立密碼，API runtime 權限分離仍待完成。
+
+## SOURCE-04a2a API Runtime 角色基準
+
+[API 專用角色與權限白名單](docs/architecture/source-04a2a-api-runtime-role.md)：Migration 028 建立預設 NOLOGIN 的受限角色，CI 暫時登入驗證；正式 API 連線切換與 operator 隔離仍待完成。
