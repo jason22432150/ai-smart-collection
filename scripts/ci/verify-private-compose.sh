@@ -149,6 +149,77 @@ grep -q '"event":"source_review_stopped"' "$d/source-review-loop.log"
 "${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection -c 'ALTER ROLE source_review_worker NOLOGIN PASSWORD NULL'
 unset SOURCE_REVIEW_MODE SOURCE_REVIEW_DB_PASSWORD SOURCE_REVIEW_INTERVAL_SECONDS
 echo 'SOURCE-04b2c PASS: actual offline worker provisioning, once/loop, network isolation and shutdown'
+# SOURCE-04b2d1: controlled evidence fixtures. No real network or production login.
+export CI_FETCH_DB_PASSWORD="$(openssl rand -hex 32)"
+"${compose[@]}" exec -T -e CI_FETCH_DB_PASSWORD postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection <<'SQL'
+\getenv fetch_password CI_FETCH_DB_PASSWORD
+BEGIN;
+SET LOCAL password_encryption='scram-sha-256';
+ALTER ROLE source_fetch_worker LOGIN PASSWORD :'fetch_password';
+INSERT INTO public.bookmarks(id,owner_id,canonical_url,original_url)
+SELECT 'e2000000-0000-4000-8000-000000000003',user_id,'https://article.example.org/read-fixture','https://article.example.org/read-fixture'
+FROM public.auth_sessions WHERE id='e1000000-0000-4000-8000-000000000103' AND revoked_at IS NULL;
+INSERT INTO public.source_capture_jobs(id,owner_id,session_id,bookmark_id,request_id,source_url_sha256,operation,consent,created_at,expires_at,status,lease_id,lease_until)
+SELECT 'e2000000-0000-4000-8000-000000000001',b.owner_id,'e1000000-0000-4000-8000-000000000103',b.id,gen_random_uuid(),
+ encode(sha256(convert_to(b.canonical_url,'UTF8')),'hex'),'INITIAL_CAPTURE','INITIAL_CAPTURE_PERMISSION',
+ clock_timestamp()-interval '10 seconds',clock_timestamp()+interval '2 minutes','POLICY_REVIEW','e2000000-0000-4000-8000-000000000002',clock_timestamp()+interval '30 seconds'
+FROM public.bookmarks b WHERE b.id='e2000000-0000-4000-8000-000000000003';
+-- A revoked session with an otherwise fresh lease cannot use valid evidence.
+INSERT INTO public.source_capture_jobs(id,owner_id,session_id,bookmark_id,request_id,source_url_sha256,operation,consent,created_at,expires_at,status,lease_id,lease_until)
+SELECT 'e2000000-0000-4000-8000-000000000006',owner_id,'e1000000-0000-4000-8000-000000000102',bookmark_id,gen_random_uuid(),
+ source_url_sha256,operation,consent,created_at,expires_at,status,'e2000000-0000-4000-8000-000000000007',lease_until
+FROM public.source_capture_jobs WHERE id='e2000000-0000-4000-8000-000000000001';
+INSERT INTO public.source_read_evidence(owner_id,canonical_url_sha256,target_url_sha256,operation,basis,evidence_reference,issued_at,valid_until,revoked_at)
+SELECT b.owner_id,encode(sha256(convert_to(b.canonical_url,'UTF8')),'hex'),
+ encode(sha256(convert_to('https://article.example.org/'||v.target,'UTF8')),'hex'),
+ v.operation,'LICENSE_PERMITS_TRANSIENT_READ','ci-fixture:read-evidence',clock_timestamp()-interval '2 hours',
+ clock_timestamp()+v.lifetime,v.revoked
+FROM public.bookmarks b CROSS JOIN (VALUES
+ ('read-fixture','INITIAL_CAPTURE',interval '1 hour',NULL::timestamptz),
+ ('redirect','INITIAL_CAPTURE',interval '1 hour',NULL::timestamptz),
+ ('expired','INITIAL_CAPTURE',interval '-1 hour',NULL::timestamptz),
+ ('revoked','INITIAL_CAPTURE',interval '1 hour',clock_timestamp()-interval '1 hour'),
+ ('refresh-only','REFRESH_SOURCE',interval '1 hour',NULL::timestamptz)
+) v(target,operation,lifetime,revoked)
+WHERE b.id='e2000000-0000-4000-8000-000000000003';
+INSERT INTO public.source_read_evidence(owner_id,canonical_url_sha256,target_url_sha256,operation,basis,evidence_reference,issued_at,valid_until)
+SELECT u.id,encode(sha256(convert_to(b.canonical_url,'UTF8')),'hex'),
+ encode(sha256(convert_to('https://article.example.org/other-owner','UTF8')),'hex'),
+ 'INITIAL_CAPTURE','OWNER_AUTHORIZED','ci-fixture:other-owner',clock_timestamp()-interval '1 minute',clock_timestamp()+interval '1 hour'
+FROM public.bookmarks b JOIN public.auth_users u ON u.id<>b.owner_id
+WHERE b.id='e2000000-0000-4000-8000-000000000003' LIMIT 1;
+COMMIT;
+SQL
+"${compose[@]}" exec -T -e CI_FETCH_DB_PASSWORD api node - < tests/source-read-evidence.integration.cjs
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection <<'SQL'
+DO $verify$
+BEGIN
+ BEGIN
+  UPDATE public.source_read_evidence SET valid_until=valid_until+interval '1 minute' WHERE evidence_reference='ci-fixture:read-evidence' AND revoked_at IS NULL;
+  RAISE EXCEPTION 'evidence mutation allowed';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+ UPDATE public.source_read_evidence SET revoked_at=clock_timestamp()
+ WHERE canonical_url_sha256=target_url_sha256 AND evidence_reference='ci-fixture:read-evidence';
+ BEGIN
+  UPDATE public.source_read_evidence SET revoked_at=NULL WHERE evidence_reference='ci-fixture:read-evidence' AND revoked_at IS NOT NULL;
+  RAISE EXCEPTION 'evidence revocation reversible';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+END $verify$;
+-- Independent fresh test lease after revocation; no timeout false positive.
+INSERT INTO public.source_capture_jobs(id,owner_id,session_id,bookmark_id,request_id,source_url_sha256,operation,consent,created_at,expires_at,status,lease_id,lease_until)
+SELECT 'e2000000-0000-4000-8000-000000000004',owner_id,session_id,bookmark_id,gen_random_uuid(),
+ source_url_sha256,operation,consent,clock_timestamp(),clock_timestamp()+interval '2 minutes','POLICY_REVIEW','e2000000-0000-4000-8000-000000000005',clock_timestamp()+interval '30 seconds'
+FROM public.source_capture_jobs WHERE id='e2000000-0000-4000-8000-000000000001';
+DO $live$
+BEGIN
+ IF NOT EXISTS(SELECT 1 FROM public.source_capture_jobs j WHERE j.id='e2000000-0000-4000-8000-000000000004' AND public.source_review_live(j))
+ THEN RAISE EXCEPTION 'revocation fixture not live'; END IF;
+END $live$;
+SQL
+"${compose[@]}" exec -T -e CI_FETCH_DB_PASSWORD -e CI_READ_EVIDENCE_REVOKED=1 api node - < tests/source-read-evidence.integration.cjs
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection -c 'ALTER ROLE source_fetch_worker NOLOGIN PASSWORD NULL'
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection < apps/api/db/031_source_read_evidence.sql
+unset CI_FETCH_DB_PASSWORD
 fixture_ids="$("${compose[@]}" exec -T api cat /tmp/collection-private-ci-ids)"
 "${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -v fixture_ids="$fixture_ids" -U smart_collection -d smart_collection <<'SQL'
 BEGIN;

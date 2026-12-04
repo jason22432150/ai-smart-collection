@@ -87,6 +87,8 @@ jobs:
         run: node --test tests/source-runtime.test.cjs
       - name: SOURCE-04b2c offline worker lifecycle tests
         run: node --test tests/source-review-runner.test.cjs
+      - name: SOURCE-04b2d1 exact transient source evidence tests
+        run: node --test tests/source-read-evidence.test.cjs
       - name: Upload generated lockfile for deterministic follow-up
         uses: actions/upload-artifact@v4
         with:
