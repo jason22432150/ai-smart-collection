@@ -19,6 +19,8 @@ function createChannel({input,output,signal}){
  if(typeof input?.[Symbol.asyncIterator]!=='function'||typeof output?.write!=='function'||!(signal instanceof AbortSignal))fail();
  const iterator=input[Symbol.asyncIterator](),decoder=new TextDecoder('utf-8',{fatal:true});
  let buffer=Buffer.alloc(0),reads=0,writes=0,closed=false,reading=false,writing=false;
+ // Pipe errors may also be emitted after a write callback. Never surface raw errors.
+ input.on('error',()=>{});output.on('error',()=>{});
  function bounded(promise){
   return new Promise((resolve,reject)=>{
    const abort=()=>reject(Error('source_egress_ipc_rejected'));
@@ -56,9 +58,10 @@ function createChannel({input,output,signal}){
   try{await bounded(new Promise((resolve,reject)=>output.write(line,e=>e?reject(e):resolve())));}
   finally{writing=false;}
  }
- function close(){
+ function close(success=false){
   if(closed)return;closed=true;
-  input.destroy();output.destroy();
+  input.destroy();
+  if(success)output.end();else output.destroy();
  }
  return Object.freeze({read,write,close});
 }
@@ -76,7 +79,7 @@ async function brokerSession({input,output,lease,leases,signal=null}){
  const end=Math.min(until,Date.now()+MAX_TIME),id=randomUUID();
  const deadline=deadlineSignal(end-Date.now(),signal);
  const channel=createChannel({input,output,signal:deadline.signal});
- let sequence=0,last=source.href,checks=0,phase=0,hops=0;
+ let sequence=0,last=source.href,checks=0,phase=0,hops=0,success=false;
  try{
   await channel.write({kind:'start',id,url:source.href,until:end});
   for(;;){
@@ -104,16 +107,17 @@ async function brokerSession({input,output,lease,leases,signal=null}){
     const r=await leases.recheck(lease,last);
     if(deadline.signal.aborted||Date.now()>=end||r?.leaseValid!==true||r.networkEnabled!==false||r.persistentStorageAuthorized!==false||r.aiProcessingAuthorized!==false)fail();
     await channel.write({kind:'ack',id,seq:m.seq});
+    success=true;
     return receipt('VALIDATED');
    }
    fail();
   }
- }finally{deadline.dispose();channel.close();}
+ }finally{deadline.dispose();channel.close(success);}
 }
 async function egressSession({input,output,transport,signal=null}){
  if(typeof transport!=='function')fail();
  const deadline=deadlineSignal(MAX_TIME,signal),channel=createChannel({input,output,signal:deadline.signal});
- let timer,body,seq=0;
+ let timer,body,seq=0,success=false;
  try{
   const start=await channel.read();
   if(!exact(start,['kind','id','url','until'])||start.kind!=='start'||typeof start.id!=='string'||!UUID.test(start.id)||!sourceUrl(start.url)||!Number.isSafeInteger(start.until)||start.until<=Date.now()||start.until>Date.now()+MAX_TIME)fail();
@@ -130,7 +134,8 @@ async function egressSession({input,output,transport,signal=null}){
   await channel.write({kind:'finish',id:start.id,seq:++seq,outcome:'VALIDATED'});
   const ack=await channel.read();
   if(runDeadline.signal.aborted||!exact(ack,['kind','id','seq'])||ack.kind!=='ack'||ack.id!==start.id||ack.seq!==seq)fail();
+  success=true;
   return receipt('VALIDATED');
- }finally{if(Buffer.isBuffer(body))body.fill(0);timer?.dispose();deadline.dispose();channel.close();}
+ }finally{if(Buffer.isBuffer(body))body.fill(0);timer?.dispose();deadline.dispose();channel.close(success);}
 }
 module.exports={brokerSession,egressSession,createChannel};
