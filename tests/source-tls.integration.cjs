@@ -7,6 +7,7 @@ const {readFileSync}=require('node:fs');
 const {networkInterfaces}=require('node:os');
 const {join}=require('node:path');
 const {createPublicWebTransport}=require('../apps/api/src/source-https.cjs');
+const {compileEgressPolicy}=require('../apps/api/src/source-egress-policy.cjs');
 const address='93.184.216.34',host='article.example.org',url='https://'+host+'/start';
 const directory=process.env.SOURCE_TLS_FIXTURE_DIR;
 assert.ok(directory);
@@ -46,6 +47,16 @@ test('trusted certificate, SNI, actual pinned peer and authorized same-origin re
   assert.deepEqual(targets,[url,url,url,r.finalUrl,r.finalUrl,r.finalUrl]);
   assert.deepEqual(received.map(r=>r.path),['/start','/next']);
   assert.ok(received.every(r=>r.host===host&&r.sni===host&&!r.cookie&&!r.authorization));
+ });
+});
+test('static egress resolver works with actual pinned TLS, refuses unknown host',async()=>{
+ await withServer('valid',async received=>{
+  const p=compileEgressPolicy([{host,addresses:[address]}]);
+  const fetch=createPublicWebTransport({resolveHost:p.resolveHost});
+  assert.equal((await fetch(url)).finalUrl,'https://'+host+'/next');
+  assert.equal(received.length,2);
+  await assert.rejects(fetch('https://other.example.org/'),{message:'source_dns_failed'});
+  assert.equal(received.length,2);
  });
 });
 test('wrong hostname and untrusted certificate never send HTTP request',async()=>{

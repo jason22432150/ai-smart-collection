@@ -602,3 +602,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04b2d3b 真實 TLS Socket 安全驗證
 
 [固定 IP、憑證與 HTTP 送出前的 Socket 驗證](docs/architecture/source-04b2d3b-real-tls-validation.md)：以無外網的 Linux namespace 測試真實 TLS；正式擷取及 Docker Egress 尚未開放。
+
+## SOURCE-04b2d3c Egress 核心防火牆
+
+[靜態來源 IP、預設拒絕與隔離封包測試](docs/architecture/source-04b2d3c-egress-firewall.md)：只允許指定公開 IPv4 的 TCP 443；尚未部署正式 Docker Egress 或啟用文章擷取。
