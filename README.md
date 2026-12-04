@@ -622,3 +622,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04b2d3g 真實資料庫至隔離 Egress
 
 [真實 PostgreSQL 租約、跨容器 IPC 與 TLS 端對端驗證](docs/architecture/source-04b2d3g-postgres-egress.md)：CI 專用臨時資料庫、固定來源及受限角色；不開放正式擷取或內容保存。
+
+## SOURCE-04b3 任務結果與有限重試
+
+[獨立驗證終態、最多三次執行與權利撤銷取消](docs/architecture/source-04b3-fetch-outcomes.md)：僅內部驗證模式；VALIDATED 不代表文章已保存，正式擷取仍停用。
