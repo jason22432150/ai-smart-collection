@@ -61,6 +61,18 @@ BEGIN
   UPDATE content_snapshots SET article_text=repeat('x',64001) WHERE id=sid;
   RAISE EXCEPTION 'oversized article accepted';
  EXCEPTION WHEN check_violation THEN NULL; END;
+ -- Legacy rows retain NULL provenance. A syntactically valid digest is not
+ -- proof of a historical redirect and cannot be backfilled.
+ IF EXISTS(SELECT 1 FROM content_snapshots WHERE id=sid AND final_url_sha256 IS NOT NULL) THEN RAISE EXCEPTION 'legacy provenance invented'; END IF;
+ BEGIN
+  UPDATE content_snapshots SET final_url_sha256=repeat('c',64) WHERE id=sid;
+  RAISE EXCEPTION 'legacy provenance backfilled';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+ BEGIN
+  INSERT INTO content_snapshots(owner_id,bookmark_id,canonical_url,operation,capture_method,parser_version,raw_content_sha256,captured_at,retention_until,rights_status,rights_basis,rights_reference,coverage,article_text,final_url_sha256)
+  VALUES(a,ba,u,'INITIAL_CAPTURE','PLAIN_TEXT',3,h,stamp,stamp+interval '1 day','STORAGE_APPROVED','LICENSE_PERMITS_STORAGE','fixture-license','PARTIAL','fixture','invalid');
+  RAISE EXCEPTION 'invalid final URL hash accepted';
+ EXCEPTION WHEN check_violation THEN NULL; END;
  DELETE FROM bookmarks WHERE id=ba AND owner_id=a;
  IF EXISTS(SELECT 1 FROM content_snapshots WHERE bookmark_id=ba) OR NOT EXISTS(SELECT 1 FROM content_snapshots WHERE bookmark_id=bb AND owner_id=b) THEN RAISE EXCEPTION 'cascade isolation failed'; END IF;
 END $test$;
