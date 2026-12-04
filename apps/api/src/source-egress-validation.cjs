@@ -30,8 +30,8 @@ function createEgressValidation({pool,resolveHost,send}={}){
      r.persistentStorageAuthorized===false&&r.aiProcessingAuthorized===false;
    }
    const fetched=await transport(lease.canonicalUrl,{beforeRequest:authorize,signal:controller.signal});
-   if(!await authorize(fetched.finalUrl))throw Error('validation_rejected');
    try{
+    if(!await authorize(fetched.finalUrl))throw Error('validation_rejected');
     const parsed=extractArticle(fetched);
     if(parsed.contentTrust!=='UNTRUSTED_SOURCE'||!await authorize(fetched.finalUrl))throw Error('validation_rejected');
     outcome='VALIDATED';
@@ -43,7 +43,7 @@ function createEgressValidation({pool,resolveHost,send}={}){
    if(lease){
     try{if(!await leases.cancel(lease))outcome='REJECTED';}catch{outcome='REJECTED';}
    }
-   if(controller?.signal.aborted||signal?.aborted)outcome='REJECTED';
+   if(controller?.signal.aborted||signal?.aborted||(lease&&Date.parse(lease.leaseUntil)<=Date.now()))outcome='REJECTED';
    active=false;
   }
   return receipt(outcome);
