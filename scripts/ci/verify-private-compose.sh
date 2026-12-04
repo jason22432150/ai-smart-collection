@@ -26,6 +26,26 @@ done
 test "$(docker network inspect --format '{{.Internal}}' "${project}_backend")" = true
 "${compose[@]}" exec -T api node - < tests/auth-private-compose.integration.cjs
 # Exact fixture IDs are cleaned by the disposable DB administrator, not API.
+# Administrator-only evidence of durable rows after the Nest test context has closed.
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection <<'SQL'
+DO $verify$
+BEGIN
+ IF (SELECT count(*) FROM public.source_capture_jobs)<>16
+ OR EXISTS(
+  SELECT 1 FROM public.source_capture_jobs j
+  LEFT JOIN public.bookmarks b ON b.id=j.bookmark_id AND b.owner_id=j.owner_id
+  LEFT JOIN public.auth_sessions s ON s.id=j.session_id AND s.user_id=j.owner_id
+  WHERE b.id IS NULL OR s.id IS NULL OR s.revoked_at IS NULL
+  OR j.source_url_sha256<>encode(sha256(convert_to(b.canonical_url,'UTF8')),'hex')
+  OR j.status<>'AWAITING_POLICY' OR j.expires_at>s.expires_at
+ )
+ OR EXISTS(SELECT 1 FROM public.content_snapshots)
+ THEN RAISE EXCEPTION 'invalid persisted capture intent fixture'; END IF;
+END $verify$;
+SQL
+# Re-apply the migration while rows exist. Do not reset queued intent data.
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection < apps/api/db/029_source_capture_jobs.sql
+test "$("${compose[@]}" exec -T postgres psql -X -Atq -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection -c 'SELECT count(*) FROM public.source_capture_jobs')" = 16
 fixture_ids="$("${compose[@]}" exec -T api cat /tmp/collection-private-ci-ids)"
 "${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -v fixture_ids="$fixture_ids" -U smart_collection -d smart_collection <<'SQL'
 BEGIN;
@@ -34,6 +54,7 @@ DELETE FROM auth_users WHERE id=ANY(string_to_array(:'fixture_ids', ',')::uuid[]
 COMMIT;
 SQL
 "${compose[@]}" exec -T api rm -f /tmp/collection-private-ci-ids
+test "$("${compose[@]}" exec -T postgres psql -X -Atq -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection -c 'SELECT count(*) FROM public.source_capture_jobs')" = 0
 # Actual separate local operator container, no full private env_file.
 "${compose[@]}" --profile auth-operator build auth-operator
 "${compose[@]}" --profile auth-operator run --rm --no-deps -T --entrypoint node auth-operator -e 'const e=process.env;if(Object.keys(e).some(k=>k.startsWith("AUTH_PRIVATE_")||["PRIVATE_POSTGRES_PASSWORD","PRIVATE_API_DB_PASSWORD","PRIVATE_REDIS_PASSWORD"].includes(k))||!e.PRIVATE_OPERATOR_DB_PASSWORD)process.exit(1)'
