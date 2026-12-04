@@ -54,3 +54,11 @@ test('host Compose preflight validates separate database credentials and disable
  assert.throws(()=>preflightCompose({...env,AUTH_PRIVATE_WEB_GOOGLE_CLIENT_ID:'unexpected'}),/disabled_google_configuration/);
  assert.throws(()=>preflightCompose({...env,PRIVATE_API_DB_PASSWORD:env.PRIVATE_REDIS_PASSWORD}),/reused_secret/);
 });
+
+test('optional offline review credentials must be separate and deny-only',()=>{
+ const env={...fixture(),PRIVATE_API_DB_PASSWORD:randomBytes(32).toString('hex')};
+ const review={...env,SOURCE_REVIEW_MODE:'deny-only',SOURCE_REVIEW_DB_PASSWORD:randomBytes(32).toString('hex'),SOURCE_REVIEW_INTERVAL_SECONDS:'5'};
+ assert.equal(preflightCompose(review).databaseRole,'collection_api_runtime');
+ for(const p of [{SOURCE_REVIEW_MODE:'capture'},{SOURCE_REVIEW_DB_PASSWORD:env.PRIVATE_API_DB_PASSWORD},{SOURCE_REVIEW_DB_PASSWORD:env.PRIVATE_POSTGRES_PASSWORD},{SOURCE_REVIEW_DB_PASSWORD:env.PRIVATE_REDIS_PASSWORD}])assert.throws(()=>preflightCompose({...review,...p}),/database_separation/);
+ assert.throws(()=>preflightCompose({...review,SOURCE_REVIEW_INTERVAL_SECONDS:'1'}),/invalid_source_review_interval/);
+});
