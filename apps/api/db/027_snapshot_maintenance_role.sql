@@ -10,6 +10,14 @@ BEGIN
  IF r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolinherit OR r.rolreplication OR r.rolbypassrls
  OR EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members WHERE member=r.oid OR roleid=r.oid)
  THEN RAISE EXCEPTION 'unsafe maintenance role'; END IF;
+ -- Reject unexpected existing grants instead of silently taking over a role
+ -- that might be owned/used by another application.
+ IF has_schema_privilege(r.oid,'public','CREATE') OR EXISTS(
+  SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+  WHERE n.nspname='public' AND c.relkind IN ('r','p','v','m','f')
+  AND (has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+   OR has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))
+ ) THEN RAISE EXCEPTION 'unexpected maintenance data privileges'; END IF;
 END $role$;
 CREATE OR REPLACE FUNCTION public.run_snapshot_maintenance(kind text,batch_size integer)
 RETURNS TABLE(outcome text,deleted integer)
