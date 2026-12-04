@@ -586,3 +586,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04b2d1 短暫來源讀取權利證據
 
 [精確來源、轉址權利與受限角色](docs/architecture/source-04b2d1-transient-read-evidence.md)：讀取權利證據與實際外網擷取、永久儲存及 AI 授權分離，預設仍不允許對外擷取。
+
+## SOURCE-04b2d2a 來源讀取權利管理
+
+[獨立核發與撤銷、交易式任務取消](docs/architecture/source-04b2d2a-read-evidence-administration.md)：受限管理角色僅能核發及撤銷讀取證據，正式權利驗證來源與擷取執行授權尚待完成。
