@@ -566,3 +566,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04a2c 私人部署 Runtime 權限切換
 
 [API 憑證隔離、部署工具與升級前置檢查](docs/architecture/source-04a2c-private-compose-cutover.md)：新版私人 Compose 必須配置獨立 `PRIVATE_API_DB_PASSWORD`，不再將管理者密碼注入 API 容器；尚未進行正式主機部署。
+
+## SOURCE-04b1 NestJS 來源擷取內部服務
+
+[來源規劃、內部擷取協調及預設拒絕](docs/architecture/source-04b1-source-runtime.md)：接上正式私人 Runtime 的 JWT 與收藏 ACL；未配置可信來源權利政策，故正式網路擷取、持久快照、AI 與 HTTP route 仍停用。
