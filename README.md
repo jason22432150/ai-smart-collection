@@ -610,3 +610,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04b2d3d Docker Egress 隔離驗證
 
 [獨立驗證映像、非特權容器與真實 TLS 防火牆測試](docs/architecture/source-04b2d3d-docker-egress-validation.md)：僅在 CI disposable Docker namespace 驗證，未啟用正式擷取或修改正式 Compose。
+
+## SOURCE-04b2d3e Broker / Egress IPC
+
+[私有管道、逐步授權與短效驗證協定](docs/architecture/source-04b2d3e-egress-ipc.md)：資料庫憑證留在 Broker，Egress 只接收短效 URL 授權與回傳驗證結果；正式跨容器啟動與對外擷取仍停用。
