@@ -66,6 +66,16 @@ test('DNS rebinding on redirect and denied target block a second real request',a
   assert.equal(g.dns.length,1);assert.equal(received.length,2);
  });
 });
+test('late authorization revocation suppresses real response content',async()=>{
+ await withServer('valid',async received=>{
+  const f=transport();let checks=0;
+  await assert.rejects(f.fetch(url,{beforeRequest:async()=>++checks!==3}),{message:'source_authorization_blocked'});
+  assert.equal(received.length,1);assert.equal(f.dns.length,1);
+  const pre=new AbortController();pre.abort();
+  await assert.rejects(f.fetch(url,{signal:pre.signal}),{message:'source_timeout'});
+  assert.equal(received.length,1);assert.equal(f.dns.length,1);
+ });
+});
 test('abort real in-flight HTTPS request without returning content',async()=>{
  await withServer('valid',async received=>{
   const controller=new AbortController(),pending=transport().fetch(url,{signal:controller.signal});
