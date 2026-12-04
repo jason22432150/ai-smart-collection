@@ -85,6 +85,8 @@ jobs:
       - name: SOURCE-04b1 private source runtime boundary tests
         timeout-minutes: 2
         run: node --test tests/source-runtime.test.cjs
+      - name: SOURCE-04b2c offline worker lifecycle tests
+        run: node --test tests/source-review-runner.test.cjs
       - name: Upload generated lockfile for deterministic follow-up
         uses: actions/upload-artifact@v4
         with:

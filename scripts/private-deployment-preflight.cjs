@@ -10,6 +10,11 @@ function preflightCompose(env){
  const valid=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)&&new Set(v).size>=8;
  if(!valid(admin)||!valid(api)||timingSafeEqual(Buffer.from(admin),Buffer.from(api)))throw Error('invalid_private_database_separation');
  if(maintenance!==undefined&&maintenance!==''&&(!valid(maintenance)||maintenance===admin||maintenance===api))throw Error('invalid_private_database_separation');
+ const review=env.SOURCE_REVIEW_DB_PASSWORD,reviewMode=env.SOURCE_REVIEW_MODE;
+ if((review!==undefined&&review!=='')||(reviewMode!==undefined&&reviewMode!=='')){
+  if(reviewMode!=='deny-only'||!valid(review)||[admin,api,maintenance].includes(review))throw Error('invalid_private_database_separation');
+ }
+ if(env.SOURCE_REVIEW_INTERVAL_SECONDS!==undefined&&(!/^[0-9]+$/.test(env.SOURCE_REVIEW_INTERVAL_SECONDS)||Number(env.SOURCE_REVIEW_INTERVAL_SECONDS)<5||Number(env.SOURCE_REVIEW_INTERVAL_SECONDS)>300))throw Error('invalid_source_review_interval');
  const keys=['PRIVATE_API_ORIGIN','PRIVATE_WEB_ORIGIN','PRIVATE_REDIS_PASSWORD','AUTH_PRIVATE_KEY_B64','AUTH_PRIVATE_RATE_SECRET_B64','AUTH_PRIVATE_MAIL_KEY_B64','AUTH_PRIVATE_SMTP_HOST','AUTH_PRIVATE_SMTP_PORT','AUTH_PRIVATE_SMTP_MODE','AUTH_PRIVATE_SMTP_USER','AUTH_PRIVATE_SMTP_PASSWORD','AUTH_PRIVATE_SMTP_FROM','AUTH_PRIVATE_GOOGLE'];
  const projected=Object.fromEntries(keys.map(k=>[k,env[k]]));
  for(const scope of ['NATIVE','WEB'])for(const field of ['CLIENT_ID','CLIENT_SECRET','STATE_KEY_B64']){
@@ -18,7 +23,7 @@ function preflightCompose(env){
  }
  const config=readPrivateDeployment({...projected,NODE_ENV:'production',AUTH_MODE:'private',ALLOW_DEMO_AUTH:'false',PRIVATE_DB_MODE:'runtime',PRIVATE_API_DB_PASSWORD:api});
  const secretKeys=[config.redisPassword,config.rateSecret.toString('hex'),config.mailKey.toString('hex'),...(config.nativeGoogle?[config.nativeGoogle.secret.toString('hex'),config.webGoogle.secret.toString('hex')]:[])];
- if(secretKeys.includes(admin)||(maintenance&&secretKeys.includes(maintenance)))throw Error('invalid_private_database_separation');
+ if(secretKeys.includes(admin)||(maintenance&&secretKeys.includes(maintenance))||(review&&secretKeys.includes(review)))throw Error('invalid_private_database_separation');
  return config;
 }
 module.exports={readPrivateDeployment,preflightCompose};
