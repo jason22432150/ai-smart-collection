@@ -232,6 +232,9 @@ jobs:
         run: docker compose --env-file .env -f infra/compose.yaml exec -T postgres psql -U smart_collection -d smart_collection -v ON_ERROR_STOP=1 < tests/sql/content_snapshots.smoke.sql
       - name: SOURCE-03d2a rights schema constraints
         run: docker compose --env-file .env -f infra/compose.yaml exec -T postgres psql -U smart_collection -d smart_collection -v ON_ERROR_STOP=1 < tests/sql/source_storage_rights.smoke.sql
+      - name: SOURCE-03e2 isolated PostgreSQL backup and restore verification
+        timeout-minutes: 6
+        run: bash scripts/ci/verify-snapshot-backup-restore.sh
       - name: SOURCE-03e1 PostgreSQL snapshot lifecycle and restore quarantine
         timeout-minutes: 5
         run: |
