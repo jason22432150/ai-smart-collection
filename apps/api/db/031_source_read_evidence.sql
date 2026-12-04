@@ -71,7 +71,7 @@ BEGIN
   AND e.revoked_at IS NULL AND e.issued_at<=clock_timestamp() AND e.valid_until>clock_timestamp()
   ORDER BY e.target_url_sha256 FOR SHARE
  ) AS locked;
- IF matched<>CASE WHEN p_canonical=p_target THEN 1 ELSE 2 END THEN RETURN false; END IF;
+ IF matched<>(CASE WHEN p_canonical=p_target THEN 1 ELSE 2 END) THEN RETURN false; END IF;
  t:=clock_timestamp();
  RETURN j.lease_until>t AND j.expires_at>t AND
  (SELECT count(*) FROM public.source_read_evidence e
