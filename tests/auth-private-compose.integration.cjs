@@ -18,7 +18,7 @@ async function startRestricted(){
  assert.match(p,/^[0-9a-f]{64}$/);
  // Explicit allowlist for a child running in the disposable legacy fixture.
  const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>k.startsWith('AUTH_PRIVATE_')||['NODE_ENV','AUTH_MODE','ALLOW_DEMO_AUTH','PRIVATE_API_ORIGIN','PRIVATE_WEB_ORIGIN','PRIVATE_REDIS_PASSWORD','PATH'].includes(k)));
- Object.assign(env,{PORT:'3098',PRIVATE_DB_MODE:'runtime',PRIVATE_API_DB_PASSWORD:p,DATABASE_URL:'postgres://collection_api_runtime:'+p+'@postgres:5432/smart_collection'});
+ Object.assign(env,{AUTH_PRIVATE_RATE_SECRET_B64:randomBytes(32).toString('base64'),PORT:'3098',PRIVATE_DB_MODE:'runtime',PRIVATE_API_DB_PASSWORD:p,DATABASE_URL:'postgres://collection_api_runtime:'+p+'@postgres:5432/smart_collection'});
  assert.equal(readAuthMode(env).config.databaseRole,'collection_api_runtime');
  assert.throws(()=>readAuthMode({...env,PRIVATE_POSTGRES_PASSWORD:process.env.PRIVATE_POSTGRES_PASSWORD}),/privileged_database_secret/);
  assert.throws(()=>readAuthMode({...env,DATABASE_URL:process.env.DATABASE_URL}),/invalid_private_database_configuration/);
