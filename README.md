@@ -546,3 +546,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-03e1 還原隔離門檻
 
 [備份還原安全封鎖與來源權利保護](docs/architecture/source-03e1-restore-quarantine.md)：Migration 026 與持久化權利政策整合；真正的隔離還原工具仍待 SOURCE-03e2，禁止直接對正式 DB 設置 quarantine。
+
+## SOURCE-03e2 隔離備份與還原
+
+[備份工具、SHA-256 驗證及隔離還原](docs/architecture/source-03e2-isolated-backup-restore.md)：產出隔離復原檔案，並非正式可部署資料庫；不自動恢復文章保存權利。
