@@ -228,6 +228,8 @@ jobs:
         run: docker compose --env-file .env -f infra/compose.yaml exec -T api node - < tests/auth-private-runtime.integration.cjs
       - name: SOURCE-03a private snapshot schema constraints
         run: docker compose --env-file .env -f infra/compose.yaml exec -T postgres psql -U smart_collection -d smart_collection -v ON_ERROR_STOP=1 < tests/sql/content_snapshots.smoke.sql
+      - name: SOURCE-03d2a rights schema constraints
+        run: docker compose --env-file .env -f infra/compose.yaml exec -T postgres psql -U smart_collection -d smart_collection -v ON_ERROR_STOP=1 < tests/sql/source_storage_rights.smoke.sql
       - name: SOURCE-03b3/03c1/03c2/03d1 PostgreSQL snapshot lifecycle integration
         timeout-minutes: 5
         run: |
@@ -241,6 +243,8 @@ jobs:
           node --test tests/api.after-restart.test.cjs
       - name: SOURCE-03a snapshot constraints after repeated migration
         run: docker compose --env-file .env -f infra/compose.yaml exec -T postgres psql -U smart_collection -d smart_collection -v ON_ERROR_STOP=1 < tests/sql/content_snapshots.smoke.sql
+      - name: SOURCE-03d2a rights schema constraints after repeated migration
+        run: docker compose --env-file .env -f infra/compose.yaml exec -T postgres psql -U smart_collection -d smart_collection -v ON_ERROR_STOP=1 < tests/sql/source_storage_rights.smoke.sql
       - name: Verify AUTH-05a ownership after repeated migration
         run: docker compose --env-file .env -f infra/compose.yaml exec -T postgres psql -U smart_collection -d smart_collection -v ON_ERROR_STOP=1 < tests/sql/bookmark_ownership.smoke.sql
       - name: Verify AUTH-01 identities survived reused volume migration

@@ -518,3 +518,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-03d1 私人快照到期清除
 
 [批次清除、交易鎖與保存期限](docs/architecture/source-03d1-snapshot-retention.md)：內部 maintenance core 與 disposable PostgreSQL CI；正式排程尚未啟用。
+
+## SOURCE-03d2a 持久化來源保存權利
+
+[權利紀錄、不可逆撤銷與來源版本隔離](docs/architecture/source-03d2a-storage-rights.md)：Migration 024 與初次／重複 migration 約束測試；尚未接線正式權利 provider。
