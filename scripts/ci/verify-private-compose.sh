@@ -364,6 +364,79 @@ test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/auth-header" "$url/ap
 test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/auth-header" -H 'Content-Type: application/json' -d '{"url":"https://example.test/gateway-ci"}' "$url/api/v1/bookmarks")" = 201
 "${compose[@]}" exec -T api node - < tests/auth-private-gateway-check.cjs
 
+# SOURCE-04c real private bearer routes via HTTPS gateway, no external source traffic.
+test "$("${api[@]}" -o /dev/null -w '%{http_code}' "$url/api/v1/source/snapshots")" = 401
+test "$("${api[@]}" -o "$d/source-bookmark.json" -w '%{http_code}' -H @"$d/auth-header" -H 'Content-Type: application/json' -d '{"url":"https://article.example.org/source-http-ci"}' "$url/api/v1/bookmarks")" = 201
+source_bookmark="$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1])).data.id)' "$d/source-bookmark.json")"
+source_owner="$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1])).id)' "$d/account.json")"
+source_request="$(node -e 'process.stdout.write(JSON.stringify({bookmarkId:process.argv[1],requestId:"e7000000-0000-4000-8000-000000000001",operation:"INITIAL_CAPTURE",consent:"INITIAL_CAPTURE_PERMISSION"}))' "$source_bookmark")"
+test "$("${api[@]}" -o "$d/source-task.json" -D "$d/source-headers" -w '%{http_code}' -H @"$d/auth-header" -H 'Content-Type: application/json' --data-binary "$source_request" "$url/api/v1/source/tasks")" = 202
+grep -qi '^cache-control: no-store' "$d/source-headers"
+source_job="$(node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.status!=="AWAITING_POLICY"||v.created!==true||v.networkEnabled!==false)process.exit(1);process.stdout.write(v.jobId)' "$d/source-task.json")"
+test "$("${api[@]}" -o "$d/source-replay.json" -w '%{http_code}' -H @"$d/auth-header" -H 'Content-Type: application/json' --data-binary "$source_request" "$url/api/v1/source/tasks")" = 202
+node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.created!==false||v.jobId!==process.argv[2])process.exit(1)' "$d/source-replay.json" "$source_job"
+test "$("${api[@]}" -o "$d/source-status.json" -w '%{http_code}' -H @"$d/auth-header" "$url/api/v1/source/task?bookmarkId=$source_bookmark&jobId=$source_job")" = 200
+node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.jobId!==process.argv[2]||v.status!=="AWAITING_POLICY"||v.attemptCount!==0||v.networkEnabled!==false||"leaseId" in v||"ownerId" in v)process.exit(1)' "$d/source-status.json" "$source_job"
+test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/auth-header" -H 'Content-Type: application/json' -d '{}' "$url/api/v1/source/tasks")" = 400
+test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/auth-header" -H 'Origin: https://other.example.org' "$url/api/v1/source/snapshots?bookmarkId=$source_bookmark")" = 403
+test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/auth-header" "$url/api/v1/source/snapshots?bookmarkId=$source_bookmark&limit=51")" = 400
+test "$("${api[@]}" -o "$d/source-empty.json" -w '%{http_code}' -H @"$d/auth-header" "$url/api/v1/source/snapshots?bookmarkId=$source_bookmark")" = 200
+node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.data.length||v.nextCursor!==null)process.exit(1)' "$d/source-empty.json"
+# Seed only disposable, independently approved content. No user-provided production evidence.
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -v bookmark="$source_bookmark" -U smart_collection -d smart_collection <<'SQL'
+INSERT INTO public.source_storage_rights(owner_id,canonical_url_sha256,raw_content_sha256,final_url_sha256,rights_basis,rights_reference,issued_at,valid_until,revoked_at)
+SELECT b.owner_id,encode(sha256(convert_to(b.canonical_url,'UTF8')),'hex'),encode(sha256(convert_to(v.body,'UTF8')),'hex'),
+ encode(sha256(convert_to(b.canonical_url,'UTF8')),'hex'),'OWNER_AUTHORIZED','ci:source-http',
+ clock_timestamp()-interval '2 minutes',clock_timestamp()+interval '10 minutes',
+ CASE WHEN v.body='revoked body' THEN clock_timestamp() END
+FROM public.bookmarks b CROSS JOIN (VALUES('first body'),('second body'),('revoked body')) v(body) WHERE b.id=:'bookmark'::uuid;
+INSERT INTO public.content_snapshots(id,owner_id,bookmark_id,canonical_url,operation,capture_method,parser_version,raw_content_sha256,
+ captured_at,retention_until,rights_status,rights_basis,rights_reference,coverage,article_text,final_url_sha256)
+SELECT v.id::uuid,b.owner_id,b.id,b.canonical_url,'INITIAL_CAPTURE','PLAIN_TEXT',1,encode(sha256(convert_to(v.body,'UTF8')),'hex'),
+ clock_timestamp()-v.age*interval '1 second',clock_timestamp()+interval '5 minutes','STORAGE_APPROVED','OWNER_AUTHORIZED','ci:source-http','PARTIAL',
+ v.body,encode(sha256(convert_to(b.canonical_url,'UTF8')),'hex')
+FROM public.bookmarks b CROSS JOIN (VALUES
+ ('e7000000-0000-4000-8000-000000000011','first body',30),
+ ('e7000000-0000-4000-8000-000000000012','second body',20),
+ ('e7000000-0000-4000-8000-000000000013','revoked body',10)
+) v(id,body,age) WHERE b.id=:'bookmark'::uuid;
+SQL
+first=e7000000-0000-4000-8000-000000000011
+second=e7000000-0000-4000-8000-000000000012
+denied=e7000000-0000-4000-8000-000000000013
+test "$("${api[@]}" -o "$d/source-page.json" -w '%{http_code}' -H @"$d/auth-header" "$url/api/v1/source/snapshots?bookmarkId=$source_bookmark&limit=1")" = 200
+node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.data.length!==1||v.data[0].snapshotId!==process.argv[2]||v.nextCursor!==process.argv[2]||"articleText" in v.data[0])process.exit(1)' "$d/source-page.json" "$second"
+test "$("${api[@]}" -o "$d/source-page2.json" -w '%{http_code}' -H @"$d/auth-header" "$url/api/v1/source/snapshots?bookmarkId=$source_bookmark&limit=1&after=$second")" = 200
+node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.data.length!==1||v.data[0].snapshotId!==process.argv[2]||v.nextCursor!==null)process.exit(1)' "$d/source-page2.json" "$first"
+test "$("${api[@]}" -o "$d/source-body.json" -D "$d/source-read-headers" -w '%{http_code}' -H @"$d/auth-header" "$url/api/v1/source/snapshot?bookmarkId=$source_bookmark&snapshotId=$second")" = 200
+grep -qi '^cache-control: no-store' "$d/source-read-headers"
+node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.articleText!=="second body"||v.accessScope!=="PRIVATE"||v.aiProcessingAuthorized!==false||v.sharingAuthorized!==false||"rawContentSha256" in v)process.exit(1)' "$d/source-body.json"
+test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/auth-header" "$url/api/v1/source/snapshot?bookmarkId=$source_bookmark&snapshotId=$denied")" = 404
+test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/auth-header" "$url/api/v1/source/snapshots?bookmarkId=$source_bookmark&after=$denied")" = 404
+# Second real account: same IDs must not disclose task, list or content.
+"${compose[@]}" exec -T api node - < tests/auth-private-gateway-fixture.cjs
+"${compose[@]}" exec -T api cat /tmp/collection-gateway-ci-account > "$d/source-other.json"
+node -e 'const {email,password}=JSON.parse(require("fs").readFileSync(process.argv[1]));process.stdout.write(JSON.stringify({email,password,deviceLabel:"Source CI other"}))' "$d/source-other.json" > "$d/source-other-login.json"
+test "$("${api[@]}" -o "$d/source-other-session.json" -w '%{http_code}' -H 'Content-Type: application/json' --data-binary @"$d/source-other-login.json" "$url/api/v1/auth/login")" = 200
+node -e 'const t=JSON.parse(require("fs").readFileSync(process.argv[1])).accessToken;if(!t)process.exit(1);process.stdout.write("Authorization: Bearer "+t+"\\n")' "$d/source-other-session.json" > "$d/source-other-header"
+for source_path in "task?bookmarkId=$source_bookmark&jobId=$source_job" "snapshots?bookmarkId=$source_bookmark" "snapshot?bookmarkId=$source_bookmark&snapshotId=$second"; do
+ test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/source-other-header" "$url/api/v1/source/$source_path")" = 404
+done
+test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/source-other-header" -H 'Content-Type: application/json' --data-binary "$source_request" "$url/api/v1/source/tasks")" = 404
+# Revocation must immediately hide a snapshot, even before physical purge.
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -v owner="$source_owner" -U smart_collection -d smart_collection <<'SQL'
+UPDATE public.source_storage_rights SET revoked_at=clock_timestamp()
+WHERE owner_id=:'owner'::uuid AND rights_reference='ci:source-http' AND revoked_at IS NULL;
+SQL
+test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/auth-header" "$url/api/v1/source/snapshot?bookmarkId=$source_bookmark&snapshotId=$second")" = 404
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -v bookmark="$source_bookmark" -U smart_collection -d smart_collection <<'SQL'
+DELETE FROM public.source_capture_jobs WHERE bookmark_id=:'bookmark'::uuid;
+DELETE FROM public.content_snapshots WHERE bookmark_id=:'bookmark'::uuid;
+SQL
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection < apps/api/db/036_source_private_queries.sql
+echo 'SOURCE-04c PASS: real HTTPS tasks, pagination, content, revocation and cross-account isolation.'
+
+
 # Opt-in production Web BFF: same real API, isolated network and temporary CA.
 export PRIVATE_GATEWAY_CADDYFILE="$d/Caddyfile.web.ci"
 sed '/^{$PRIVATE_.*_ORIGIN} {/a\    tls internal' infra/Caddyfile.private.web > "$PRIVATE_GATEWAY_CADDYFILE"
