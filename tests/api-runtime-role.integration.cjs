@@ -40,6 +40,42 @@ const pool=new Pool({host:'postgres',database:'smart_collection',user:'collectio
    'ALTER ROLE smart_collection NOLOGIN',
    "SELECT * FROM public.run_snapshot_maintenance('expired',1)"
   ])await assert.rejects(pool.query(sql),e=>e.code==='42501');
-  console.log('SOURCE-04a2a PASS: runtime login, bookmark transaction, and forbidden operations');
+  // Start an additional demo-mode API in the disposable API container, with
+  // ONLY the runtime credential. Keep the regular CI API untouched.
+  const {spawn}=require('node:child_process');
+  const {once}=require('node:events');
+  const {setTimeout:sleep}=require('node:timers/promises');
+  const token='runtime-ci-'+randomUUID(),url='https://example.org/runtime-'+randomUUID();
+  const child=spawn(process.execPath,['apps/api/dist/main.js'],{env:{
+   PATH:process.env.PATH,NODE_ENV:'development',ALLOW_DEMO_AUTH:'true',DEMO_BEARER_TOKEN:token,
+   PORT:'3098',DATABASE_URL:'postgres://collection_api_runtime:'+password+'@postgres:5432/smart_collection'
+  },stdio:'ignore'});
+  const exited=once(child,'exit');
+  try{
+   const origin='http://127.0.0.1:3098';
+   let ready=false;
+   for(let i=0;i<50;i++){
+    if(child.exitCode!==null||child.signalCode!==null)break;
+    try{if((await fetch(origin+'/health',{signal:AbortSignal.timeout(500)})).ok){ready=true;break;}}catch{}
+    await sleep(200);
+   }
+   assert.ok(ready,'restricted runtime API did not start');
+   const headers={'Content-Type':'application/json',Authorization:'Bearer '+token};
+   const options={method:'POST',headers,body:JSON.stringify({url,clientRequestId:randomUUID()})};
+   assert.equal((await fetch(origin+'/api/v1/bookmarks')).status,401);
+   const first=await fetch(origin+'/api/v1/bookmarks',options);
+   assert.equal(first.status,201);
+   const saved=await first.json();assert.equal(saved.alreadySaved,false);
+   const repeat=await fetch(origin+'/api/v1/bookmarks',options);
+   assert.equal(repeat.status,201);assert.equal((await repeat.json()).data.id,saved.data.id);
+   const list=await fetch(origin+'/api/v1/bookmarks?limit=100',{headers});
+   assert.equal(list.status,200);assert.ok((await list.json()).data.some(x=>x.id===saved.data.id));
+  }finally{
+   if(child.exitCode===null&&child.signalCode===null)child.kill('SIGTERM');
+   const timer=setTimeout(()=>child.kill('SIGKILL'),5000);
+   try{await exited;}finally{clearTimeout(timer);}
+   await pool.query("DELETE FROM bookmarks WHERE owner_id='00000000-0000-4000-8000-000000000001' AND canonical_url=$1",[url]);
+  }
+  console.log('SOURCE-04a2a PASS: runtime login, forbidden operations, and actual restricted NestJS bookmark API');
  }finally{await pool.end();}
 })().catch(e=>{console.error(e.name,e.code??'',e.message);process.exitCode=1;});
