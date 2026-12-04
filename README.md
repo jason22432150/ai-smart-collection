@@ -558,3 +558,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04a2a API Runtime 角色基準
 
 [API 專用角色與權限白名單](docs/architecture/source-04a2a-api-runtime-role.md)：Migration 028 建立預設 NOLOGIN 的受限角色，CI 暫時登入驗證；正式 API 連線切換與 operator 隔離仍待完成。
+
+## SOURCE-04a2b 私人 API 憑證與 Operator 分離
+
+[私人 runtime 配置、資料庫角色啟動檢查及獨立 Operator](docs/architecture/source-04a2b-private-runtime-operator.md)：正式 API 容器仍保留 legacy 配置；實際切換與完整隔離待 SOURCE-04a2c。

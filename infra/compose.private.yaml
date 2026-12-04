@@ -94,6 +94,27 @@ services:
       timeout: 3s
       retries: 20
     networks: [backend]
+  auth-operator:
+    profiles: ["auth-operator"]
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+    entrypoint: ["node", "apps/api/dist/auth-operator.cjs"]
+    command: ["help"]
+    environment:
+      AUTH_OPERATOR_LOCAL: "1"
+      AUTH_OPERATOR_PRIVATE: "1"
+      AUTH_OPERATOR_ISOLATED: "1"
+      AUTH_OPERATOR_GOOGLE_ENABLED: ${AUTH_PRIVATE_GOOGLE:-false}
+      PRIVATE_OPERATOR_DB_PASSWORD: ${PRIVATE_POSTGRES_PASSWORD:?Set PRIVATE_POSTGRES_PASSWORD}
+      DATABASE_URL: postgres://smart_collection:${PRIVATE_POSTGRES_PASSWORD:?Set PRIVATE_POSTGRES_PASSWORD}@postgres:5432/smart_collection
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    networks: [backend]
   snapshot-maintenance-provision:
     profiles: ["snapshot-maintenance"]
     image: postgres:17-alpine
