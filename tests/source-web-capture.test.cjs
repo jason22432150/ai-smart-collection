@@ -3,13 +3,13 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {createCaptureGrantService}=require('../apps/api/src/source-capture-grant.cjs');
 const {createPublicWebTransport}=require('../apps/api/src/source-https.cjs');
-const {createWebArticleCapture,createWebArticleSnapshotDraft}=require('../apps/api/src/source-web-capture.cjs');
+const {createWebArticleCapture,createWebArticleSnapshotDraft,createWebArticleSnapshotWriter}=require('../apps/api/src/source-web-capture.cjs');
 const {EventEmitter}=require('node:events');
 const {Readable}=require('node:stream');
 const ids=Array.from({length:3},(_,i)=>'00000000-0000-4000-8000-'+String(i+10).padStart(12,'0'));
 const [userId,sessionId,bookmarkId]=ids;
 const url='https://article.example.org/source';
-async function fixture({rights=()=>true,afterDns=()=>{},responses=[{}],snapshotPolicy=null}={}){
+async function fixture({rights=()=>true,afterDns=()=>{},responses=[{}],snapshotPolicy=null,writer=null}={}){
  let live=true,t=Date.parse('2026-01-01T00:00:00Z'),source=url,dns=0,sends=0;
  const grants=createCaptureGrantService({now:()=>t,accessTokens:{verifyDetailed:async()=>({userId,sessionId,expiresAt:Math.floor(t/1000)+900})},pool:{query:async()=>live?{rowCount:1,rows:[{canonical_url:source,expires_at:new Date(t+600000)}]}:{rowCount:0,rows:[]}}});
  const input={accessToken:'fixture',bookmarkId,operation:'INITIAL_CAPTURE',stage:'ARTICLE',approved:true};
@@ -27,7 +27,7 @@ async function fixture({rights=()=>true,afterDns=()=>{},responses=[{}],snapshotP
   });return req;
  }});
  const config={grants,transport,rightsPolicy:rights};
- const capture=snapshotPolicy===null?createWebArticleCapture(config):createWebArticleSnapshotDraft({...config,snapshotPolicy,now:()=>t});
+ const capture=writer!==null?createWebArticleSnapshotWriter({...config,...writer,snapshotPolicy,now:()=>t}):snapshotPolicy===null?createWebArticleCapture(config):createWebArticleSnapshotDraft({...config,snapshotPolicy,now:()=>t});
  return {capture,input:{...input,grant:issued.grant},counts:()=>({dns,sends}),disable:()=>live=false,advance:ms=>t+=ms};
 }
 test('integrates real grant, pinned transport and offline parser without storage or AI permission',async()=>{
@@ -115,4 +115,57 @@ test('transient rights rejection prevents storage policy invocation',async()=>{
  const f=await fixture({rights:()=>false,snapshotPolicy:p=>{calls++;return validStorage(p);}});
  await assert.rejects(f.capture(f.input),{message:'web_capture_rejected'});
  assert.equal(calls,0);assert.deepEqual(f.counts(),{dns:0,sends:0});
+});
+
+function writerFixture({duplicate=false,missingExisting=false,deny=false,failInsert=false,denyLock=0,shorten=false}={}){
+ const statements=[],snapshotId='00000000-0000-4000-8000-000000000099';
+ let locks=0,released=0;
+ const client={async query(sql,params){
+  statements.push({sql,params});
+  if(sql.startsWith('SELECT b.id'))return {rowCount:++locks===denyLock?0:1};
+  if(sql.startsWith('INSERT INTO content_snapshots')){
+   if(failInsert)throw Error('sensitive db details');
+   return duplicate?{rowCount:0,rows:[]}:{rowCount:1,rows:[{id:snapshotId}]};
+  }
+  if(sql.startsWith('SELECT id FROM content_snapshots'))return missingExisting?{rowCount:0,rows:[]}:{rowCount:1,rows:[{id:snapshotId}]};
+  assert.ok(['BEGIN','COMMIT','ROLLBACK'].includes(sql));
+  return {rowCount:0};
+ },release(){released++;}};
+ const writer={pool:{connect:async()=>client},transactionRightsPolicy:async(c,p)=>{
+  assert.equal(c,client);assert.equal(p.userId,userId);assert.equal(p.sessionId,sessionId);
+  assert.equal(p.bookmarkId,bookmarkId);assert.equal(p.canonicalUrl,url);
+  assert.match(p.rawContentSha256,/^[a-f0-9]{64}$/);
+  return deny?null:{...validStorage(p),retentionUntil:Date.parse(p.capturedAt)+(shorten?3600000:86400000)};
+ }};
+ return {writer,statements,snapshotId,released:()=>released};
+}
+test('transaction writer uses trusted capture fields and returns only receipt',async()=>{
+ const w=writerFixture({shorten:true});
+ const f=await fixture({writer:w.writer,snapshotPolicy:validStorage});
+ const receipt=await f.capture({...f.input,ownerId:'attacker',draft:{articleText:'forged'}});
+ assert.deepEqual(receipt,{snapshotId:w.snapshotId,status:'CREATED',persistentStorageAuthorized:false,aiProcessingAuthorized:false});
+ const q=w.statements.find(x=>x.sql.startsWith('INSERT'));
+ assert.equal(q.params[0],userId);assert.equal(q.params[1],bookmarkId);assert.equal(q.params[2],url);
+ assert.equal(q.params[16],'測試本文');assert.equal(Date.parse(q.params[8])-Date.parse(q.params[7]),3600000);
+ assert.match(q.sql,/ON CONFLICT.*DO NOTHING/);
+ assert.equal(w.statements[0].sql,'BEGIN');assert.equal(w.statements.at(-1).sql,'COMMIT');
+ assert.equal(w.released(),1);await assert.rejects(f.capture(f.input),{message:'web_capture_rejected'});
+});
+test('duplicate only returns matching live snapshot and never extends expiry',async()=>{
+ const w=writerFixture({duplicate:true});
+ const f=await fixture({writer:w.writer,snapshotPolicy:validStorage});
+ assert.equal((await f.capture(f.input)).status,'UNCHANGED');
+ const q=w.statements.find(x=>x.sql.startsWith('SELECT id FROM content_snapshots'));
+ assert.match(q.sql,/retention_until>clock_timestamp\(\)/);
+ assert.match(q.sql,/retention_until<=\$8/);
+ assert.equal(w.statements.some(x=>x.sql.startsWith('UPDATE')),false);
+});
+test('transaction rolls back on rights denial, stale authority, failed insert or incompatible duplicate',async()=>{
+ for(const opts of [{deny:true},{denyLock:1},{denyLock:2},{denyLock:3},{failInsert:true},{duplicate:true,missingExisting:true}]){
+  const w=writerFixture(opts);
+  const f=await fixture({writer:w.writer,snapshotPolicy:validStorage});
+  await assert.rejects(f.capture(f.input),{message:'snapshot_write_rejected'});
+  assert.equal(w.statements.at(-1).sql,'ROLLBACK');assert.equal(w.released(),1);
+  assert.equal(w.statements.some(x=>x.sql==='COMMIT'),false);
+ }
 });

@@ -8,7 +8,7 @@ class WebCaptureError extends Error{constructor(code){super(code);this.name='Web
 const fail=code=>{throw new WebCaptureError(code);};
 const MAX_RETENTION_MS=30*24*60*60*1000;
 const RIGHTS_BASES=new Set(['OWNER_AUTHORIZED','LICENSE_PERMITS_STORAGE']);
-function buildWebArticleCapture({grants,transport,rightsPolicy},snapshotPolicy=null,now=Date.now){
+function buildWebArticleCapture({grants,transport,rightsPolicy},snapshotPolicy=null,now=Date.now,write=null){
  if(typeof grants?.consumeForArticle!=='function'||typeof transport!=='function'||typeof rightsPolicy!=='function')throw TypeError('invalid_web_capture_configuration');
  const claim=grants.consumeForArticle.bind(grants);
  return async function capture(input){
@@ -67,7 +67,7 @@ function buildWebArticleCapture({grants,transport,rightsPolicy},snapshotPolicy=n
   if(!await authorize(fetched.finalUrl))fail('web_capture_rejected');
   const checkedAt=now();
   if(!Number.isSafeInteger(checkedAt)||checkedAt<capturedAt||checkedAt>=approved.retentionUntil)fail('snapshot_draft_rejected');
-  return Object.freeze({
+  const draft=Object.freeze({
    draftOnly:true,persistentStorageAuthorized:false,aiProcessingAuthorized:false,
    ownerId:proof.decision.userId,bookmarkId:result.bookmarkId,canonicalUrl:proof.url,
    operation:result.operation,captureMethod:result.method??'METADATA_ONLY',parserVersion:1,
@@ -78,6 +78,8 @@ function buildWebArticleCapture({grants,transport,rightsPolicy},snapshotPolicy=n
    title:result.metadata.title,description:result.metadata.description,author:result.metadata.author,
    sourcePublishedAt:result.metadata.publishedAt,articleText:result.article,truncated:result.truncated
   });
+  // Private call chain; callers cannot submit a draft, proof or writer through input.
+  return write===null?draft:write(draft,Object.freeze({proof,finalUrl:fetched.finalUrl}));
  };
 }
 function createWebArticleCapture(config={}){return buildWebArticleCapture(config);}
@@ -85,4 +87,11 @@ function createWebArticleSnapshotDraft({snapshotPolicy,now=Date.now,...config}={
  if(typeof snapshotPolicy!=='function'||typeof now!=='function')throw TypeError('invalid_snapshot_draft_configuration');
  return buildWebArticleCapture(config,snapshotPolicy,now);
 }
-module.exports={createWebArticleCapture,createWebArticleSnapshotDraft,WebCaptureError};
+// Disabled in production; requires a transaction-bound trusted storage policy.
+function createWebArticleSnapshotWriter({pool,transactionRightsPolicy,snapshotPolicy,now=Date.now,...config}={}){
+ if(typeof snapshotPolicy!=='function'||typeof now!=='function')throw TypeError('invalid_snapshot_draft_configuration');
+ const {createTransactionalSnapshotWriter}=require('./source-snapshot-writer.cjs');
+ const write=createTransactionalSnapshotWriter({pool,transactionRightsPolicy});
+ return buildWebArticleCapture(config,snapshotPolicy,now,write);
+}
+module.exports={createWebArticleCapture,createWebArticleSnapshotDraft,createWebArticleSnapshotWriter,WebCaptureError};

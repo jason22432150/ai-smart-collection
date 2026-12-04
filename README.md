@@ -498,3 +498,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-03b1 私人快照保存前置層
 
 [獨立保存權利政策與記憶體 draft](docs/architecture/source-03b1-snapshot-draft.md)：綁定真實擷取內容、來源與帳號，限制保存期限；不啟用資料庫 writer、公開 API 或 AI。
+
+## SOURCE-03b2 內部交易式快照寫入
+
+[交易、即時授權、冪等與正式啟用門檻](docs/architecture/source-03b2-snapshot-writer.md)：未接線的內部 writer 與離線測試，不啟用正式保存、讀取 API 或 AI。
