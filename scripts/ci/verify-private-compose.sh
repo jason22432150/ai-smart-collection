@@ -95,6 +95,9 @@ unset admin_password
 "${review[@]}" run --rm --no-deps -T source-review-provision
 "${review[@]}" build source-review-worker
 "${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection <<'SQL'
+-- Clear any remaining revoked waiting fixture, so the one-shot has one valid candidate.
+DELETE FROM public.source_capture_jobs j USING public.auth_sessions s
+ WHERE j.session_id=s.id AND s.revoked_at IS NOT NULL AND j.status='AWAITING_POLICY';
 INSERT INTO public.source_capture_jobs(id,owner_id,session_id,bookmark_id,request_id,source_url_sha256,operation,consent,created_at,expires_at)
 SELECT 'e1000000-0000-4000-8000-000000000005',owner_id,session_id,bookmark_id,gen_random_uuid(),source_url_sha256,
  operation,consent,clock_timestamp(),clock_timestamp()+interval '2 minutes'
