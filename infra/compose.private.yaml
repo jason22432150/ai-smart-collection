@@ -105,9 +105,9 @@ services:
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
-        case "$SNAPSHOT_DB_PASSWORD" in *[!0-9a-f]*) exit 1;; esac
-        test "${#SNAPSHOT_DB_PASSWORD}" -eq 64
-        test "$SNAPSHOT_DB_PASSWORD" != "$PGPASSWORD"
+        case "$$SNAPSHOT_DB_PASSWORD" in *[!0-9a-f]*) exit 1;; esac
+        test "$${#SNAPSHOT_DB_PASSWORD}" -eq 64
+        test "$$SNAPSHOT_DB_PASSWORD" != "$$PGPASSWORD"
         psql -X -q -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /maintenance/provision.sql
     depends_on:
       migrate:
