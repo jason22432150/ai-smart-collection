@@ -63,10 +63,19 @@ async function main(){
    // Explicit opt-in helps avoid accidental invocation from a service process.
    if(process.env.AUTH_OPERATOR_LOCAL!=='1'||!process.env.DATABASE_URL)throw new UsageError();
    if(process.env.AUTH_OPERATOR_PRIVATE!==undefined&&process.env.AUTH_OPERATOR_PRIVATE!=='1')throw new UsageError();
-   if(process.env.AUTH_OPERATOR_PRIVATE==='1'){
-     // Use the same compiled runtime contract, including the exact DB URL.
+   if(process.env.AUTH_OPERATOR_ISOLATED!==undefined&&process.env.AUTH_OPERATOR_ISOLATED!=='1')throw new UsageError();
+   if(process.env.AUTH_OPERATOR_ISOLATED==='1'){
+     // Standalone operator receives no API signing, mail or Redis secrets.
+     const e=process.env,p=e.PRIVATE_OPERATOR_DB_PASSWORD;
+     if(e.AUTH_OPERATOR_PRIVATE!=='1'||typeof p!=='string'||! /^[a-f0-9]{64}$/.test(p)||new Set(p).size<8||
+        e.DATABASE_URL!=='postgres://smart_collection:'+p+'@postgres:5432/smart_collection'||
+        !['true','false'].includes(e.AUTH_OPERATOR_GOOGLE_ENABLED)||
+        Object.keys(e).some(k=>k.startsWith('AUTH_PRIVATE_')||['PRIVATE_API_DB_PASSWORD','PRIVATE_POSTGRES_PASSWORD','PRIVATE_REDIS_PASSWORD'].includes(k)))throw new UsageError();
+     if(cmd.command==='invite'&&cmd.provider==='GOOGLE'&&e.AUTH_OPERATOR_GOOGLE_ENABLED!=='true')throw new UsageError();
+   }else if(process.env.AUTH_OPERATOR_PRIVATE==='1'){
+     // Legacy operator only. Runtime mode never grants operator authority.
      let mode;try{mode=require('./auth-mode.js').readAuthMode(process.env);}catch{throw new UsageError();}
-     if(mode.kind!=='private')throw new UsageError();
+     if(mode.kind!=='private'||mode.config.databaseMode!=='legacy')throw new UsageError();
      if(cmd.command==='invite'&&cmd.provider==='GOOGLE'&&!mode.config.nativeGoogle)throw new UsageError();
    }
    pool=new Pool({connectionString:process.env.DATABASE_URL,max:1,connectionTimeoutMillis:3000,statement_timeout:5000,lock_timeout:2000,query_timeout:8000});
