@@ -89,6 +89,9 @@ jobs:
         run: node --test tests/source-review-runner.test.cjs
       - name: SOURCE-04b2d1 exact transient source evidence tests
         run: node --test tests/source-read-evidence.test.cjs
+      - name: SOURCE-04b2d3a lease-bound egress validation
+        timeout-minutes: 2
+        run: node --test tests/source-egress-validation.test.cjs
       - name: Upload generated lockfile for deterministic follow-up
         uses: actions/upload-artifact@v4
         with:
