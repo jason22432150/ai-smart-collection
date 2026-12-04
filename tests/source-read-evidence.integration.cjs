@@ -17,8 +17,9 @@ async function main(){
  const r=(await pool.query("SELECT current_user AS who,session_user AS login,rolsuper,rolcreatedb,rolcreaterole,rolinherit,rolreplication,rolbypassrls FROM pg_roles WHERE rolname=current_user")).rows[0];
  assert.deepEqual(r,{who:'source_fetch_worker',login:'source_fetch_worker',rolsuper:false,rolcreatedb:false,rolcreaterole:false,rolinherit:false,rolreplication:false,rolbypassrls:false});
  if(process.env.CI_READ_EVIDENCE_REVOKED==='1'){
-  assert.deepEqual(await check(canonicalUrl),verdict(false));
-  assert.deepEqual(await check('https://article.example.org/redirect'),verdict(false));
+  const fresh=createLeaseReadEvidence({...base,jobId:'e2000000-0000-4000-8000-000000000004',leaseId:'e2000000-0000-4000-8000-000000000005'}).check;
+  assert.deepEqual(await fresh(canonicalUrl),verdict(false));
+  assert.deepEqual(await fresh('https://article.example.org/redirect'),verdict(false));
   console.log('SOURCE-04b2d1 PASS: canonical revocation denies redirect evidence');
   return;
  }
@@ -26,6 +27,8 @@ async function main(){
  assert.deepEqual(await check('https://article.example.org/redirect'),verdict(true));
  for(const target of ['https://article.example.org/unknown','https://article.example.org/redirect?other=1','https://article.example.org/expired','https://article.example.org/revoked','https://article.example.org/refresh-only','https://article.example.org/other-owner','https://other.example.org/redirect','https://127.0.0.1/','http://article.example.org/redirect','https://article.example.org/redirect#fragment'])
   assert.deepEqual(await check(target),verdict(false));
+ const revokedSession=createLeaseReadEvidence({...base,jobId:'e2000000-0000-4000-8000-000000000006',leaseId:'e2000000-0000-4000-8000-000000000007'}).check;
+ assert.deepEqual(await revokedSession(canonicalUrl),verdict(false));
  for(const patch of [{leaseId:randomUUID()},{jobId:randomUUID()},{canonicalUrl:'https://article.example.org/other'},{operation:'REFRESH_SOURCE'}])
   assert.deepEqual(await createLeaseReadEvidence({...base,...patch}).check(canonicalUrl),verdict(false));
  for(const sql of ['SELECT * FROM public.source_read_evidence','SELECT * FROM public.source_capture_jobs','SELECT * FROM public.bookmarks','SELECT * FROM public.auth_sessions','SELECT * FROM public.content_snapshots','SELECT * FROM public.source_storage_rights','UPDATE public.source_read_evidence SET revoked_at=NULL WHERE false','DELETE FROM public.source_read_evidence WHERE false','SELECT * FROM public.claim_source_review()','SET ROLE smart_collection','SET ROLE collection_api_runtime','CREATE TABLE public.forbidden_fetch_test(id int)'])
