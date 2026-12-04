@@ -510,3 +510,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-03c1 私人快照單筆讀取
 
 [即時 Session、owner ACL、獨立讀取權利與過期拒讀](docs/architecture/source-03c1-snapshot-reader.md)：內部 Reader 與 disposable PostgreSQL 整合測試；不啟用 HTTP、分享或 AI。
+
+## SOURCE-03c2 私人快照版本列表
+
+[權利過濾、精確 Keyset Pagination 與游標隔離](docs/architecture/source-03c2-snapshot-pagination.md)：內部版本列表與真實 PostgreSQL CI，正式端點仍未啟用。

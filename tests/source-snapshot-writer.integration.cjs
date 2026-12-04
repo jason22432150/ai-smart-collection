@@ -9,7 +9,7 @@ const {approveAccount,suspendAccount}=require('./apps/api/dist/auth-admission.cj
 const {createAccessTokenService}=require('./apps/api/dist/auth-access-token.cjs');
 const {createCaptureGrantService}=require(process.env.SOURCE_TEST_DIR+'/source-capture-grant.cjs');
 const {createWebArticleSnapshotWriter}=require(process.env.SOURCE_TEST_DIR+'/source-web-capture.cjs');
-const {createPrivateSnapshotReader}=require(process.env.SOURCE_TEST_DIR+'/source-snapshot-reader.cjs');
+const {createPrivateSnapshotReader,createPrivateSnapshotLister}=require(process.env.SOURCE_TEST_DIR+'/source-snapshot-reader.cjs');
 if(process.env.SOURCE_TEST_DISPOSABLE!=='1')throw Error('disposable CI only');
 const pool=new Pool({connectionString:process.env.DATABASE_URL,max:10,statement_timeout:15000,lock_timeout:8000});
 const prefix='snap_'+randomBytes(5).toString('hex'),ids=[],password='violet comet orchard 47';
@@ -130,6 +130,66 @@ async function checkReader(a,b,ba,bb,first,other){
  await suspendAccount(pool,blocked.userId);
  await assert.rejects(reader()(readInput(blocked,blockBookmark,blockSnap.snapshotId)),{message:'snapshot_read_rejected'});
 }
+const lister=(transactionReadPolicy=readPolicy)=>createPrivateSnapshotLister({pool,accessTokens:tokens,transactionReadPolicy});
+async function checkLister(a,b,bb,other){
+ assert.throws(()=>createPrivateSnapshotLister({pool,accessTokens:tokens}),{message:'invalid_snapshot_lister_configuration'});
+ const history=await bookmark(a,'/versions'),empty=await bookmark(a,'/empty');
+ const base={accessToken:a.accessToken,bookmarkId:history.id};
+ assert.deepEqual((await lister()({...base,bookmarkId:empty.id})).data,[]);
+ const versions=[];
+ for(let i=0;i<7;i++){
+  const r=await writer({content:Buffer.from('<article>version '+i+'</article>')})(await input(a,history));
+  versions.push(r.snapshotId);
+ }
+ // Timestamp ties and differences below JS Date precision; use SQL order as oracle.
+ const stamp=new Date(Date.now()-60000).toISOString();
+ for(let i=0;i<versions.length;i++){
+  await pool.query("UPDATE content_snapshots SET captured_at=$2::timestamptz+($3::int*interval '1 microsecond') WHERE id=$1",[versions[i],stamp,i%3]);
+ }
+ const ordered=(await pool.query('SELECT id FROM content_snapshots WHERE bookmark_id=$1 ORDER BY captured_at DESC,id DESC',[history.id])).rows.map(r=>r.id);
+ const denied=new Set([ordered[1],ordered[4]]);
+ const visible=ordered.filter(id=>!denied.has(id));
+ const list=lister(async(c,p)=>{
+  assert.equal(p.userId,a.userId);assert.equal(p.bookmarkId,history.id);
+  assert.equal(Object.hasOwn(p,'articleText'),false);
+  return denied.has(p.snapshotId)?{status:'READ_DENIED'}:readPolicy(c,p);
+ });
+ let after=null,seen=[],pages=0;
+ do{
+  const page=await list({...base,after,limit:2,ownerId:b.userId});
+  assert.equal(page.bookmarkId,history.id);assert.equal(page.accessScope,'PRIVATE');
+  assert.equal(page.sharingAuthorized,false);assert.equal(page.aiProcessingAuthorized,false);
+  assert.equal(Object.isFrozen(page.data),true);
+  for(const d of page.data){
+   assert.equal(Object.isFrozen(d),true);
+   for(const key of ['articleText','title','rawContentSha256','rightsReference','canonicalUrl','ownerId','cursorStamp'])assert.equal(Object.hasOwn(d,key),false);
+  }
+  seen.push(...page.data.map(d=>d.snapshotId));after=page.nextCursor;pages++;
+  if(after!==null)assert.equal(after,page.data.at(-1).snapshotId);
+  assert.ok(pages<=3);
+ }while(after!==null);
+ assert.deepEqual(seen,visible);assert.equal(pages,3);
+ for(const i of [{...base,accessToken:b.accessToken},{...base,bookmarkId:bb.id},{...base,after:other.snapshotId},
+  {...base,after:denied.values().next().value},{...base,after:randomUUID()},{...base,after:'bad'},
+  {...base,limit:0},{...base,limit:51},{...base,limit:1.5},{...base,limit:'2'}]){
+  await assert.rejects(list(i),{message:'snapshot_read_rejected'});
+ }
+ for(const p of [async()=>null,async()=>true,async()=>{throw Error('private provider error');},
+  async(c,r)=>({...await readPolicy(c,r),expiresAt:Date.now()-1})]){
+  await assert.rejects(lister(p)(base),{message:'snapshot_read_rejected'});
+ }
+ assert.deepEqual((await lister(async()=>({status:'READ_DENIED'}))(base)).data,[]);
+ // Expired cursor must not expose its position; expired versions never appear.
+ const expired=visible[0];
+ await pool.query("UPDATE content_snapshots SET captured_at=clock_timestamp()-interval '2 days',retention_until=clock_timestamp()-interval '1 day' WHERE id=$1",[expired]);
+ await assert.rejects(list({...base,after:expired}),{message:'snapshot_read_rejected'});
+ assert.deepEqual((await list({...base,limit:50})).data.map(d=>d.snapshotId),visible.slice(1));
+ // Budget exhaustion is fail-closed instead of exposing a denied row as a cursor.
+ const large=await bookmark(a,'/scan-budget');
+ await pool.query("INSERT INTO content_snapshots(owner_id,bookmark_id,canonical_url,operation,capture_method,parser_version,raw_content_sha256,captured_at,retention_until,rights_status,rights_basis,rights_reference,coverage,article_text) SELECT $1,$2,$3,'INITIAL_CAPTURE','PLAIN_TEXT',1,md5(g::text)||md5(g::text),clock_timestamp(),clock_timestamp()+interval '1 day','STORAGE_APPROVED','LICENSE_PERMITS_STORAGE','fixture-license:1','PARTIAL','fixture' FROM generate_series(1,101) g",[a.userId,large.id,large.url]);
+ await assert.rejects(lister(async()=>({status:'READ_DENIED'}))({...base,bookmarkId:large.id}),{message:'snapshot_read_rejected'});
+ console.log('SOURCE-03c2 PASS: exact timestamp keyset, rights-filtered pages, cursor ACL, expiry, minimal fields and bounded scan.');
+}
 async function main(){
  const a=await user('alice'),b=await user('bob'),race=await user('race');
  const ba=await bookmark(a),bb=await bookmark(b),br=await bookmark(race);
@@ -170,7 +230,9 @@ async function main(){
  assert.equal((await rows(failed)).length,0);
  await revocationRace(race,br);
  await checkReader(a,b,ba,bb,first,other);
+ await checkLister(a,b,bb,other);
  await readRevocationRace(b,bb,other.snapshotId);
+ await assert.rejects(lister()({accessToken:b.accessToken,bookmarkId:bb.id}),{message:'snapshot_read_rejected'});
  // Expired rows are never revived. Set the original timestamp back in the disposable fixture.
  await pool.query("UPDATE content_snapshots SET captured_at=clock_timestamp()-interval '2 days',retention_until=clock_timestamp()-interval '1 day' WHERE id=$1",[first.id]);
  await assert.rejects(capture(await input(a,ba)),{message:'snapshot_write_rejected'});
