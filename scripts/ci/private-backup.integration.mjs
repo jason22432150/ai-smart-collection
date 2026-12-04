@@ -18,6 +18,10 @@ const seed=spawnSync('docker',['exec','-i',cid,'psql','-X','-w','-v','ON_ERROR_S
  INSERT INTO auth_oidc_attempts(state_hash,binding_hash,provider,profile_id,config_hash,expires_at,callback_outcome,callback_ciphertext) VALUES(encode(gen_random_bytes(32),'hex'),encode(gen_random_bytes(32),'hex'),'GOOGLE','google-private-native',encode(gen_random_bytes(32),'hex'),clock_timestamp()+interval '10 minutes','CODE',gen_random_bytes(29));
  INSERT INTO auth_reauth_grants(session_id,purpose,user_id,identity_id,token_hash,expires_at) SELECT s.id,'LINK_GOOGLE',s.user_id,i.id,encode(gen_random_bytes(32),'hex'),clock_timestamp()+interval '10 minutes' FROM auth_sessions s JOIN auth_identities i ON i.user_id=s.user_id WHERE s.revoked_at IS NULL LIMIT 1 ON CONFLICT DO NOTHING;
  INSERT INTO auth_email_link_challenges(session_id,user_id,identity_id,target_email,token_hash,expires_at) SELECT s.id,s.user_id,i.id,'link-recovery@example.test',encode(gen_random_bytes(32),'hex'),clock_timestamp()+interval '10 minutes' FROM auth_sessions s JOIN auth_identities i ON i.user_id=s.user_id WHERE s.revoked_at IS NULL LIMIT 1 ON CONFLICT DO NOTHING;
+ INSERT INTO source_capture_jobs(owner_id,session_id,bookmark_id,request_id,source_url_sha256,operation,consent,created_at,expires_at,status,lease_id,lease_until)
+ SELECT s.user_id,s.id,b.id,gen_random_uuid(),encode(sha256(convert_to(b.canonical_url,'UTF8')),'hex'),
+ 'INITIAL_CAPTURE','INITIAL_CAPTURE_PERMISSION',clock_timestamp()-interval '10 seconds',clock_timestamp()+interval '4 minutes','POLICY_REVIEW',gen_random_uuid(),clock_timestamp()+interval '30 seconds'
+ FROM auth_sessions s JOIN bookmarks b ON b.owner_id=s.user_id WHERE s.revoked_at IS NULL LIMIT 1;
  COMMIT;`});
  assert.equal(seed.status,0,'disposable recovery fixture failed');
 const source=inspectRestored(cid);
@@ -35,6 +39,8 @@ const report=recovery.recovery;
 assert.ok(Object.values(report.before).every(n=>n>0));
 assert.ok(Object.values(report.after).every(n=>n===0));
 assert.equal(report.requiresManualAccountReview,true);
+assert.deepEqual(report.sourceBefore,{jobs:1,snapshots:0,guardRows:1,openGuard:1,closedGuard:0});
+assert.deepEqual(report.sourceAfter,{jobs:0,snapshots:0,guardRows:1,openGuard:0,closedGuard:1});
 assert.deepEqual(report.durableBefore,source);
 assert.equal(report.durableAfter.events,source.events+report.before.eligibleAccounts);
 for(const key of ['users','identities','bookmarks','requests','sessions','invitations'])assert.equal(report.durableAfter[key],source[key]);

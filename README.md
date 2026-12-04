@@ -574,3 +574,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04b2a 持久化擷取任務意圖
 
 [短效入列、重送去重、配額及權限邊界](docs/architecture/source-04b2a-capture-intent-queue.md)：任務只保存必要識別碼及雜湊，不保存 Token；僅 AWAITING_POLICY，不開啟 Worker 或外網擷取。
+
+## SOURCE-04b2b 離線審查 Worker 租約
+
+[原子領取、租約檢查與隔離復原](docs/architecture/source-04b2b-offline-review-leases.md)：預設 NOLOGIN 的專用角色只可領取與拒絕離線審查任務；過期租約不重新派送，隔離復原清除所有任務。尚未開啟外網 Worker。

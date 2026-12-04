@@ -46,6 +46,42 @@ SQL
 # Re-apply the migration while rows exist. Do not reset queued intent data.
 "${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection < apps/api/db/029_source_capture_jobs.sql
 test "$("${compose[@]}" exec -T postgres psql -X -Atq -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection -c 'SELECT count(*) FROM public.source_capture_jobs')" = 16
+# SOURCE-04b2b: preserve the revoked intent fixtures and seed three valid
+# offline review intents plus an abandoned lease. All are disposable.
+export CI_REVIEW_DB_PASSWORD="$(openssl rand -hex 32)"
+"${compose[@]}" exec -T -e CI_REVIEW_DB_PASSWORD postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection <<'SQL'
+\getenv worker_password CI_REVIEW_DB_PASSWORD
+BEGIN;
+SET LOCAL password_encryption='scram-sha-256';
+ALTER ROLE source_review_worker LOGIN PASSWORD :'worker_password';
+WITH base AS (SELECT owner_id FROM public.source_capture_jobs LIMIT 1)
+INSERT INTO public.auth_sessions(id,user_id,refresh_token_hash,refresh_family_id,expires_at)
+SELECT ('e1000000-0000-4000-8000-00000000010'||i)::uuid,owner_id,encode(gen_random_bytes(32),'hex'),gen_random_uuid(),clock_timestamp()+interval '10 minutes'
+FROM base CROSS JOIN generate_series(1,3) AS i;
+WITH base AS (SELECT owner_id,bookmark_id,source_url_sha256 FROM public.source_capture_jobs LIMIT 1)
+INSERT INTO public.source_capture_jobs(id,owner_id,session_id,bookmark_id,request_id,source_url_sha256,operation,consent,created_at,expires_at,status,lease_id,lease_until)
+SELECT ('e1000000-0000-4000-8000-00000000000'||i)::uuid,owner_id,
+ ('e1000000-0000-4000-8000-00000000010'||LEAST(i,3))::uuid,bookmark_id,gen_random_uuid(),source_url_sha256,
+ 'INITIAL_CAPTURE','INITIAL_CAPTURE_PERMISSION',clock_timestamp()-interval '10 seconds',clock_timestamp()+interval '4 minutes',
+ CASE WHEN i=4 THEN 'POLICY_REVIEW' ELSE 'AWAITING_POLICY' END,
+ CASE WHEN i=4 THEN gen_random_uuid() END,
+ CASE WHEN i=4 THEN clock_timestamp()-interval '1 second' END
+FROM base CROSS JOIN generate_series(1,4) AS i;
+COMMIT;
+SQL
+"${compose[@]}" exec -T -e CI_REVIEW_DB_PASSWORD api node - < tests/source-review-worker.integration.cjs
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection <<'SQL'
+ALTER ROLE source_review_worker NOLOGIN PASSWORD NULL;
+DO $verify$
+BEGIN
+ IF (SELECT count(*) FROM public.source_capture_jobs WHERE id IN ('e1000000-0000-4000-8000-000000000001','e1000000-0000-4000-8000-000000000003') AND status='POLICY_DENIED')<>2
+ OR (SELECT count(*) FROM public.source_capture_jobs WHERE id IN ('e1000000-0000-4000-8000-000000000002','e1000000-0000-4000-8000-000000000004') AND status='CANCELLED')<>2
+ OR EXISTS(SELECT 1 FROM public.source_capture_jobs WHERE status='POLICY_REVIEW' OR lease_id IS NOT NULL OR lease_until IS NOT NULL)
+ THEN RAISE EXCEPTION 'offline review fixture invalid'; END IF;
+END $verify$;
+SQL
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection < apps/api/db/030_source_capture_review_lease.sql
+unset CI_REVIEW_DB_PASSWORD
 fixture_ids="$("${compose[@]}" exec -T api cat /tmp/collection-private-ci-ids)"
 "${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -v fixture_ids="$fixture_ids" -U smart_collection -d smart_collection <<'SQL'
 BEGIN;
