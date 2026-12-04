@@ -65,6 +65,20 @@ function createSourceFetchLease({pool}={}){
    return cancelled;
   }catch{return false;}
  }
- return Object.freeze({claim,recheck,cancel});
+ async function finish(lease,target,code){
+  if(!lease||!issued.has(lease)||Date.parse(lease.leaseUntil)<=Date.now())return null;
+  const u=exactUrl(target);
+  if(!u||u.origin!==new URL(lease.canonicalUrl).origin||!['VALIDATED','HTTP_429','HTTP_503','HTTP_PERMANENT'].includes(code))return null;
+  try{
+   const status=await tx(async c=>{
+    const r=await c.query('SELECT public.finish_source_fetch($1,$2,$3,$4,$5,$6) AS status',[lease.jobId,lease.leaseId,digest(lease.canonicalUrl),digest(target),lease.operation,code]);
+    const status=r.rows?.[0]?.status;
+    return r.rowCount===1&&['VALIDATED','RETRY_WAIT','FAILED'].includes(status)?status:null;
+   });
+   if(status)issued.delete(lease);
+   return status;
+  }catch{return null;}
+ }
+ return Object.freeze({claim,recheck,cancel,finish});
 }
 module.exports={createSourceFetchLease};
