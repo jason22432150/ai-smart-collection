@@ -2,7 +2,7 @@
 // Internal transport only: no route, worker, consent or source-rights decision.
 const {BlockList,isIP}=require('node:net');
 const {lookup}=require('node:dns/promises');
-const {request}=require('node:https');
+const {sendPinnedHttps}=require('./source-tls.cjs');
 const {classifySource}=require('./source-resolver.cjs');
 const MAX_BYTES=1024*1024,MAX_REDIRECTS=2,DEADLINE_MS=12000,MAX_ACTIVE=4;
 const v4=new BlockList(),v6=new BlockList(),global6=new BlockList();
@@ -116,13 +116,13 @@ function getOnce(url,pin,send,signal){
       finish(null,{body:Buffer.concat(chunks,count),...type});
      });
     }catch{finish('source_response_failed');}
-   });
+   },{pin,signal});
    req.on('error',()=>finish(signal.aborted?'source_timeout':'source_connection_failed'));
    req.end();
   }catch{finish('source_connection_failed');}
  });
 }
-function createPublicWebTransport({resolveHost=lookup,send=request}={}){
+function createPublicWebTransport({resolveHost=lookup,send=sendPinnedHttps}={}){
  if(typeof resolveHost!=='function'||typeof send!=='function')throw TypeError('invalid_source_transport_configuration');
  let active=0;
  return async function fetchPublicWeb(value,{beforeRequest=null,signal=null}={}){

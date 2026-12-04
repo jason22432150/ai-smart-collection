@@ -598,3 +598,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04b2d3a 租約與安全 HTTPS 傳輸驗證
 
 [每跳授權、逾期取消、受控傳輸驗證](docs/architecture/source-04b2d3a-egress-validation.md)：真實 PostgreSQL 租約配合合成 DNS/HTTPS 測試，仍不啟用正式對外擷取或文章保存。
+
+## SOURCE-04b2d3b 真實 TLS Socket 安全驗證
+
+[固定 IP、憑證與 HTTP 送出前的 Socket 驗證](docs/architecture/source-04b2d3b-real-tls-validation.md)：以無外網的 Linux namespace 測試真實 TLS；正式擷取及 Docker Egress 尚未開放。
