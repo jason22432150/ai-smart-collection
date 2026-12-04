@@ -252,6 +252,52 @@ BEGIN
 END $verify$;
 SQL
 "${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection < apps/api/db/032_source_read_evidence_admin.sql
+# SOURCE-04b2d2b: isolated reservation fixtures, with no network transport.
+# Prior cases have completed. Prevent old pending fixtures from being selected.
+"${compose[@]}" exec -T -e CI_RIGHTS_DB_PASSWORD postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection <<'SQL'
+\getenv rights_password CI_RIGHTS_DB_PASSWORD
+BEGIN;
+SET LOCAL password_encryption='scram-sha-256';
+ALTER ROLE source_rights_operator LOGIN PASSWORD :'rights_password';
+UPDATE public.source_capture_jobs SET status='CANCELLED',lease_id=NULL,lease_until=NULL
+WHERE status IN ('AWAITING_POLICY','POLICY_REVIEW');
+INSERT INTO public.bookmarks(id,owner_id,canonical_url,original_url)
+SELECT 'e4000000-0000-4000-8000-000000000009',user_id,'https://article.example.org/fetch-lease-fixture','https://article.example.org/fetch-lease-fixture'
+FROM public.auth_sessions WHERE id='e1000000-0000-4000-8000-000000000103' AND revoked_at IS NULL;
+INSERT INTO public.source_read_evidence(owner_id,canonical_url_sha256,target_url_sha256,operation,basis,evidence_reference,issued_at,valid_until)
+SELECT b.owner_id,encode(sha256(convert_to(b.canonical_url,'UTF8')),'hex'),encode(sha256(convert_to(v.target,'UTF8')),'hex'),
+ 'INITIAL_CAPTURE','LICENSE_PERMITS_TRANSIENT_READ','ci:fetch-reservation',clock_timestamp()-interval '1 minute',clock_timestamp()+interval '10 minutes'
+FROM public.bookmarks b CROSS JOIN (VALUES ('https://article.example.org/fetch-lease-fixture'),('https://article.example.org/fetch-lease-next')) v(target)
+WHERE b.id='e4000000-0000-4000-8000-000000000009';
+INSERT INTO public.source_capture_jobs(id,owner_id,session_id,bookmark_id,request_id,source_url_sha256,operation,consent,created_at,expires_at,status,lease_id,lease_until)
+SELECT ('e4000000-0000-4000-8000-00000000000'||v.i)::uuid,b.owner_id,'e1000000-0000-4000-8000-000000000103',b.id,gen_random_uuid(),
+ encode(sha256(convert_to(b.canonical_url,'UTF8')),'hex'),v.operation,v.consent,
+ clock_timestamp()-interval '20 seconds'+v.i*interval '1 second',clock_timestamp()+interval '2 minutes',v.status,
+ CASE WHEN v.status='FETCH_LEASE' THEN gen_random_uuid() END,CASE WHEN v.status='FETCH_LEASE' THEN clock_timestamp()-interval '1 second' END
+FROM public.bookmarks b CROSS JOIN (VALUES
+ (1,'INITIAL_CAPTURE','INITIAL_CAPTURE_PERMISSION','AWAITING_POLICY'),
+ (2,'INITIAL_CAPTURE','INITIAL_CAPTURE_PERMISSION','AWAITING_POLICY'),
+ (3,'REFRESH_SOURCE','EXPLICIT_REFRESH_PERMISSION','AWAITING_POLICY'),
+ (4,'REFRESH_SOURCE','EXPLICIT_REFRESH_PERMISSION','FETCH_LEASE'),
+ (5,'REFRESH_SOURCE','EXPLICIT_REFRESH_PERMISSION','AWAITING_POLICY')
+) v(i,operation,consent,status)
+WHERE b.id='e4000000-0000-4000-8000-000000000009';
+COMMIT;
+SQL
+# Existing migrations are reapplied at boot; preserve a distinct fetch lease.
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection < apps/api/db/030_source_capture_review_lease.sql
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection < apps/api/db/033_source_fetch_lease.sql
+"${compose[@]}" exec -T -e CI_RIGHTS_DB_PASSWORD -e CI_FETCH_DB_PASSWORD api node - < tests/source-fetch-lease.integration.cjs
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection <<'SQL'
+ALTER ROLE source_rights_operator NOLOGIN PASSWORD NULL;
+DO $verify$
+BEGIN
+ IF (SELECT count(*) FROM public.source_capture_jobs WHERE bookmark_id='e4000000-0000-4000-8000-000000000009' AND status='CANCELLED' AND lease_id IS NULL AND lease_until IS NULL)<>5
+ OR EXISTS(SELECT 1 FROM public.source_capture_jobs WHERE status='FETCH_LEASE')
+ OR EXISTS(SELECT 1 FROM public.content_snapshots)
+ THEN RAISE EXCEPTION 'invalid fetch reservation fixture'; END IF;
+END $verify$;
+SQL
 unset CI_RIGHTS_DB_PASSWORD
 "${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection -c 'ALTER ROLE source_fetch_worker NOLOGIN PASSWORD NULL'
 "${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection < apps/api/db/031_source_read_evidence.sql

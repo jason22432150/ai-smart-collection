@@ -590,3 +590,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04b2d2a 來源讀取權利管理
 
 [獨立核發與撤銷、交易式任務取消](docs/architecture/source-04b2d2a-read-evidence-administration.md)：受限管理角色僅能核發及撤銷讀取證據，正式權利驗證來源與擷取執行授權尚待完成。
+
+## SOURCE-04b2d2b 擷取專用租約
+
+[獨立 FETCH_LEASE、每跳權利重驗及取消](docs/architecture/source-04b2d2b-fetch-reservation.md)：只建立受限執行預約，networkEnabled=false；尚未接入正式外網傳輸。
