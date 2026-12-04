@@ -62,6 +62,7 @@ async function main(){
    if(cmd.command==='help'){process.stdout.write(HELP+'\n');return;}
    // Explicit opt-in helps avoid accidental invocation from a service process.
    if(process.env.AUTH_OPERATOR_LOCAL!=='1'||!process.env.DATABASE_URL)throw new UsageError();
+   if(process.env.PRIVATE_DB_MODE==='runtime')throw new UsageError();
    if(process.env.AUTH_OPERATOR_PRIVATE!==undefined&&process.env.AUTH_OPERATOR_PRIVATE!=='1')throw new UsageError();
    if(process.env.AUTH_OPERATOR_ISOLATED!==undefined&&process.env.AUTH_OPERATOR_ISOLATED!=='1')throw new UsageError();
    if(process.env.AUTH_OPERATOR_ISOLATED==='1'){
