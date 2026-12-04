@@ -70,6 +70,30 @@ services:
         condition: service_completed_successfully
     ports: [ "127.0.0.1:3000:3000" ]
     networks: [backend]
+  snapshot-maintenance:
+    profiles: ["snapshot-maintenance"]
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+    command: ["node", "apps/api/dist/source-snapshot-maintenance.cjs", "--loop"]
+    environment:
+      SNAPSHOT_DB_HOST: postgres
+      SNAPSHOT_DB_USER: smart_collection
+      SNAPSHOT_DB_NAME: smart_collection
+      SNAPSHOT_DB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      SNAPSHOT_MAINTENANCE_BATCH_SIZE: ${SNAPSHOT_MAINTENANCE_BATCH_SIZE:-250}
+      SNAPSHOT_MAINTENANCE_INTERVAL_SECONDS: ${SNAPSHOT_MAINTENANCE_INTERVAL_SECONDS:-300}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 45s
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    networks: [backend]
+
 networks:
   backend:
     driver: bridge
