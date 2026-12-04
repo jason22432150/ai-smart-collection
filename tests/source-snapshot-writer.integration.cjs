@@ -10,7 +10,7 @@ const {createAccessTokenService}=require('./apps/api/dist/auth-access-token.cjs'
 const {createCaptureGrantService}=require(process.env.SOURCE_TEST_DIR+'/source-capture-grant.cjs');
 const {createWebArticleSnapshotWriter}=require(process.env.SOURCE_TEST_DIR+'/source-web-capture.cjs');
 const {createPrivateSnapshotReader,createPrivateSnapshotLister}=require(process.env.SOURCE_TEST_DIR+'/source-snapshot-reader.cjs');
-const {pruneExpiredSnapshots}=require(process.env.SOURCE_TEST_DIR+'/source-snapshot-retention.cjs');
+const {pruneExpiredSnapshots,pruneRevokedSnapshots}=require(process.env.SOURCE_TEST_DIR+'/source-snapshot-retention.cjs');
 const {createDatabaseSourceRights,createDatabaseAuthorizedSnapshots,createSourceRightsAdministration}=require(process.env.SOURCE_TEST_DIR+'/source-storage-rights.cjs');
 if(process.env.SOURCE_TEST_DISPOSABLE!=='1')throw Error('disposable CI only');
 const pool=new Pool({connectionString:process.env.DATABASE_URL,max:10,statement_timeout:15000,lock_timeout:8000});
@@ -373,17 +373,47 @@ async function checkRightsAdministration(a,b){
   return {query:async(sql,params)=>{
    if(sql==='COMMIT'&&deleted)throw Error('fixture before commit');
    const r=await c.query(sql,params);
-   if(sql.startsWith('DELETE FROM content_snapshots')){assert.equal(r.rowCount,2);deleted=true;}
+   if(sql.startsWith('UPDATE source_storage_rights SET revoked_at')){assert.equal(r.rowCount,1);deleted=true;}
    return r;
   },release:destroy=>c.release(destroy)};
  }};
  await assert.rejects(createSourceRightsAdministration({pool:broken,authorizeMutation:auth}).revoke(p),err);
  assert.equal((await record(p)).revoked_at,null);assert.equal((await rows(mine)).length,2);
- assert.deepEqual(await admin.revoke(p),{outcome:'REVOKED',deleted:2});
+ assert.deepEqual(await admin.revoke(p),{outcome:'REVOKED',cleanupRequired:true});
  const revoked=(await record(p)).revoked_at.getTime();
- assert.deepEqual(await admin.revoke(p),{outcome:'ALREADY_REVOKED',deleted:0});
+ assert.deepEqual(await admin.revoke(p),{outcome:'ALREADY_REVOKED',cleanupRequired:true});
  assert.equal((await record(p)).revoked_at.getTime(),revoked);
+ assert.equal((await rows(mine)).length,2);assert.equal((await rows(other)).length,1);
+ // Read/list must deny even while the revoked snapshots remain physically present.
+ await assert.rejects(svc.read(readInput(a,mine,first.snapshotId)),{message:'snapshot_read_rejected'});
+ assert.deepEqual((await svc.list({accessToken:a.accessToken,bookmarkId:mine.id})).data,[]);
+ const held=await pool.connect();
+ try{
+  await held.query('BEGIN');await held.query('SELECT pg_advisory_xact_lock(245819,306)');
+  assert.deepEqual(await pruneRevokedSnapshots(pool),{outcome:'busy',deleted:0});
+  await held.query('ROLLBACK');await held.query('BEGIN');
+  await held.query('SELECT id FROM content_snapshots WHERE id=$1 FOR UPDATE',[first.snapshotId]);
+  assert.deepEqual(await pruneRevokedSnapshots(pool,{batchSize:1}),{outcome:'completed',deleted:1});
+  assert.equal((await rows(mine)).length,1);
+  assert.equal((await rows(mine))[0].id,first.snapshotId);
+  assert.deepEqual(await pruneRevokedSnapshots(pool,{batchSize:1}),{outcome:'completed',deleted:0});
+ }finally{try{await held.query('ROLLBACK');}finally{held.release();}}
+ // Force rollback after an actual revoked-row DELETE. The tombstone survives.
+ const failedPurge={connect:async()=>{
+  const c=await pool.connect();let deleted=false;
+  return {query:async(sql,params)=>{
+   if(sql==='COMMIT'&&deleted)throw Error('fixture before commit');
+   const r=await c.query(sql,params);
+   if(sql.startsWith('WITH candidate AS')){assert.equal(r.rowCount,1);deleted=true;}
+   return r;
+  },release:destroy=>c.release(destroy)};
+ }};
+ await assert.rejects(pruneRevokedSnapshots(failedPurge,{batchSize:1}),{message:'snapshot_retention_unavailable'});
+ assert.equal((await rows(mine)).length,1);
+ assert.equal((await record(p)).revoked_at.getTime(),revoked);
+ assert.deepEqual(await pruneRevokedSnapshots(pool,{batchSize:1}),{outcome:'completed',deleted:1});
  assert.equal((await rows(mine)).length,0);assert.equal((await rows(other)).length,1);
+ assert.deepEqual(await pruneRevokedSnapshots(pool),{outcome:'completed',deleted:0});
  await assert.rejects(admin.approve(p),err);
  await assert.rejects(svc.read(readInput(a,mine,first.snapshotId)),{message:'snapshot_read_rejected'});
  await assert.rejects(svc.capture(await input(a,mine)),{message:'snapshot_draft_rejected'});
@@ -397,12 +427,12 @@ async function checkRightsAdministration(a,b){
  const pending=delayed(await input(a,race)).then(value=>({value}),error=>({error}));
  try{
   await Promise.race([ready,pending.then(()=>{throw Error('preflight failed before gate');})]);
-  assert.deepEqual(await admin.revoke(rp),{outcome:'REVOKED',deleted:0});
+  assert.deepEqual(await admin.revoke(rp),{outcome:'REVOKED',cleanupRequired:true});
  }finally{release();await pending;}
  assert.equal((await pending).error?.message,'snapshot_write_rejected');
  assert.equal((await rows(race)).length,0);
  // Writer holds the transaction after INSERT. Revocation waits for its account
- // lock, then deletes the committed row. Observe the DB wait, not a sleep guess.
+ // lock, then commits revocation. Maintenance later deletes the committed row.
  const race2=await bookmark(a,'/admin-race2'),rp2=grant(a,race2);
  await admin.approve(rp2);
  let signal2,release2;const ready2=new Promise(r=>signal2=r),gate2=new Promise(r=>release2=r);
@@ -427,10 +457,13 @@ async function checkRightsAdministration(a,b){
   assert.ok(observed,'revocation did not wait on account lock');
  }finally{release2();await pendingWrite;if(pendingRevoke)await pendingRevoke;}
  assert.equal((await pendingWrite).value?.status,'CREATED');
- assert.deepEqual((await pendingRevoke).value,{outcome:'REVOKED',deleted:1});
+ assert.deepEqual((await pendingRevoke).value,{outcome:'REVOKED',cleanupRequired:true});
+ assert.equal((await rows(race2)).length,1);
+ await assert.rejects(svc.read(readInput(a,race2,(await pendingWrite).value.snapshotId)),{message:'snapshot_read_rejected'});
+ assert.deepEqual(await pruneRevokedSnapshots(pool,{batchSize:1}),{outcome:'completed',deleted:1});
  assert.equal((await rows(race2)).length,0);
  await assert.rejects(svc.capture(await input(a,race2)),{message:'snapshot_draft_rejected'});
- console.log('SOURCE-03d2c1 PASS: authorized issuance, immutable rights, atomic revoke/delete, rollback, owner isolation and both write/revoke orderings.');
+ console.log('SOURCE-03d3a PASS: durable revoke before cleanup, bounded revoked purge, lock skip, rollback, owner isolation and both write/revoke orderings.');
 }
 async function main(){
  const a=await user('alice'),b=await user('bob'),race=await user('race');
