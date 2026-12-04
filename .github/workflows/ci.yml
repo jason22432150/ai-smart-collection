@@ -60,6 +60,9 @@ jobs:
       - run: npm run check
       - name: SOURCE-01c offline HTTPS transport safety tests
         run: node --test tests/source-https.test.cjs
+      - name: SOURCE-04b2d3b isolated real TLS sockets
+        timeout-minutes: 3
+        run: bash scripts/ci/verify-source-tls.sh
       - name: SOURCE-03d3b snapshot maintenance worker unit tests
         run: node --test tests/source-snapshot-maintenance.test.cjs
       - name: AUTH-02a email verification token unit tests
