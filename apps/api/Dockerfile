@@ -57,6 +57,7 @@ RUN npm run build --workspace @smart-collection/api \
  && cp apps/api/src/source-review-worker.cjs apps/api/dist/source-review-worker.cjs \
  && cp apps/api/src/source-review-runner.cjs apps/api/dist/source-review-runner.cjs \
  && cp apps/api/src/source-read-evidence.cjs apps/api/dist/source-read-evidence.cjs \
+ && cp apps/api/src/source-read-evidence-admin.cjs apps/api/dist/source-read-evidence-admin.cjs \
  && cp apps/api/src/source-capture-grant.cjs apps/api/dist/source-capture-grant.cjs \
  && cp apps/api/src/source-resolver.cjs apps/api/dist/source-resolver.cjs \
  && cp apps/api/src/source-https.cjs apps/api/dist/source-https.cjs \
