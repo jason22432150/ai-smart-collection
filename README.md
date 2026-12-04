@@ -638,3 +638,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04c 私有來源 API
 
 [文章擷取任務、進度、版本及正文 API](docs/api/source-private.md)：僅私有 runtime bearer API，無正式對外擷取 Worker 或 Web BFF 啟用。
+
+## SOURCE-04d Web 文章閱讀
+
+[私人 Web BFF、擷取任務及文章版本面板](docs/architecture/source-04d-web-reader.md)：Cookie/CSRF、純文字正文、手動進度查詢；正式擷取服務尚未啟用。
