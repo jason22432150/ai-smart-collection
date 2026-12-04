@@ -15,7 +15,7 @@ cleanup(){
 trap cleanup EXIT
 umask 077
 node scripts/ci/private-compose-fixture.cjs > "$PRIVATE_ENV_FILE"
-node --env-file="$PRIVATE_ENV_FILE" scripts/private-deployment-preflight.cjs
+node --env-file="$PRIVATE_ENV_FILE" scripts/private-deployment-preflight.cjs --runtime-compose
 "${compose[@]}" config --quiet
 "${compose[@]}" up -d --build --wait --wait-timeout 120 api
 for service in api redis postgres; do
@@ -25,22 +25,21 @@ for service in api redis postgres; do
 done
 test "$(docker network inspect --format '{{.Internal}}' "${project}_backend")" = true
 "${compose[@]}" exec -T api node - < tests/auth-private-compose.integration.cjs
-# Exercise a separate restricted private API process against the existing disposable DB.
-export CI_PRIVATE_RUNTIME_PASSWORD="$(openssl rand -hex 32)"
-"${compose[@]}" exec -T -e CI_PRIVATE_RUNTIME_PASSWORD postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection <<'SQL'
-\getenv runtime_password CI_PRIVATE_RUNTIME_PASSWORD
-SET password_encryption='scram-sha-256';
-ALTER ROLE collection_api_runtime LOGIN PASSWORD :'runtime_password';
+# Exact fixture IDs are cleaned by the disposable DB administrator, not API.
+fixture_ids="$("${compose[@]}" exec -T api cat /tmp/collection-private-ci-ids)"
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -v fixture_ids="$fixture_ids" -U smart_collection -d smart_collection <<'SQL'
+BEGIN;
+DELETE FROM bookmarks WHERE owner_id=ANY(string_to_array(:'fixture_ids', ',')::uuid[]);
+DELETE FROM auth_users WHERE id=ANY(string_to_array(:'fixture_ids', ',')::uuid[]);
+COMMIT;
 SQL
-"${compose[@]}" exec -T -e CI_PRIVATE_RUNTIME_PASSWORD api node - < tests/auth-private-compose.integration.cjs
-"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection -c 'ALTER ROLE collection_api_runtime NOLOGIN PASSWORD NULL'
-unset CI_PRIVATE_RUNTIME_PASSWORD
+"${compose[@]}" exec -T api rm -f /tmp/collection-private-ci-ids
 # Actual separate local operator container, no full private env_file.
 "${compose[@]}" --profile auth-operator build auth-operator
 "${compose[@]}" --profile auth-operator run --rm --no-deps -T --entrypoint node auth-operator -e 'const e=process.env;if(Object.keys(e).some(k=>k.startsWith("AUTH_PRIVATE_")||["PRIVATE_POSTGRES_PASSWORD","PRIVATE_API_DB_PASSWORD","PRIVATE_REDIS_PASSWORD"].includes(k))||!e.PRIVATE_OPERATOR_DB_PASSWORD)process.exit(1)'
 "${compose[@]}" --profile auth-operator run --rm --no-deps -T auth-operator users 1 > "$d/operator-isolated.json"
 node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1]));if(!Array.isArray(r.items)||r.items.length>1)process.exit(1)' "$d/operator-isolated.json"
-echo 'SOURCE-04a2b PASS: restricted private runtime and standalone operator'
+echo 'SOURCE-04a2c PASS: restricted private Compose runtime and standalone operator'
 echo 'AUTH-08c1 PASS: no published host ports and isolated backend network.'
 
 # Extend the same disposable project with the opt-in gateway. No live cert/ACME.
@@ -118,7 +117,7 @@ test "$(docker inspect --format '{{json .HostConfig.PortBindings}}' "$web_id")" 
 echo 'AUTH-08c3 PASS: real private Web login, Cookie/CSRF, shared native bookmark, logout and trusted BFF peer.'
 
 # Real private operator subprocess, preserving account and native bookmark.
-operator=("${compose[@]}" exec -T -e AUTH_OPERATOR_LOCAL=1 -e AUTH_OPERATOR_PRIVATE=1 api node apps/api/dist/auth-operator.cjs)
+operator=("${compose[@]}" --profile auth-operator run --rm --no-deps -T auth-operator)
 owner="$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1])).id)' "$d/account.json")"
 "${operator[@]}" user "$owner" > "$d/owner-before.json"
 node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.admission_status!=="APPROVED"||v.active_device_count<1)process.exit(1)' "$d/owner-before.json"
