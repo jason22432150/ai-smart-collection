@@ -542,3 +542,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-03d3b 快照維護 Worker
 
 [選用 Compose 維護服務、退避重試及停止流程](docs/architecture/source-03d3b-snapshot-maintenance-worker.md)：預設停用；僅在備份與部署檢查後由操作者啟用。
+
+## SOURCE-03e1 還原隔離門檻
+
+[備份還原安全封鎖與來源權利保護](docs/architecture/source-03e1-restore-quarantine.md)：Migration 026 與持久化權利政策整合；真正的隔離還原工具仍待 SOURCE-03e2，禁止直接對正式 DB 設置 quarantine。
