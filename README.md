@@ -626,3 +626,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04b3 任務結果與有限重試
 
 [獨立驗證終態、最多三次執行與權利撤銷取消](docs/architecture/source-04b3-fetch-outcomes.md)：僅內部驗證模式；VALIDATED 不代表文章已保存，正式擷取仍停用。
+
+## SOURCE-04b4a 文章快照與版本保存交易
+
+[原子化快照、精確保存權與版本去重](docs/architecture/source-04b4a-snapshot-transaction.md)：受限角色的租約保存交易，尚未開放跨容器正文傳輸或正式文章擷取。
