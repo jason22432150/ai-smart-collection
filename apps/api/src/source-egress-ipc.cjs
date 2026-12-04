@@ -131,6 +131,6 @@ async function egressSession({input,output,transport,signal=null}){
   const ack=await channel.read();
   if(runDeadline.signal.aborted||!exact(ack,['kind','id','seq'])||ack.kind!=='ack'||ack.id!==start.id||ack.seq!==seq)fail();
   return receipt('VALIDATED');
- }finally{body?.fill(0);timer?.dispose();deadline.dispose();channel.close();}
+ }finally{if(Buffer.isBuffer(body))body.fill(0);timer?.dispose();deadline.dispose();channel.close();}
 }
 module.exports={brokerSession,egressSession,createChannel};
