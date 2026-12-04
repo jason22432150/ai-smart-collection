@@ -83,7 +83,7 @@ BEGIN
  -- A later new intent is inert; evidence checks still deny the revoked target.
  UPDATE public.source_capture_jobs j SET status='CANCELLED',lease_id=NULL,lease_until=NULL
  WHERE j.owner_id=p_owner AND j.source_url_sha256=p_canonical AND j.operation=p_operation
- AND j.status IN ('AWAITING_POLICY','POLICY_REVIEW');
+ AND j.status IN ('AWAITING_POLICY','POLICY_REVIEW','FETCH_LEASE');
  GET DIAGNOSTICS cancelled=ROW_COUNT;
  RETURN NEXT;
 END $body$;
