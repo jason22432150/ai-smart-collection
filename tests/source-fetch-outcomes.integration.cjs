@@ -12,7 +12,7 @@ const {setTimeout:delay}=require('node:timers/promises');
 const pool=new Pool({host:'127.0.0.1',database:'smart_collection',user:'source_fetch_worker',password:process.env.CI_FETCH_DB_PASSWORD,max:1,connectionTimeoutMillis:3000,statement_timeout:5000});
 const mode=process.argv[2],url='https://article.example.org/fixture';
 const receipt=outcome=>({outcome,networkEnabled:false,persistentStorageAuthorized:false,aiProcessingAuthorized:false});
-async function runBroker(httpStatus,expected){
+async function runBroker(httpStatus,expected,retryAfter=null){
  const toBroker=new PassThrough(),toEgress=new PassThrough();
  const transport=createPublicWebTransport({
   resolveHost:async()=>[{address:'93.184.216.34',family:4}],
@@ -21,7 +21,7 @@ async function runBroker(httpStatus,expected){
    const req=new EventEmitter();req.destroy=()=>{};
    req.end=()=>queueMicrotask(()=>{
     const res=Readable.from([Buffer.from('synthetic outcome body')]);res.statusCode=httpStatus;
-    res.headers={'content-type':'text/plain'};res.complete=true;res.socket={remoteAddress:'93.184.216.34'};cb(res);
+    res.headers={'content-type':'text/plain',...(retryAfter===null?{}:{'retry-after':retryAfter})};res.complete=true;res.socket={remoteAddress:'93.184.216.34'};cb(res);
    });return req;
   }
  });
@@ -30,7 +30,7 @@ async function runBroker(httpStatus,expected){
   egressSession({input:toEgress,output:toBroker,transport,reportFailures:true})
  ]);
  assert.deepEqual(b,receipt(expected));
- assert.deepEqual(e,receipt(httpStatus===200?'VALIDATED':httpStatus===429?'HTTP_429':httpStatus===503?'HTTP_503':'HTTP_PERMANENT'));
+ assert.deepEqual(e,receipt(httpStatus===200?'VALIDATED':retryAfter!==null?'HTTP_PERMANENT':httpStatus===429?'HTTP_429':httpStatus===503?'HTTP_503':'HTTP_PERMANENT'));
 }
 async function main(){
  const leases=createSourceFetchLease({pool});
@@ -53,6 +53,8 @@ async function main(){
   await runBroker(200,'VALIDATED');assert.equal(await leases.claim(),null);
  }else if(mode==='permanent'){
   await runBroker(403,'FAILED');assert.equal(await leases.claim(),null);
+ }else if(mode==='retry-after'){
+  await runBroker(429,'FAILED','120');assert.equal(await leases.claim(),null);
  }else if(mode==='schedule'){
   await runBroker(429,'RETRY_WAIT');assert.equal(await leases.claim(),null);
  }else if(mode==='idle'){
