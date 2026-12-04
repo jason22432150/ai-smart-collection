@@ -1,8 +1,11 @@
 'use strict';
-const {randomUUID}=require('node:crypto');
+const {randomUUID,createHash}=require('node:crypto');
 const {TextDecoder}=require('node:util');
 const {classifySource}=require('./source-resolver.cjs');
 const MAX_FRAME=4096,MAX_FRAMES=16,MAX_CHECKS=10,MAX_TIME=12000;
+const BODY_LIMIT=1024*1024,CHUNK=2700,SNAPSHOT_FRAMES=MAX_FRAMES+Math.ceil(BODY_LIMIT/CHUNK)+3;
+const hash=body=>createHash('sha256').update(body).digest('hex');
+const validMedia=(type,charset)=>['text/html','application/xhtml+xml','text/plain'].includes(type)&&(charset===null||['utf-8','utf8'].includes(charset));
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const fail=()=>{throw Error('source_egress_ipc_rejected');};
 const exact=(v,keys)=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
@@ -15,7 +18,8 @@ function sourceUrl(v){
 }
 // Private inherited stream pair. No network listener, shared bearer token,
 // or caller-controlled file paths. Both endpoints must be trusted launch peers.
-function createChannel({input,output,signal}){
+function createChannel({input,output,signal,snapshotMode=false}){
+ const limit=snapshotMode?SNAPSHOT_FRAMES:MAX_FRAMES;
  if(typeof input?.[Symbol.asyncIterator]!=='function'||typeof output?.write!=='function'||!(signal instanceof AbortSignal))fail();
  const iterator=input[Symbol.asyncIterator](),decoder=new TextDecoder('utf-8',{fatal:true});
  let buffer=Buffer.alloc(0),reads=0,writes=0,closed=false,reading=false,writing=false;
@@ -30,7 +34,7 @@ function createChannel({input,output,signal}){
   });
  }
  async function read(){
-  if(closed||reading||signal.aborted||++reads>MAX_FRAMES)fail();
+  if(closed||reading||signal.aborted||++reads>limit)fail();
   reading=true;
   try{
    for(;;){
@@ -51,7 +55,7 @@ function createChannel({input,output,signal}){
   }finally{reading=false;}
  }
  async function write(message){
-  if(closed||writing||signal.aborted||++writes>MAX_FRAMES)fail();
+  if(closed||writing||signal.aborted||++writes>limit)fail();
   const line=Buffer.from(JSON.stringify(message)+'\n');
   if(line.length>MAX_FRAME+1)fail();
   writing=true;
@@ -73,13 +77,13 @@ function deadlineSignal(ms,outer){
  if(outer?.aborted||ms<=0)abort();
  return {signal:controller.signal,dispose(){clearTimeout(timer);outer?.removeEventListener('abort',abort);}};
 }
-async function brokerSession({input,output,lease,leases,signal=null,recordOutcome=null}){
+async function brokerSession({input,output,lease,leases,signal=null,recordOutcome=null,storeSnapshot=null}){
  const source=sourceUrl(lease?.canonicalUrl),until=Date.parse(lease?.leaseUntil);
  if(!source||!Number.isFinite(until)||until<=Date.now()||signal?.aborted)fail();
  const end=Math.min(until,Date.now()+MAX_TIME),id=randomUUID();
  const deadline=deadlineSignal(end-Date.now(),signal);
- const channel=createChannel({input,output,signal:deadline.signal});
- let sequence=0,last=source.href,checks=0,phase=0,hops=0,success=false;
+ const channel=createChannel({input,output,signal:deadline.signal,snapshotMode:storeSnapshot!==null});
+ let sequence=0,last=source.href,checks=0,phase=0,hops=0,success=false,body=null;
  try{
   await channel.write({kind:'start',id,url:source.href,until:end});
   for(;;){
@@ -102,10 +106,40 @@ async function brokerSession({input,output,lease,leases,signal=null,recordOutcom
     if(!allowed)fail();
     continue;
    }
+   if(exact(m,['kind','id','seq','target','length','sha256','contentType','charset'])&&m.kind==='snapshot'){
+    if(typeof storeSnapshot!=='function'||checks<3||phase!==0||m.target!==last||
+       !Number.isSafeInteger(m.length)||m.length<1||m.length>BODY_LIMIT||
+       typeof m.sha256!=='string'||!/^[a-f0-9]{64}$/.test(m.sha256)||!validMedia(m.contentType,m.charset))fail();
+    const r=await leases.recheck(lease,last);
+    if(deadline.signal.aborted||Date.now()>=end||r?.leaseValid!==true||r.networkEnabled!==false||r.persistentStorageAuthorized!==false||r.aiProcessingAuthorized!==false)fail();
+    body=Buffer.alloc(m.length);
+    await channel.write({kind:'ready',id,seq:m.seq});
+    for(let offset=0;offset<body.length;){
+     const c=await channel.read(),size=Math.min(CHUNK,body.length-offset);
+     if(!exact(c,['kind','id','seq','data'])||c.kind!=='chunk'||c.id!==id||c.seq!==++sequence||Date.now()>=end||
+        typeof c.data!=='string'||c.data.length!==4*Math.ceil(size/3))fail();
+     const bytes=Buffer.from(c.data,'base64');
+     try{
+      if(bytes.length!==size||bytes.toString('base64')!==c.data)fail();
+      bytes.copy(body,offset);offset+=size;
+     }finally{bytes.fill(0);}
+     await channel.write({kind:'chunkAck',id,seq:c.seq});
+    }
+    const done=await channel.read();
+    if(!exact(done,['kind','id','seq'])||done.kind!=='snapshotEnd'||done.id!==id||done.seq!==++sequence||
+       deadline.signal.aborted||Date.now()>=end||hash(body)!==m.sha256)fail();
+    const fresh=await leases.recheck(lease,last);
+    if(deadline.signal.aborted||Date.now()>=end||fresh?.leaseValid!==true||fresh.networkEnabled!==false||fresh.persistentStorageAuthorized!==false||fresh.aiProcessingAuthorized!==false)fail();
+    const stored=await storeSnapshot(Object.freeze({body,finalUrl:last,contentType:m.contentType,charset:m.charset}));
+    if(stored!==true)fail();
+    await channel.write({kind:'ack',id,seq:done.seq});
+    success=true;
+    return receipt('CAPTURED');
+   }
    if(exact(m,['kind','id','seq','outcome'])&&m.kind==='finish'){
     const ok=m.outcome==='VALIDATED';
     const httpFailure=['HTTP_429','HTTP_503','HTTP_PERMANENT'].includes(m.outcome);
-    if(ok?(checks<3||phase!==0):(!recordOutcome||!httpFailure||checks<2||phase!==2))fail();
+    if(ok?(storeSnapshot!==null||checks<3||phase!==0):(!recordOutcome||!httpFailure||checks<2||phase!==2))fail();
     const r=await leases.recheck(lease,last);
     if(deadline.signal.aborted||Date.now()>=end||r?.leaseValid!==true||r.networkEnabled!==false||r.persistentStorageAuthorized!==false||r.aiProcessingAuthorized!==false)fail();
     const outcome=recordOutcome?await recordOutcome(last,m.outcome):'VALIDATED';
@@ -116,11 +150,11 @@ async function brokerSession({input,output,lease,leases,signal=null,recordOutcom
    }
    fail();
   }
- }finally{deadline.dispose();channel.close(success);}
+ }finally{body?.fill(0);deadline.dispose();channel.close(success);}
 }
-async function egressSession({input,output,transport,signal=null,reportFailures=false}){
+async function egressSession({input,output,transport,signal=null,reportFailures=false,snapshotMode=false}){
  if(typeof transport!=='function')fail();
- const deadline=deadlineSignal(MAX_TIME,signal),channel=createChannel({input,output,signal:deadline.signal});
+ const deadline=deadlineSignal(MAX_TIME,signal),channel=createChannel({input,output,signal:deadline.signal,snapshotMode});
  let timer,body,seq=0,success=false;
  try{
   const start=await channel.read();
@@ -141,6 +175,19 @@ async function egressSession({input,output,transport,signal=null,reportFailures=
   }
   body=result?.body;
   if((code==='VALIDATED'&&!Buffer.isBuffer(body))||runDeadline.signal.aborted||Date.now()>=start.until)fail();
+  if(snapshotMode&&code==='VALIDATED'){
+   if(body.length<1||body.length>BODY_LIMIT||!sourceUrl(result.finalUrl)||!validMedia(result.contentType,result.charset??null))fail();
+   async function exchange(message,expected){
+    await channel.write({...message,id:start.id,seq:++seq});
+    const r=await channel.read();
+    if(runDeadline.signal.aborted||!exact(r,['kind','id','seq'])||r.kind!==expected||r.id!==start.id||r.seq!==seq)fail();
+   }
+   await exchange({kind:'snapshot',target:result.finalUrl,length:body.length,sha256:hash(body),contentType:result.contentType,charset:result.charset??null},'ready');
+   for(let offset=0;offset<body.length;offset+=CHUNK)
+    await exchange({kind:'chunk',data:body.subarray(offset,offset+CHUNK).toString('base64')},'chunkAck');
+   await exchange({kind:'snapshotEnd'},'ack');
+   success=true;return receipt('CAPTURED');
+  }
   await channel.write({kind:'finish',id:start.id,seq:++seq,outcome:code});
   const ack=await channel.read();
   if(runDeadline.signal.aborted||!exact(ack,['kind','id','seq'])||ack.kind!=='ack'||ack.id!==start.id||ack.seq!==seq)fail();
