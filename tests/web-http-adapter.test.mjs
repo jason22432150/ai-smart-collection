@@ -157,3 +157,15 @@ test('concurrent BFF requests keep validated client IP separate and never forwar
  assert.deepEqual(sent.map(v=>v.ip).sort(),['203.0.113.10','203.0.113.11']);
  assert.ok(sent.every(v=>v.url==='http://172.30.239.3:3000/api/v1/auth/login'&&v.cookie===null&&v.origin===null&&v.redirect==='error'));
 });
+
+test('source routes require private gateway and exact POST method',async()=>{
+ const actions=['createSourceTask','getSourceTask','listSourceSnapshots','readSourceSnapshot'];
+ const off=createWebHttpAdapter({env:{WEB_AUTH_PREVIEW:'true'},makeService:()=>assert.fail()});
+ const on=createWebHttpAdapter({env:privateEnv,makeService:()=>Object.fromEntries(actions.map(a=>[a,async()=>({status:200})]))});
+ for(const action of actions){
+  assert.equal((await off(req('POST','{}'),action)).status,404);
+  assert.equal((await on(gatewayReq('GET'),action)).status,405);
+  assert.equal((await on(gatewayReq('POST','172.30.239.5'),action)).status,403);
+  assert.equal((await on(gatewayReq(),action)).status,200);
+ }
+});

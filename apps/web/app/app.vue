@@ -8,8 +8,84 @@ const bookmarks=ref([]),nextCursor=ref(null),bookmarkUrl=ref(''),bookmarkIntent=
 const devices=ref([]),deviceCursor=ref(null),devicesLoaded=ref(false),currentPassword=ref(''),newPassword=ref(''),confirmNewPassword=ref(''),unlinkPassword=ref(''),linkPassword=ref(''),linkReturned=ref(false),unlinkEmailReturned=ref(false),linkEmailTarget=ref(''),emailReturned=ref(false),mailChallenge=ref(null),mailProof=ref(''),mailPassword=ref(''),mailConfirm=ref('');
 function clearMailLink(){linkEmailTarget.value='';emailReturned.value=false;mailChallenge.value=null;mailProof.value='';mailPassword.value='';mailConfirm.value='';}
 function clearSecurity(){unlinkEmailReturned.value=false;clearMailLink();linkPassword.value='';linkReturned.value=false;unlinkPassword.value='';devices.value=[];deviceCursor.value=null;devicesLoaded.value=false;currentPassword.value='';newPassword.value='';confirmNewPassword.value='';}
+const sourceBookmark=ref(null),sourceVersions=ref([]),sourceCursor=ref(null),sourceArticle=ref(null),sourceTask=ref(null),sourceNotice=ref(''),sourceLoaded=ref(false);
+let sourceEpoch=0,pendingSource=null,sourceExpiryTimer=null;
+const sourceStatuses={AWAITING_POLICY:'等待授權',POLICY_REVIEW:'權限審查中',FETCH_LEASE:'擷取文章中',RETRY_WAIT:'等待重新擷取',VALIDATED:'傳輸驗證完成（未保存）',CAPTURED:'文章保存完成',POLICY_DENIED:'權限不足',FAILED:'擷取失敗',CANCELLED:'任務取消'};
+const activeSourceStatuses=['AWAITING_POLICY','POLICY_REVIEW','FETCH_LEASE','RETRY_WAIT'];
+function clearSource(){
+ sourceEpoch++;clearTimeout(sourceExpiryTimer);sourceExpiryTimer=null;
+ sourceBookmark.value=null;sourceVersions.value=[];sourceCursor.value=null;sourceArticle.value=null;sourceTask.value=null;sourceNotice.value='';sourceLoaded.value=false;pendingSource=null;
+}
+function clearArticle(){
+ clearTimeout(sourceExpiryTimer);sourceExpiryTimer=null;sourceArticle.value=null;
+}
+function sourceLive(epoch){return mounted&&phase.value==='signedIn'&&epoch===sourceEpoch&&document.visibilityState==='visible';}
+function sourceFailure(result){
+ clearArticle();
+ if(result.status===401||result.status===403){collectionFailure(result);return;}
+ if(result.status===404){sourceVersions.value=[];sourceCursor.value=null;sourceLoaded.value=false;sourceNotice.value='資料不存在、已過期、權限已變更，或文章功能尚未啟用。請重新載入。';}
+ else if(result.status===400)sourceNotice.value='操作資料無效，請重新選擇收藏。';
+ else sourceNotice.value='目前無法確認操作結果，請手動重試。';
+}
+async function sourceCall(path,body){
+ const epoch=sourceEpoch;
+ let result;
+ try{result=await call('source/'+path,body,csrf.value);}
+ catch{if(sourceLive(epoch)){clearArticle();sourceNotice.value='連線中斷，無法確認操作結果。請手動重試。';}return null;}
+ if(!sourceLive(epoch))return null;
+ if(result.status!==200){sourceFailure(result);return null;}
+ return result.data;
+}
+async function readSourceVersions(after=null){
+ const bookmarkId=sourceBookmark.value?.id;if(!bookmarkId)return;
+ clearArticle();sourceNotice.value='';
+ const data=await sourceCall('snapshots',{bookmarkId,after});
+ if(!data)return;
+ if(data.bookmarkId!==bookmarkId||!Array.isArray(data.data))throw Error('invalid_source_page');
+ const previous=after===null?[]:sourceVersions.value;
+ const ids=new Set(previous.map(v=>v.snapshotId));
+ if(data.data.some(v=>ids.has(v.snapshotId))){sourceVersions.value=[];sourceCursor.value=null;sourceLoaded.value=false;sourceNotice.value='版本清單已變更，請重新載入。';return;}
+ sourceVersions.value=[...previous,...data.data];sourceCursor.value=data.nextCursor;sourceLoaded.value=true;
+}
+const openSource=item=>run(async()=>{
+ clearSource();sourceBookmark.value={id:item.id,url:item.canonicalUrl};await readSourceVersions();
+});
+const reloadSource=()=>run(()=>readSourceVersions());
+const moreSource=()=>run(async()=>{if(sourceCursor.value)await readSourceVersions(sourceCursor.value);});
+const readSource=item=>run(async()=>{
+ const bookmarkId=sourceBookmark.value?.id;if(!bookmarkId)return;
+ clearArticle();sourceNotice.value='';
+ const data=await sourceCall('snapshot',{bookmarkId,snapshotId:item.snapshotId});
+ if(!data)return;
+ if(data.bookmarkId!==bookmarkId||data.snapshotId!==item.snapshotId||data.contentTrust!=='UNTRUSTED_SOURCE')throw Error('invalid_source_detail');
+ const remaining=Date.parse(data.retentionUntil)-Date.now();
+ if(!Number.isFinite(remaining)||remaining<=0){sourceNotice.value='文章已過期，請重新載入。';return;}
+ sourceArticle.value=data;
+ sourceExpiryTimer=setTimeout(()=>{clearArticle();sourceNotice.value='閱讀權限需重新確認，請再次開啟文章。';},Math.min(remaining,60000));
+});
+const requestSource=operation=>run(async()=>{
+ const bookmarkId=sourceBookmark.value?.id;if(!bookmarkId)return;
+ if(sourceTask.value&&activeSourceStatuses.includes(sourceTask.value.status)&&Date.parse(sourceTask.value.expiresAt)>Date.now())return;
+ const label=operation==='REFRESH_SOURCE'?'重新擷取':'擷取';
+ if(!window.confirm('確認'+label+'此收藏的文章？提交任務不代表已獲得來源讀取或保存權限。'))return;
+ if(!pendingSource||pendingSource.bookmarkId!==bookmarkId||pendingSource.operation!==operation){
+  pendingSource={bookmarkId,requestId:crypto.randomUUID(),operation,consent:operation==='REFRESH_SOURCE'?'EXPLICIT_REFRESH_PERMISSION':'INITIAL_CAPTURE_PERMISSION'};
+ }
+ const data=await sourceCall('tasks',pendingSource);
+ if(!data)return;
+ pendingSource=null;sourceTask.value={...data,operation};sourceNotice.value='已提交任務；須等待授權及擷取服務處理。';
+});
+const refreshSourceTask=()=>run(async()=>{
+ const bookmarkId=sourceBookmark.value?.id,jobId=sourceTask.value?.jobId;
+ if(!bookmarkId||!jobId)return;
+ if(Date.parse(sourceTask.value.expiresAt)<=Date.now()){sourceTask.value=null;sourceNotice.value='任務已過期；可重新確認版本或建立新任務。';return;}
+ const data=await sourceCall('task',{bookmarkId,jobId});
+ if(!data)return;
+ sourceTask.value=data;
+ if(data.status==='CAPTURED')await readSourceVersions();
+});
 let pendingSave=null;
-function clearBookmarks(){clearSecurity();bookmarks.value=[];nextCursor.value=null;bookmarkUrl.value='';bookmarkIntent.value='';bookmarkLoaded.value=false;pendingSave=null;}
+function clearBookmarks(){clearSource();clearSecurity();bookmarks.value=[];nextCursor.value=null;bookmarkUrl.value='';bookmarkIntent.value='';bookmarkLoaded.value=false;pendingSave=null;}
 let mounted=false,coordinator=null,needsRecheck=false,needsVisibleRecheck=false;
 async function call(path,body,token=''){
  const send=async()=>{
@@ -49,7 +125,9 @@ function peerChanged(){
  if(busy.value)needsRecheck=true;else void check();
 }
 function recheckVisible(){
- if(!mounted||document.visibilityState!=='visible'||phase.value!=='signedIn')return;
+ if(document.visibilityState!=='visible'){clearSource();return;}
+ if(!mounted||phase.value!=='signedIn')return;
+ clearArticle();
  if(busy.value){needsVisibleRecheck=true;return;}
  void run(async()=>{
   const previous=profile.value?.userId,token=csrf.value;
@@ -429,9 +507,40 @@ onBeforeUnmount(()=>{mounted=false;coordinator?.close();window.removeEventListen
       <a :href="item.canonicalUrl" target="_blank" rel="noopener noreferrer">{{ item.originalUrl }}</a>
       <p v-if="item.intent">{{ item.intent }}</p>
       <p class="muted">{{ new Date(item.createdAt).toLocaleString('zh-TW') }} · {{ ({UNREAD:'未讀',IN_PROGRESS:'閱讀中',DONE:'已讀',ARCHIVED:'封存'})[item.status] }}</p>
+      <button class="secondary" :disabled="busy" @click="openSource(item)">文章與版本</button>
      </article>
      <button v-if="nextCursor" class="secondary" :disabled="busy" @click="moreBookmarks">載入較舊收藏</button>
      <p v-if="bookmarkLoaded" class="muted">已載入 {{ bookmarks.length }} 筆；{{ nextCursor?'尚有更多收藏':'已到本次分頁末端' }}。</p>
+     <section v-if="sourceBookmark" class="source-panel" aria-label="文章與版本">
+      <h3>文章與版本</h3><p class="muted">{{ sourceBookmark.url }}</p>
+      <p class="muted">僅顯示已授權保存的私人文章。擷取任務可能等待授權或服務啟用。</p>
+      <button :disabled="busy || (sourceTask && activeSourceStatuses.includes(sourceTask.status) && Date.parse(sourceTask.expiresAt)>Date.now())" @click="requestSource('INITIAL_CAPTURE')">擷取文章</button>
+      <button class="secondary" :disabled="busy || (sourceTask && activeSourceStatuses.includes(sourceTask.status) && Date.parse(sourceTask.expiresAt)>Date.now())" @click="requestSource('REFRESH_SOURCE')">重新擷取</button>
+      <section v-if="sourceTask" class="bookmark">
+       <strong>任務：{{ sourceStatuses[sourceTask.status] }}</strong>
+       <p v-if="sourceTask.attemptCount!==undefined" class="muted">嘗試次數：{{ sourceTask.attemptCount }} / 3</p>
+       <p class="muted">任務期限：{{ new Date(sourceTask.expiresAt).toLocaleString('zh-TW') }}</p>
+       <button class="secondary" :disabled="busy" @click="refreshSourceTask">查詢擷取進度</button>
+      </section>
+      <p v-if="sourceNotice" role="status">{{ sourceNotice }}</p>
+      <button class="secondary" :disabled="busy" @click="reloadSource">重新載入文章版本</button>
+      <p v-if="sourceLoaded && !sourceVersions.length" class="muted">目前沒有可讀取的文章版本。</p>
+      <article v-for="version in sourceVersions" :key="version.snapshotId" class="bookmark">
+       <strong>{{ new Date(version.capturedAt).toLocaleString('zh-TW') }}</strong>
+       <p class="muted">保存期限：{{ new Date(version.retentionUntil).toLocaleString('zh-TW') }} · {{ version.coverage==='PARTIAL'?'部分正文':'僅摘要資料' }}</p>
+       <button class="secondary" :disabled="busy" @click="readSource(version)">閱讀此版本</button>
+      </article>
+      <button v-if="sourceCursor" class="secondary" :disabled="busy" @click="moreSource">載入更多文章版本</button>
+      <article v-if="sourceArticle" class="source-reader" aria-label="文章正文">
+       <h3>{{ sourceArticle.metadata.title || '文章正文' }}</h3>
+       <p class="muted" v-if="sourceArticle.metadata.author">{{ sourceArticle.metadata.author }}</p>
+       <p v-if="sourceArticle.metadata.description">{{ sourceArticle.metadata.description }}</p>
+       <p class="muted">來源內容未經信任驗證 · {{ sourceArticle.truncated?'內容已截短':'僅呈現已保存內容' }}</p>
+       <p class="article-text">{{ sourceArticle.articleText || '此版本沒有正文。' }}</p>
+       <button class="secondary" :disabled="busy" @click="clearArticle">關閉正文</button>
+      </article>
+      <button class="secondary" :disabled="busy" @click="clearSource">關閉文章與版本</button>
+     </section>
      <p class="muted">與手機共用伺服器收藏。暫不支援刪除、編輯、離線儲存或自動抓取內容。</p>
     </section>
     <section class="collection">
@@ -505,4 +614,5 @@ onBeforeUnmount(()=>{mounted=false;coordinator?.close();window.removeEventListen
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f1f5f9;color:#0f172a;font-family:system-ui,sans-serif}.shell{min-height:100vh;display:grid;place-items:center;padding:24px}.card{width:min(100%,420px);background:#fff;border:1px solid #cbd5e1;border-radius:16px;padding:28px;box-shadow:0 12px 32px #0f172a0c}.eyebrow{font-size:12px;font-weight:700;letter-spacing:.1em;color:#1d4ed8}h1{font-size:28px;margin:8px 0}.muted{color:#475569;font-size:14px;line-height:1.6}form{display:grid;gap:10px;margin-top:24px}label{font-weight:600}input,button{width:100%;font:inherit;border-radius:8px;padding:12px}input{border:1px solid #94a3b8}button{border:0;background:#1d4ed8;color:white;font-weight:600;margin-top:8px;cursor:pointer}button.secondary{background:#e2e8f0;color:#0f172a}button:disabled{opacity:.5;cursor:default}.message{line-height:1.6;overflow-wrap:anywhere}
 .collection{margin:24px 0;border-top:1px solid #cbd5e1;padding-top:12px}.bookmark{padding:12px 0;border-bottom:1px solid #e2e8f0;overflow-wrap:anywhere}.bookmark a{color:#1d4ed8}.bookmark p{white-space:pre-wrap}
+.source-panel{margin:18px 0;padding:16px;border:1px solid #cbd5e1;border-radius:12px;overflow-wrap:anywhere}.source-reader{margin-top:20px;border-top:1px solid #cbd5e1;padding-top:12px;line-height:1.8}.article-text{white-space:pre-wrap;overflow-wrap:anywhere}
 </style>

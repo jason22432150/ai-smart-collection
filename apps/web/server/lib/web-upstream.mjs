@@ -4,6 +4,7 @@ import {BOOKMARK_PAGE_SIZE,validBookmarkId,bookmarkPage,bookmarkInput,bookmarkCr
 
 import {DEVICE_PAGE_SIZE,validFamilyId,devicePage,validatePasswordChange} from './web-device-model.mjs';
 
+import {sourceId,captureInput,taskCreated,taskStatus,snapshotPage,snapshotDetail,PAGE_SIZE} from './web-source-model.mjs';
 const MAX_JSON_BYTES=16384;
 function object(value){
  if(!value||typeof value!=='object'||Array.isArray(value))throw new WebAuthError(503);
@@ -45,6 +46,7 @@ export function createWebUpstream({apiOrigin,http=fetch,now=Date.now,timeoutMs=1
    });
    if(response.redirected||(response.url&&response.url!==url))throw new WebAuthError(503);
    if(response.status===401)throw new WebAuthError(401);
+   if(path.startsWith('source/')&&[400,404].includes(response.status))throw new WebAuthError(response.status);
    if(bookmark&&[400,409].includes(response.status))throw new WebAuthError(response.status);
    if(response.status!==expected)throw new WebAuthError(503);
    return await boundedJson(response,maxBytes);
@@ -115,6 +117,22 @@ export function createWebUpstream({apiOrigin,http=fetch,now=Date.now,timeoutMs=1
    const body=validatePasswordChange(input);
    const result=await call('auth/password/change',body,pair.accessToken);
    if(result.accepted!==true||result.requiresLogin!==true)throw new WebAuthError(503);
+  },
+  async createSourceTask(pair,input){
+   return taskCreated(await call('source/tasks',captureInput(input),pair.accessToken,202));
+  },
+  async getSourceTask(pair,input){
+   const bookmarkId=sourceId(input.bookmarkId),jobId=sourceId(input.jobId);
+   return taskStatus(await call('source/task?'+new URLSearchParams({bookmarkId,jobId}),undefined,pair.accessToken),bookmarkId,jobId);
+  },
+  async listSourceSnapshots(pair,input){
+   const bookmarkId=sourceId(input.bookmarkId),after=input.after===undefined||input.after===null?null:sourceId(input.after);
+   const q=new URLSearchParams({bookmarkId,limit:String(PAGE_SIZE)});if(after)q.set('after',after);
+   return snapshotPage(await call('source/snapshots?'+q,undefined,pair.accessToken,200,65536),bookmarkId,after,now());
+  },
+  async readSourceSnapshot(pair,input){
+   const bookmarkId=sourceId(input.bookmarkId),snapshotId=sourceId(input.snapshotId);
+   return snapshotDetail(await call('source/snapshot?'+new URLSearchParams({bookmarkId,snapshotId}),undefined,pair.accessToken,200,524288),bookmarkId,snapshotId,now());
   },
   async listBookmarks(pair,after){
    if(after!==null&&!validBookmarkId(after))throw new WebAuthError(400);

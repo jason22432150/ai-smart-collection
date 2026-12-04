@@ -1,0 +1,45 @@
+import {WebAuthError} from './web-auth-policy.mjs';
+const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(v);
+export const sourceId=v=>{if(!uuid(v))throw new WebAuthError(400);return v;};
+const fail=()=>{throw new WebAuthError(503);};
+const time=v=>{if(typeof v!=='string'||!Number.isFinite(Date.parse(v)))fail();return new Date(v).toISOString();};
+const text=(v,max)=>{if(v===null)return null;if(typeof v!=='string'||v.length===0||[...v].length>max||v.includes('\0'))fail();return v;};
+const statuses=['AWAITING_POLICY','POLICY_REVIEW','FETCH_LEASE','POLICY_DENIED','CANCELLED','RETRY_WAIT','VALIDATED','FAILED','CAPTURED'];
+const operations=['INITIAL_CAPTURE','REFRESH_SOURCE'];
+export const PAGE_SIZE=20;
+export function captureInput(v){
+ const bookmarkId=sourceId(v.bookmarkId),requestId=sourceId(v.requestId);
+ if(!((v.operation==='INITIAL_CAPTURE'&&v.consent==='INITIAL_CAPTURE_PERMISSION')||(v.operation==='REFRESH_SOURCE'&&v.consent==='EXPLICIT_REFRESH_PERMISSION')))throw new WebAuthError(400);
+ return {bookmarkId,requestId,operation:v.operation,consent:v.consent};
+}
+export function taskCreated(v){
+ if(!uuid(v?.jobId)||!statuses.includes(v.status)||typeof v.created!=='boolean'||v.networkEnabled!==false)fail();
+ return {jobId:v.jobId,status:v.status,expiresAt:time(v.expiresAt),created:v.created,networkEnabled:false};
+}
+export function taskStatus(v,bookmarkId,jobId){
+ if(v?.jobId!==jobId||v.bookmarkId!==bookmarkId||!operations.includes(v.operation)||!statuses.includes(v.status)||!Number.isInteger(v.attemptCount)||v.attemptCount<0||v.attemptCount>3||v.networkEnabled!==false||
+ ![null,'VALIDATED','HTTP_429','HTTP_503','HTTP_PERMANENT','SNAPSHOT_STORED'].includes(v.resultCode))fail();
+ return {jobId,bookmarkId,operation:v.operation,status:v.status,attemptCount:v.attemptCount,nextAttemptAt:v.nextAttemptAt===null?null:time(v.nextAttemptAt),resultCode:v.resultCode,createdAt:time(v.createdAt),expiresAt:time(v.expiresAt),networkEnabled:false};
+}
+function privateOnly(v){if(v?.accessScope!=='PRIVATE'||v.sharingAuthorized!==false||v.aiProcessingAuthorized!==false)fail();}
+function row(v,now){
+ if(!uuid(v?.snapshotId)||!['HTML_ARTICLE','HTML_MAIN','PLAIN_TEXT','METADATA_ONLY'].includes(v.captureMethod)||!Number.isSafeInteger(v.parserVersion)||v.parserVersion<1||!['PARTIAL','NONE'].includes(v.coverage)||v.contentTrust!=='UNTRUSTED_SOURCE'||typeof v.truncated!=='boolean')fail();
+ const capturedAt=time(v.capturedAt),retentionUntil=time(v.retentionUntil);
+ if(Date.parse(retentionUntil)<=now||Date.parse(capturedAt)>=Date.parse(retentionUntil))fail();
+ return {snapshotId:v.snapshotId,captureMethod:v.captureMethod,parserVersion:v.parserVersion,capturedAt,retentionUntil,coverage:v.coverage,contentTrust:v.contentTrust,truncated:v.truncated};
+}
+export function snapshotPage(v,bookmarkId,after,now){
+ privateOnly(v);
+ if(v.bookmarkId!==bookmarkId||!Array.isArray(v.data)||v.data.length>PAGE_SIZE)fail();
+ const data=v.data.map(x=>row(x,now)),ids=new Set(data.map(x=>x.snapshotId));
+ if(ids.size!==data.length||ids.has(after)||(v.nextCursor!==null&&(!uuid(v.nextCursor)||data.length!==PAGE_SIZE||v.nextCursor!==data.at(-1).snapshotId)))fail();
+ return {bookmarkId,data,nextCursor:v.nextCursor,accessScope:'PRIVATE',sharingAuthorized:false,aiProcessingAuthorized:false};
+}
+export function snapshotDetail(v,bookmarkId,snapshotId,now){
+ privateOnly(v);
+ const base=row(v,now);
+ if(v.bookmarkId!==bookmarkId||base.snapshotId!==snapshotId||!v.metadata||typeof v.metadata!=='object')fail();
+ const articleText=text(v.articleText,64000);
+ if((base.coverage==='PARTIAL'&&(articleText===null||base.captureMethod==='METADATA_ONLY'))||(base.coverage==='NONE'&&(articleText!==null||base.captureMethod!=='METADATA_ONLY'||base.truncated)))fail();
+ return {...base,bookmarkId,metadata:{title:text(v.metadata.title,512),description:text(v.metadata.description,2048),author:text(v.metadata.author,256),publishedAt:text(v.metadata.publishedAt,64)},articleText,accessScope:'PRIVATE',sharingAuthorized:false,aiProcessingAuthorized:false};
+}
