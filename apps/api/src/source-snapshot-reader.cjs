@@ -8,7 +8,7 @@ const isId=v=>typeof v==='string'&&UUID.test(v);
 const OWNER_LOCK="SELECT id FROM auth_users WHERE id=$1 FOR UPDATE";
 const LIVE="SELECT s.id FROM auth_sessions s JOIN auth_users u ON u.id=s.user_id WHERE u.id=$1 AND s.id=$2 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND (s.delivery_deadline IS NULL OR s.delivery_confirmed_at IS NOT NULL) AND $3::timestamptz>clock_timestamp() AND "+ACTIVE_APPROVED_SQL+" FOR UPDATE OF s";
 const FILTER=" FROM content_snapshots c JOIN bookmarks b ON b.id=c.bookmark_id AND b.owner_id=c.owner_id AND b.canonical_url=c.canonical_url WHERE c.id=$1 AND c.bookmark_id=$2 AND c.owner_id=$3 AND c.access_scope='PRIVATE' AND c.rights_status='STORAGE_APPROVED' AND c.retention_until>clock_timestamp()";
-const METADATA="SELECT c.id,c.canonical_url,c.operation,c.raw_content_sha256,c.parser_version,c.captured_at,c.retention_until,c.rights_basis,c.rights_reference"+FILTER+" FOR UPDATE OF b,c";
+const METADATA="SELECT c.id,c.canonical_url,c.operation,c.raw_content_sha256,c.final_url_sha256,c.parser_version,c.captured_at,c.retention_until,c.rights_basis,c.rights_reference"+FILTER+" FOR UPDATE OF b,c";
 const CONTENT="SELECT c.id,c.bookmark_id,c.capture_method,c.parser_version,c.captured_at,c.retention_until,c.coverage,c.content_trust,c.title,c.description,c.author,c.source_published_at,c.article_text,c.truncated"+FILTER+" AND $4::timestamptz>clock_timestamp()";
 function createPrivateSnapshotReader({pool,accessTokens,transactionReadPolicy}={}){
  if(typeof pool?.connect!=='function'||typeof accessTokens?.verifyDetailed!=='function'||typeof transactionReadPolicy!=='function')throw TypeError('invalid_snapshot_reader_configuration');
@@ -37,7 +37,7 @@ function createPrivateSnapshotReader({pool,accessTokens,transactionReadPolicy}={
    // authoritative rights in this transaction, with no network I/O.
    const rights=await transactionReadPolicy(client,Object.freeze({
     userId:a.userId,sessionId:a.sessionId,bookmarkId,snapshotId,canonicalUrl:r.canonical_url,
-    operation:r.operation,rawContentSha256:r.raw_content_sha256,parserVersion:r.parser_version,
+    operation:r.operation,rawContentSha256:r.raw_content_sha256,finalUrlSha256:r.final_url_sha256,parserVersion:r.parser_version,
     capturedAt:new Date(r.captured_at).toISOString(),rightsBasis:r.rights_basis,
     rightsReference:r.rights_reference,retentionUntil:new Date(retention).toISOString()
    }));
@@ -70,7 +70,7 @@ function createPrivateSnapshotReader({pool,accessTokens,transactionReadPolicy}={
 // Re-authorize the cursor and recover its exact PostgreSQL timestamp on each call.
 const BOOKMARK_LOCK="SELECT id FROM bookmarks WHERE id=$1 AND owner_id=$2 FOR UPDATE";
 const LIST_FILTER=" FROM content_snapshots c JOIN bookmarks b ON b.id=c.bookmark_id AND b.owner_id=c.owner_id AND b.canonical_url=c.canonical_url WHERE c.bookmark_id=$1 AND c.owner_id=$2 AND c.access_scope='PRIVATE' AND c.rights_status='STORAGE_APPROVED' AND c.retention_until>clock_timestamp()";
-const LIST_FIELDS="SELECT c.id,c.canonical_url,c.operation,c.raw_content_sha256,c.parser_version,c.captured_at,c.captured_at::text AS cursor_stamp,c.retention_until,c.rights_basis,c.rights_reference,c.capture_method,c.coverage,c.content_trust,c.truncated";
+const LIST_FIELDS="SELECT c.id,c.canonical_url,c.operation,c.raw_content_sha256,c.final_url_sha256,c.parser_version,c.captured_at,c.captured_at::text AS cursor_stamp,c.retention_until,c.rights_basis,c.rights_reference,c.capture_method,c.coverage,c.content_trust,c.truncated";
 const ANCHOR=LIST_FIELDS+LIST_FILTER+" AND c.id=$3 FOR UPDATE OF c";
 const CANDIDATES=LIST_FIELDS+LIST_FILTER+" AND ($3::timestamptz IS NULL OR (c.captured_at,c.id)<($3::timestamptz,$4::uuid)) ORDER BY c.captured_at DESC,c.id DESC LIMIT 101 FOR UPDATE OF c";
 const FINAL_IDS="SELECT c.id FROM content_snapshots c JOIN bookmarks b ON b.id=c.bookmark_id AND b.owner_id=c.owner_id AND b.canonical_url=c.canonical_url WHERE c.bookmark_id=$1 AND c.owner_id=$2 AND c.id=ANY($3::uuid[]) AND c.access_scope='PRIVATE' AND c.rights_status='STORAGE_APPROVED' AND c.retention_until>clock_timestamp() AND $4::timestamptz>clock_timestamp()";
@@ -99,7 +99,7 @@ function createPrivateSnapshotLister({pool,accessTokens,transactionReadPolicy}={
     const retention=new Date(r.retention_until).getTime();
     const rights=await transactionReadPolicy(client,Object.freeze({
      userId:a.userId,sessionId:a.sessionId,bookmarkId,snapshotId:r.id,canonicalUrl:r.canonical_url,
-     operation:r.operation,rawContentSha256:r.raw_content_sha256,parserVersion:r.parser_version,
+     operation:r.operation,rawContentSha256:r.raw_content_sha256,finalUrlSha256:r.final_url_sha256,parserVersion:r.parser_version,
      capturedAt:new Date(r.captured_at).toISOString(),rightsBasis:r.rights_basis,
      rightsReference:r.rights_reference,retentionUntil:new Date(retention).toISOString()
     }));
