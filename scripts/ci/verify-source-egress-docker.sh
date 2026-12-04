@@ -3,8 +3,12 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 d="$(mktemp -d)"
 tag="collection-egress-validation:ci-$$"
-anchor=; peer=
+broker_tag="collection-egress-broker-validation:ci-$$"
+anchor=; peer=; broker=; egress=
 cleanup(){
+ if [ -n "$broker" ]; then docker rm -f "$broker" >/dev/null 2>&1 || true; fi
+ if [ -n "$egress" ]; then docker rm -f "$egress" >/dev/null 2>&1 || true; fi
+ docker image rm "$broker_tag" >/dev/null 2>&1 || true
  if [ -n "$peer" ]; then docker rm -f "$peer" >/dev/null 2>&1 || true; fi
  if [ -n "$anchor" ]; then docker rm -f "$anchor" >/dev/null 2>&1 || true; fi
  docker image rm "$tag" >/dev/null 2>&1 || true
@@ -28,6 +32,7 @@ openssl x509 -req -in "$d/server.csr" -CA "$d/ca.crt" -CAkey "$d/ca.key" -CAcrea
 chmod 755 "$d/peer"
 chmod 644 "$d/ca.crt" "$d/peer/server.crt" "$d/peer/server.key"
 docker build -f infra/source-egress/Dockerfile.validation -t "$tag" .
+docker build -f infra/source-egress/Dockerfile.broker-validation -t "$broker_tag" .
 common=(--user 1000:1000 --cap-drop ALL --security-opt no-new-privileges:true --read-only --pids-limit 64 --memory 192m --cpus 0.5)
 anchor="$(docker run -d --network none "${common[@]}" "$tag")"
 peer="$(docker run -d --network none "${common[@]}" --tmpfs /tmp:rw,noexec,nosuid,nodev,size=1m --mount "type=bind,src=$d/peer,dst=/fixture,readonly" "$tag")"
@@ -90,3 +95,28 @@ probe filtered
 a nft -s list table inet collection_egress > "$d/after.nft"
 cmp "$d/installed.nft" "$d/after.nft"
 echo 'SOURCE-04b2d3d PASS: isolated Docker namespace, real TLS and unchanged kernel firewall'
+# SOURCE-04b2d3f: two distinct containers, no shared network between them.
+# The host relay attaches only to stdin/stdout; Docker logging is disabled
+# for both protocol endpoints. Only the disposable broker uses a fake pool.
+for mode in allow deny disconnect; do
+ test "$(sudo readlink /proc/$ap/ns/net)" = "$ans"
+ a nft -s list table inet collection_egress > "$d/pre-ipc.nft"
+ cmp "$d/installed.nft" "$d/pre-ipc.nft"
+ before="$(docker exec "$peer" cat /tmp/requests)"
+ [[ "$before" =~ ^[0-9]+$ ]]
+ egress_mode=ipc
+ if [ "$mode" = disconnect ]; then egress_mode=disconnect; fi
+ broker="$(docker create -i --log-driver none --network none "${common[@]}" "$broker_tag" node broker-fixture.cjs "$mode")"
+ egress="$(docker create -i --log-driver none --network "container:$anchor" "${common[@]}" \
+  --mount "type=bind,src=$d/ca.crt,dst=/fixture-ca.crt,readonly" \
+  -e NODE_EXTRA_CA_CERTS=/fixture-ca.crt "$tag" node fixture.cjs "$egress_mode")"
+ node scripts/ci/source-egress-docker-relay.cjs "$broker" "$egress" "$mode"
+ after="$(docker exec "$peer" cat /tmp/requests)"
+ if [ "$mode" = allow ]; then test "$after" = "$((before+1))"; else test "$after" = "$before"; fi
+ docker rm "$broker" "$egress" >/dev/null
+ broker=; egress=
+ a nft -s list table inet collection_egress > "$d/post-ipc.nft"
+ cmp "$d/installed.nft" "$d/post-ipc.nft"
+done
+echo 'SOURCE-04b2d3f PASS: cross-container IPC, real HTTPS, denied authorization and disconnect cleanup'
+
