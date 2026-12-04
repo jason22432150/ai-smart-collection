@@ -125,6 +125,41 @@ try{
  assert.ok(!(await a.evaluate(()=>document.cookie)).includes('__Host-smart_collection'));
  const old=await session(a);assert.equal(old.status,200);assert.match(old.cache,/no-store/);
  await button(a,'載入我的收藏').click();await visible(a.getByText('alpha private collection',{exact:true}));
+
+ // SOURCE-04d: browser UI fixture. Production BFF is separately tested
+ // through the real private gateway; preview source routes stay disabled.
+ await a.bringToFront();
+ const sourceBookmarkId=accounts[0].rows[0].id,sourceSnapshotId=randomUUID(),sourceJobId=randomUUID();
+ const version={snapshotId:sourceSnapshotId,captureMethod:'PLAIN_TEXT',parserVersion:1,capturedAt:new Date().toISOString(),retentionUntil:new Date(Date.now()+300000).toISOString(),coverage:'PARTIAL',contentTrust:'UNTRUSTED_SOURCE',truncated:false};
+ const privacy={accessScope:'PRIVATE',sharingAuthorized:false,aiProcessingAuthorized:false};
+ const literal='<img src=x onerror="window.sourceExecuted=true"> <script>window.sourceExecuted=true</script>';
+ let sourceRequests=0;
+ await a.route('**/api/web/source/*',async route=>{
+  const req=route.request(),input=req.postDataJSON(),kind=new URL(req.url()).pathname.split('/').at(-1);
+  assert.equal(req.method(),'POST');assert.ok(req.headers()['x-csrf-token']);assert.equal(input.bookmarkId,sourceBookmarkId);
+  let data;
+  if(kind==='snapshots')data={bookmarkId:sourceBookmarkId,data:[version],nextCursor:null,...privacy};
+  else if(kind==='snapshot'){assert.equal(input.snapshotId,sourceSnapshotId);data={...version,...privacy,bookmarkId:sourceBookmarkId,metadata:{title:'測試文章',description:null,author:null,publishedAt:null},articleText:literal};}
+  else if(kind==='tasks'){assert.equal(input.operation,'INITIAL_CAPTURE');assert.equal(input.consent,'INITIAL_CAPTURE_PERMISSION');assert.match(input.requestId,/^[0-9a-f-]{36}$/);sourceRequests++;data={jobId:sourceJobId,status:'AWAITING_POLICY',expiresAt:new Date(Date.now()+60000).toISOString(),created:true,networkEnabled:false};}
+  else if(kind==='task'){assert.equal(input.jobId,sourceJobId);data={jobId:sourceJobId,bookmarkId:sourceBookmarkId,operation:'INITIAL_CAPTURE',status:'CAPTURED',attemptCount:1,nextAttemptAt:null,resultCode:'SNAPSHOT_STORED',createdAt:version.capturedAt,expiresAt:version.retentionUntil,networkEnabled:false};}
+  else throw Error('unexpected UI fixture source route');
+  await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(data),headers:{'cache-control':'no-store'}});
+ });
+ await button(a,'文章與版本').click();
+ await visible(button(a,'閱讀此版本'));
+ await button(a,'閱讀此版本').click();
+ await visible(a.getByText(literal,{exact:true}));
+ assert.equal(await a.locator('.source-reader img,.source-reader script').count(),0);
+ assert.equal(await a.evaluate(()=>window.sourceExecuted),undefined);
+ await button(a,'關閉正文').click();
+ await hidden(a.getByText(literal,{exact:true}));
+ a.once('dialog',dialog=>dialog.accept());
+ await button(a,'擷取文章').click();await visible(a.getByText('任務：等待授權',{exact:true}));
+ await button(a,'查詢擷取進度').click();await visible(a.getByText('任務：文章保存完成',{exact:true}));
+ assert.equal(sourceRequests,1);
+ await button(a,'關閉文章與版本').click();
+ await a.unroute('**/api/web/source/*');
+
  await a.locator('#bookmark-url').fill('https://example.test/new-alpha');await a.locator('#bookmark-intent').fill('saved in browser');
  await button(a,'新增收藏').click();await visible(a.getByText('saved in browser',{exact:true}));
  await button(b,'登出目前裝置').click();await visible(b.locator('#email'));await visible(a.locator('#email'));await hidden(a.getByText('alpha private collection',{exact:true}));
