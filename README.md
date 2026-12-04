@@ -606,3 +606,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04b2d3c Egress 核心防火牆
 
 [靜態來源 IP、預設拒絕與隔離封包測試](docs/architecture/source-04b2d3c-egress-firewall.md)：只允許指定公開 IPv4 的 TCP 443；尚未部署正式 Docker Egress 或啟用文章擷取。
+
+## SOURCE-04b2d3d Docker Egress 隔離驗證
+
+[獨立驗證映像、非特權容器與真實 TLS 防火牆測試](docs/architecture/source-04b2d3d-docker-egress-validation.md)：僅在 CI disposable Docker namespace 驗證，未啟用正式擷取或修改正式 Compose。
