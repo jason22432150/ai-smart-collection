@@ -10,20 +10,23 @@ const {createSourceRuntime}=require('./source-runtime.cjs') as {
   captureArticle:(input:unknown)=>Promise<unknown>;
  };
 };
+const {createSourceCaptureQueue}=require('./source-capture-queue.cjs') as {
+ createSourceCaptureQueue:(options:{pool:DbService['pool'];accessTokens:{verifyDetailed:(token:string)=>Promise<{userId:string;sessionId:string;expiresAt:number}>}})=>{enqueue:(input:unknown)=>Promise<unknown>};
+};
 @Injectable()
 export class SourceRuntime {
  private readonly service;
+ private readonly queue;
  constructor(db:DbService,private readonly auth:AuthRuntime){
-  this.service=createSourceRuntime({
-   pool:db.pool,
-   accessTokens:{verifyDetailed:async token=>{
+  const accessTokens={verifyDetailed:async (token:string)=>{
     if(this.auth.mode.kind!=='private'||this.auth.mode.config.databaseMode!=='runtime'||!this.auth.httpEnabled)
      throw Object.assign(Error('source_runtime_rejected'),{name:'InvalidAccessTokenError'});
     const verify=this.auth.verifier();
     if(!verify)throw Error('source_runtime_unavailable');
     return verify(token);
-   }}
-  });
+   }};
+  this.service=createSourceRuntime({pool:db.pool,accessTokens});
+  this.queue=createSourceCaptureQueue({pool:db.pool,accessTokens});
  }
  private requirePrivateRuntime(){
   if(this.auth.mode.kind!=='private'||this.auth.mode.config.databaseMode!=='runtime'||!this.auth.httpEnabled)
@@ -32,6 +35,10 @@ export class SourceRuntime {
  async plan(input:unknown){
   this.requirePrivateRuntime();
   return this.service.plan(input);
+ }
+ async enqueueArticle(input:unknown){
+  this.requirePrivateRuntime();
+  return this.queue.enqueue(input);
  }
  async captureArticle(input:unknown){
   this.requirePrivateRuntime();

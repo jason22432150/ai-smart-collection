@@ -1,0 +1,9 @@
+# SOURCE-04b2a — 持久化擷取任務意圖
+
+Migration 029 建立 source_capture_jobs；只接受 ARTICLE、AWAITING_POLICY，尚無 runnable、claim、lease、重試或成功狀態。保存 job/owner/session/bookmark/request UUID、canonical URL SHA-256、操作與 consent 類型、建立及到期時間。不保存 JWT、refresh token、grant、原始 URL、文章內容或來源權利證據。識別碼、雜湊與時間仍是敏感關聯資料。FK 刪除收藏、Session 或帳號時 cascade；URL 或資格變動不會自動刪除現存任務。
+
+SourceRuntime.enqueueArticle 為內部 private runtime method，不提供 HTTP route。驗證真實 JWT、精確輸入欄位、不同操作的明確 consent、owned bookmark 與 PUBLIC_WEB ARTICLE 規劃；以短交易呼叫 SECURITY DEFINER enqueue_source_capture_job。函式固定 search_path、schema-qualified SQL、session_user 必須為 collection_api_runtime，撤銷 PUBLIC EXECUTE；API 與維護角色無直接表權限。交易鎖住 owner、session、bookmark、restore guard，重新確認資格、交付完成、未撤銷與 URL digest；使用 DB clock 及 token/session deadline，最多五分鐘。全域 try-advisory lock 避免併發超額；忙碌時拒絕、不等待或無限重試。每帳號最多 16 筆、全庫最多 1024 筆（含尚未回收的過期列）；每次成功入列交易最多回收 100 筆過期資料。沒有獨立定時清理，若無後續入列，過期列可能保留。相同 owner/request UUID 且 session/bookmark/hash/operation/consent 完全相同時，回傳原 job 與期限，不延長；衝突拒絕。過期列回收後可重用 request ID。不同 request ID 可為同一收藏建立多筆，仍受上限約束，後續 Worker 須再制定執行去重。錯誤固定分類，commit 不確定時丟棄連線，不盲目重試；由可信呼叫端使用相同 request ID 查證式重送。
+
+這不是權利證明：函式信任 API 已驗證的 actor/consent/token deadline；API DB role 遭攻陷仍可偽造呼叫，並非 tenant RLS。來源 URL 是否可擷取由服務判斷，函式僅驗證 digest 一致。任務只代表短效意圖，不能作為網路、持久快照或 AI 的授權。既有 PRIVATE Compose 內部網路維持原狀，不新增 Worker 容器、外網權限或 queue secrets。DB guard 關閉時拒絕入列，但舊備份可能含未到期意圖；後續任何可執行 Worker 必須先完成 restore reconciliation（隔離還原清除所有意圖、驗證 guard、撤銷授權），不可依舊任務或復原的 Session 自動執行。既有備份工具尚未清除本表。後續需 claim/lease fencing、執行前與每跳 live recheck、獨立來源權利政策、網路隔離、跨程序配額、到期清理、終態與重試設計；禁止存 JWT 或依已過期意圖自動重抓。
+
+CI 在 disposable private Compose 真實受限角色與已編譯 Nest provider 測試正向入列、相同請求重送、不同 Session／操作衝突、跨帳號與 blocked target、明確 consent、配額、直接表操作拒絕、撤銷後拒絕。管理者檢查 context 關閉後仍有 16 筆正確 metadata、無快照、Migration 029 重跑保留列，刪除 fixture 收藏/帳號後 cascade 清理。全域極限、高併發、過期回收與正式復原整合尚需獨立測試。沒有正式部署或 iOS 修改。

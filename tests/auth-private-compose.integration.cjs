@@ -80,12 +80,35 @@ async function main(){
   await assert.rejects(source.plan({...input,accessToken:z.accessToken}),{message:'source_runtime_rejected'});
   await assert.rejects(source.plan({...input,accessToken:'invalid'}),{message:'source_runtime_rejected'});
   await assert.rejects(source.captureArticle({...input,consent:'INITIAL_CAPTURE_PERMISSION'}),{message:'source_runtime_unavailable'});
+  const {randomUUID}=require('node:crypto');
+  const intent={...input,requestId:randomUUID(),consent:'INITIAL_CAPTURE_PERMISSION'};
+  await assert.rejects(source.enqueueArticle({...intent,bookmarkId:row.data.id}),{message:'source_queue_rejected'});
+  await assert.rejects(source.enqueueArticle({...intent,accessToken:z.accessToken}),{message:'source_queue_rejected'});
+  await assert.rejects(source.enqueueArticle({...intent,consent:'EXPLICIT_REFRESH_PERMISSION'}),{message:'source_queue_rejected'});
+  await assert.rejects(source.enqueueArticle({...intent,url:'https://attacker.example.org'}),{message:'source_queue_rejected'});
+  const job=await source.enqueueArticle(intent);
+  assert.equal(job.status,'AWAITING_POLICY');assert.equal(job.created,true);assert.equal(job.networkEnabled,false);
+  assert.ok(Date.parse(job.expiresAt)>Date.now()&&Date.parse(job.expiresAt)<=Date.now()+300000);
+  assert.deepEqual(Object.keys(job).sort(),['created','expiresAt','jobId','networkEnabled','status']);
+  assert.deepEqual(await source.enqueueArticle(intent),{...job,created:false});
+  await assert.rejects(source.enqueueArticle({...intent,accessToken:x.accessToken}),{message:'source_queue_rejected'});
+  await assert.rejects(source.enqueueArticle({...intent,operation:'REFRESH_SOURCE',consent:'EXPLICIT_REFRESH_PERMISSION'}),{message:'source_queue_rejected'});
+  await assert.rejects(pool.query('SELECT * FROM public.source_capture_jobs'),e=>e.code==='42501');
+  await assert.rejects(pool.query("UPDATE public.source_capture_jobs SET expires_at=clock_timestamp() WHERE false"),e=>e.code==='42501');
+  await assert.rejects(pool.query('DELETE FROM public.source_capture_jobs WHERE false'),e=>e.code==='42501');
+  // Fill the per-owner bound using different request IDs, without activating work.
+  for(let i=1;i<16;i++)assert.equal((await source.enqueueArticle({...intent,requestId:randomUUID()})).created,true);
+  await assert.rejects(source.enqueueArticle({...intent,requestId:randomUUID()}),{message:'source_queue_unavailable'});
+  assert.deepEqual(await source.enqueueArticle(intent),{...job,created:false});
   facade.httpEnabled=false;await assert.rejects(source.plan(input),{message:'source_runtime_unavailable'});facade.httpEnabled=true;
+  facade.httpEnabled=false;await assert.rejects(source.enqueueArticle(intent),{message:'source_runtime_unavailable'});facade.httpEnabled=true;
   // Source plan is not a public HTTP endpoint.
   await status(await req('sources',undefined,x.accessToken),404);
   const devices=await status(await req('auth/sessions',undefined,x.accessToken),200);assert.equal(devices.items.length,2);
   await status(await req('auth/sessions/revoke',{familyId:y.refreshFamilyId},x.accessToken),200);
   await assert.rejects(source.plan(input),{message:'source_runtime_rejected'});
+  await assert.rejects(source.enqueueArticle(intent),{message:'source_queue_rejected'});
+  console.log('SOURCE-04b2a PASS: durable inert intent, bounded quota, idempotent replay, session binding and denied table access.');
  }finally{await context.close();}
  console.log('SOURCE-04b1 PASS: compiled Nest provider, signed JWT, live bookmark ACL, disabled capture and revocation.');
 
