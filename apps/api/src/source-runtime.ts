@@ -13,10 +13,12 @@ const {createSourceRuntime}=require('./source-runtime.cjs') as {
 const {createSourceCaptureQueue}=require('./source-capture-queue.cjs') as {
  createSourceCaptureQueue:(options:{pool:DbService['pool'];accessTokens:{verifyDetailed:(token:string)=>Promise<{userId:string;sessionId:string;expiresAt:number}>}})=>{enqueue:(input:unknown)=>Promise<unknown>};
 };
+const {createSourceQueries}=require('./source-private-queries.cjs') as {createSourceQueries:(options:{pool:DbService['pool'];accessTokens:{verifyDetailed:(token:string)=>Promise<{userId:string;sessionId:string;expiresAt:number}>}})=>{task:(input:unknown)=>Promise<unknown>;list:(input:unknown)=>Promise<unknown>;read:(input:unknown)=>Promise<unknown>}};
 @Injectable()
 export class SourceRuntime {
  private readonly service;
  private readonly queue;
+ private readonly queries;
  constructor(db:DbService,private readonly auth:AuthRuntime){
   const accessTokens={verifyDetailed:async (token:string)=>{
     if(this.auth.mode.kind!=='private'||this.auth.mode.config.databaseMode!=='runtime'||!this.auth.httpEnabled)
@@ -27,6 +29,7 @@ export class SourceRuntime {
    }};
   this.service=createSourceRuntime({pool:db.pool,accessTokens});
   this.queue=createSourceCaptureQueue({pool:db.pool,accessTokens});
+  this.queries=createSourceQueries({pool:db.pool,accessTokens});
  }
  private requirePrivateRuntime(){
   if(this.auth.mode.kind!=='private'||this.auth.mode.config.databaseMode!=='runtime'||!this.auth.httpEnabled)
@@ -40,6 +43,10 @@ export class SourceRuntime {
   this.requirePrivateRuntime();
   return this.queue.enqueue(input);
  }
+ get httpEnabled(){return this.auth.mode.kind==='private'&&this.auth.mode.config.databaseMode==='runtime'&&this.auth.httpEnabled;}
+ async task(input:unknown){this.requirePrivateRuntime();return this.queries.task(input);}
+ async listSnapshots(input:unknown){this.requirePrivateRuntime();return this.queries.list(input);}
+ async readSnapshot(input:unknown){this.requirePrivateRuntime();return this.queries.read(input);}
  async captureArticle(input:unknown){
   this.requirePrivateRuntime();
   // No production transient rights provider or egress boundary configured.

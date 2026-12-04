@@ -634,3 +634,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04b4b 跨容器文章快照傳輸
 
 [有界 IPC、內容指紋與保存交易](docs/architecture/source-04b4b-snapshot-ipc.md)：隔離 TLS 容器至受限 PostgreSQL Broker 的選用快照模式，尚未啟用正式擷取服務。
+
+## SOURCE-04c 私有來源 API
+
+[文章擷取任務、進度、版本及正文 API](docs/api/source-private.md)：僅私有 runtime bearer API，無正式對外擷取 Worker 或 Web BFF 啟用。
