@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const {randomUUID,createHash}=require('node:crypto');
 const {createEgressBroker}=require('./source-egress-broker.cjs');
 const mode=process.argv[2];
-assert.ok(['allow','deny'].includes(mode));
+assert.ok(['allow','deny','disconnect'].includes(mode));
 assert.equal(process.getuid(),1000);
 assert.deepEqual(Object.keys(require('node:os').networkInterfaces()),['lo']);
 assert.ok(!Object.keys(process.env).some(k=>/^(AUTH_PRIVATE_|DATABASE_URL$|PGPASSWORD$|SOURCE_.*DB_PASSWORD)/.test(k)));
@@ -28,7 +28,7 @@ const pool={connect:async()=>({release(){},query:async(sql,p)=>{
 (async()=>{
  const r=await createEgressBroker({pool}).run({input:process.stdin,output:process.stdout});
  assert.deepEqual(r,{outcome:mode==='allow'?'VALIDATED':'REJECTED',networkEnabled:false,persistentStorageAuthorized:false,aiProcessingAuthorized:false});
- assert.equal(checks,mode==='allow'?4:2);assert.equal(cancels,1);assert.equal(claims,1);
+ assert.equal(checks,mode==='allow'?4:mode==='deny'?2:0);assert.equal(cancels,1);assert.equal(claims,1);
  // A successful rejection test is distinct from an unexpected broker failure.
  process.exitCode=mode==='allow'?0:3;
 })().catch(()=>{process.exitCode=1;});
