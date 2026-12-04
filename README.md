@@ -514,3 +514,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-03c2 私人快照版本列表
 
 [權利過濾、精確 Keyset Pagination 與游標隔離](docs/architecture/source-03c2-snapshot-pagination.md)：內部版本列表與真實 PostgreSQL CI，正式端點仍未啟用。
+
+## SOURCE-03d1 私人快照到期清除
+
+[批次清除、交易鎖與保存期限](docs/architecture/source-03d1-snapshot-retention.md)：內部 maintenance core 與 disposable PostgreSQL CI；正式排程尚未啟用。
