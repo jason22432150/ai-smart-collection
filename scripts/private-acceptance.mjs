@@ -7,7 +7,7 @@ import {composeArgs,dockerEnvironment,readLaunchEnv} from './private-deploy.mjs'
 import {diagnose} from './private-network-check.mjs';
 
 const PROJECT='ai-smart-collection-private';
-const SERVICES=['postgres','redis','migrate','api','web','gateway'];
+const SERVICES=['postgres','redis','migrate','api-runtime-provision','api','web','gateway'];
 const fail=()=>{throw Error('acceptance_inventory_invalid');};
 export function parseComposeRows(raw){
  if(typeof raw!=='string'||raw.length>2*1024*1024)fail();
@@ -24,7 +24,7 @@ export function inventoryReport(rows,bind){
  const complete=valid&&SERVICES.every(s=>groups[s].length===1)&&new Set(rows.map(r=>r?.ID)).size===rows.length;
  const services=Object.fromEntries(SERVICES.map(s=>{
   const group=groups[s],r=group[0];
-  const healthy=group.length===1&&(s==='migrate'?r.State==='exited'&&r.ExitCode===0:s==='gateway'?r.State==='running':r.State==='running'&&r.Health==='healthy');
+  const healthy=group.length===1&&(['migrate','api-runtime-provision'].includes(s)?r.State==='exited'&&r.ExitCode===0:s==='gateway'?r.State==='running':r.State==='running'&&r.Health==='healthy');
   return [s,healthy];
  }));
  let ports=complete;
@@ -43,14 +43,14 @@ export function inventoryReport(rows,bind){
 function expectedSettings(summary){
  const google=String(summary.googleConfigured);
  return {
-  api:{NODE_ENV:'production',AUTH_MODE:'private',ALLOW_DEMO_AUTH:'false',PRIVATE_GATEWAY_ENABLED:'true',PRIVATE_WEB_ENABLED:'true',PRIVATE_API_ORIGIN:summary.apiOrigin,PRIVATE_WEB_ORIGIN:summary.webOrigin,AUTH_PRIVATE_GOOGLE:google},
+  api:{NODE_ENV:'production',AUTH_MODE:'private',ALLOW_DEMO_AUTH:'false',PRIVATE_DB_MODE:'runtime',PRIVATE_GATEWAY_ENABLED:'true',PRIVATE_WEB_ENABLED:'true',PRIVATE_API_ORIGIN:summary.apiOrigin,PRIVATE_WEB_ORIGIN:summary.webOrigin,AUTH_PRIVATE_GOOGLE:google},
   web:{WEB_AUTH_MODE:'private',PRIVATE_WEB_ORIGIN:summary.webOrigin,WEB_PRIVATE_GOOGLE:google},
   gateway:{PRIVATE_API_ORIGIN:summary.apiOrigin,PRIVATE_WEB_ORIGIN:summary.webOrigin}
  };
 }
 // Only ask Docker to render the explicitly named non-secret environment keys.
 export function inspectArgs(id,keys){
- if(!/^[a-f0-9]{64}$/.test(id)||!keys.length||keys.some(k=>!['NODE_ENV','AUTH_MODE','ALLOW_DEMO_AUTH','PRIVATE_GATEWAY_ENABLED','PRIVATE_WEB_ENABLED','PRIVATE_API_ORIGIN','PRIVATE_WEB_ORIGIN','AUTH_PRIVATE_GOOGLE','WEB_AUTH_MODE','WEB_PRIVATE_GOOGLE'].includes(k)))fail();
+ if(!/^[a-f0-9]{64}$/.test(id)||!keys.length||keys.some(k=>!['NODE_ENV','AUTH_MODE','ALLOW_DEMO_AUTH','PRIVATE_DB_MODE','PRIVATE_GATEWAY_ENABLED','PRIVATE_WEB_ENABLED','PRIVATE_API_ORIGIN','PRIVATE_WEB_ORIGIN','AUTH_PRIVATE_GOOGLE','WEB_AUTH_MODE','WEB_PRIVATE_GOOGLE'].includes(k)))fail();
  const comparisons=keys.map(k=>'(eq (index $pair 0) "'+k+'")');
  const predicate=comparisons.length===1?comparisons[0]:'(or '+comparisons.join(' ')+')';
  const template='{{range .Config.Env}}{{$pair := split . "="}}{{if '+predicate+'}}{{println .}}{{end}}{{end}}';
