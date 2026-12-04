@@ -561,4 +561,8 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 
 ## SOURCE-04a2b 私人 API 憑證與 Operator 分離
 
-[私人 runtime 配置、資料庫角色啟動檢查及獨立 Operator](docs/architecture/source-04a2b-private-runtime-operator.md)：正式 API 容器仍保留 legacy 配置；實際切換與完整隔離待 SOURCE-04a2c。
+[私人 runtime 配置、資料庫角色啟動檢查及獨立 Operator](docs/architecture/source-04a2b-private-runtime-operator.md)：原本的 legacy 配置已由 SOURCE-04a2c 私人 Compose 切換取代。
+
+## SOURCE-04a2c 私人部署 Runtime 權限切換
+
+[API 憑證隔離、部署工具與升級前置檢查](docs/architecture/source-04a2c-private-compose-cutover.md)：新版私人 Compose 必須配置獨立 `PRIVATE_API_DB_PASSWORD`，不再將管理者密碼注入 API 容器；尚未進行正式主機部署。
