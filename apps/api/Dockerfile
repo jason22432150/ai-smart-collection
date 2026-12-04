@@ -50,7 +50,9 @@ RUN npm run build --workspace @smart-collection/api \
  && cp apps/api/src/auth-email-link.cjs apps/api/dist/auth-email-link.cjs \
  && cp apps/api/src/auth-unlink.cjs apps/api/dist/auth-unlink.cjs \
  && cp apps/api/src/auth-ephemeral-retention.cjs apps/api/dist/auth-ephemeral-retention.cjs \
- && cp apps/api/src/auth-eligibility.cjs apps/api/dist/auth-eligibility.cjs
+ && cp apps/api/src/auth-eligibility.cjs apps/api/dist/auth-eligibility.cjs \
+ && cp apps/api/src/source-snapshot-retention.cjs apps/api/dist/source-snapshot-retention.cjs \
+ && cp apps/api/src/source-snapshot-maintenance.cjs apps/api/dist/source-snapshot-maintenance.cjs
 
 FROM node:22-alpine AS runtime
 ENV NODE_ENV=production
