@@ -164,6 +164,11 @@ SELECT 'e2000000-0000-4000-8000-000000000001',b.owner_id,'e1000000-0000-4000-800
  encode(sha256(convert_to(b.canonical_url,'UTF8')),'hex'),'INITIAL_CAPTURE','INITIAL_CAPTURE_PERMISSION',
  clock_timestamp()-interval '10 seconds',clock_timestamp()+interval '2 minutes','POLICY_REVIEW','e2000000-0000-4000-8000-000000000002',clock_timestamp()+interval '30 seconds'
 FROM public.bookmarks b WHERE b.id='e2000000-0000-4000-8000-000000000003';
+-- A revoked session with an otherwise fresh lease cannot use valid evidence.
+INSERT INTO public.source_capture_jobs(id,owner_id,session_id,bookmark_id,request_id,source_url_sha256,operation,consent,created_at,expires_at,status,lease_id,lease_until)
+SELECT 'e2000000-0000-4000-8000-000000000006',owner_id,'e1000000-0000-4000-8000-000000000102',bookmark_id,gen_random_uuid(),
+ source_url_sha256,operation,consent,created_at,expires_at,status,'e2000000-0000-4000-8000-000000000007',lease_until
+FROM public.source_capture_jobs WHERE id='e2000000-0000-4000-8000-000000000001';
 INSERT INTO public.source_read_evidence(owner_id,canonical_url_sha256,target_url_sha256,operation,basis,evidence_reference,issued_at,valid_until,revoked_at)
 SELECT b.owner_id,encode(sha256(convert_to(b.canonical_url,'UTF8')),'hex'),
  encode(sha256(convert_to('https://article.example.org/'||v.target,'UTF8')),'hex'),
@@ -200,6 +205,16 @@ BEGIN
   RAISE EXCEPTION 'evidence revocation reversible';
  EXCEPTION WHEN check_violation THEN NULL; END;
 END $verify$;
+-- Independent fresh test lease after revocation; no timeout false positive.
+INSERT INTO public.source_capture_jobs(id,owner_id,session_id,bookmark_id,request_id,source_url_sha256,operation,consent,created_at,expires_at,status,lease_id,lease_until)
+SELECT 'e2000000-0000-4000-8000-000000000004',owner_id,session_id,bookmark_id,gen_random_uuid(),
+ source_url_sha256,operation,consent,clock_timestamp(),clock_timestamp()+interval '2 minutes','POLICY_REVIEW','e2000000-0000-4000-8000-000000000005',clock_timestamp()+interval '30 seconds'
+FROM public.source_capture_jobs WHERE id='e2000000-0000-4000-8000-000000000001';
+DO $live$
+BEGIN
+ IF NOT EXISTS(SELECT 1 FROM public.source_capture_jobs j WHERE j.id='e2000000-0000-4000-8000-000000000004' AND public.source_review_live(j))
+ THEN RAISE EXCEPTION 'revocation fixture not live'; END IF;
+END $live$;
 SQL
 "${compose[@]}" exec -T -e CI_FETCH_DB_PASSWORD -e CI_READ_EVIDENCE_REVOKED=1 api node - < tests/source-read-evidence.integration.cjs
 "${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection -c 'ALTER ROLE source_fetch_worker NOLOGIN PASSWORD NULL'
