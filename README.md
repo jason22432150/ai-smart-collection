@@ -502,3 +502,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-03b2 內部交易式快照寫入
 
 [交易、即時授權、冪等與正式啟用門檻](docs/architecture/source-03b2-snapshot-writer.md)：未接線的內部 writer 與離線測試，不啟用正式保存、讀取 API 或 AI。
+
+## SOURCE-03b3 PostgreSQL 快照寫入整合驗證
+
+[真實資料庫、併發去重與 Session 撤銷競態](docs/architecture/source-03b3-postgresql-integration.md)：僅在 disposable CI 執行，保留正式 Writer 停用。
