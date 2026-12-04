@@ -526,3 +526,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-03d2b 資料庫權利政策
 
 [持久權利查核、交易鎖定及私人讀取](docs/architecture/source-03d2b-database-rights-policy.md)：內部 Capture/Writer/Reader/Lister 組合與真實 PostgreSQL 權利政策測試；未啟用正式入口。
+
+## SOURCE-03d2c1 權利核准與撤銷交易
+
+[可信核准、不可逆撤銷及原子清除](docs/architecture/source-03d2c1-rights-administration.md)：內部管理核心與 PostgreSQL 併發測試，正式操作者入口尚未啟用。
