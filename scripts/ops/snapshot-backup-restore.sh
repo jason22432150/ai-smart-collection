@@ -86,6 +86,14 @@ UPDATE source_storage_restore_guard SET quarantined_at=clock_timestamp() WHERE s
 DELETE FROM content_snapshots;
 DO $verify$
 BEGIN
+ -- Older guard-aware archives may predate the queue. Never migrate or
+ -- recreate task authority in a recovery artifact.
+ IF to_regclass('public.source_capture_jobs') IS NOT NULL THEN
+  DELETE FROM public.source_capture_jobs;
+  IF EXISTS(SELECT 1 FROM public.source_capture_jobs) THEN
+   RAISE EXCEPTION 'restore queue not empty';
+  END IF;
+ END IF;
  IF (SELECT count(*) FROM source_storage_restore_guard WHERE singleton=true AND quarantined_at IS NOT NULL)<>1 OR EXISTS(SELECT 1 FROM content_snapshots)
  THEN RAISE EXCEPTION 'restore safety gate failed'; END IF;
  BEGIN
