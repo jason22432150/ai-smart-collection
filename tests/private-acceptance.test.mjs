@@ -4,9 +4,9 @@ import {acceptance,parseComposeRows,inventoryReport,inspectArgs,matchesSettings}
 const project='ai-smart-collection-private';
 const config={configurationValid:true,bind:'127.0.0.1',googleConfigured:false,apiOrigin:'https://api.collection-demo.net',webOrigin:'https://web.collection-demo.net'};
 const port=n=>({URL:config.bind,TargetPort:n,PublishedPort:n,Protocol:'tcp'});
-const fixture=()=>['postgres','redis','migrate','api','web','gateway'].map((Service,i)=>({Service,ID:String(i+1).repeat(64),Project:project,State:Service==='migrate'?'exited':'running',ExitCode:0,Health:Service==='gateway'||Service==='migrate'?'':'healthy',Publishers:Service==='gateway'?[port(80),port(443)]:null}));
+const fixture=()=>['postgres','redis','migrate','api-runtime-provision','api','web','gateway'].map((Service,i)=>({Service,ID:String(i+1).repeat(64),Project:project,State:['migrate','api-runtime-provision'].includes(Service)?'exited':'running',ExitCode:0,Health:['gateway','migrate','api-runtime-provision'].includes(Service)?'':'healthy',Publishers:Service==='gateway'?[port(80),port(443)]:null}));
 const runtime={
- api:{NODE_ENV:'production',AUTH_MODE:'private',ALLOW_DEMO_AUTH:'false',PRIVATE_GATEWAY_ENABLED:'true',PRIVATE_WEB_ENABLED:'true',PRIVATE_API_ORIGIN:config.apiOrigin,PRIVATE_WEB_ORIGIN:config.webOrigin,AUTH_PRIVATE_GOOGLE:'false'},
+ api:{NODE_ENV:'production',AUTH_MODE:'private',ALLOW_DEMO_AUTH:'false',PRIVATE_DB_MODE:'runtime',PRIVATE_GATEWAY_ENABLED:'true',PRIVATE_WEB_ENABLED:'true',PRIVATE_API_ORIGIN:config.apiOrigin,PRIVATE_WEB_ORIGIN:config.webOrigin,AUTH_PRIVATE_GOOGLE:'false'},
  web:{WEB_AUTH_MODE:'private',PRIVATE_WEB_ORIGIN:config.webOrigin,WEB_PRIVATE_GOOGLE:'false'},
  gateway:{PRIVATE_API_ORIGIN:config.apiOrigin,PRIVATE_WEB_ORIGIN:config.webOrigin}
 };

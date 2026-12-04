@@ -65,7 +65,7 @@ function readPrivateDeployment(env){
   nativeGoogle=google(env,'AUTH_PRIVATE_NATIVE_GOOGLE',apiOrigin,'/api/v1/auth/google/callback');
   webGoogle=google(env,'AUTH_PRIVATE_WEB_GOOGLE',webOrigin,'/api/web/google/callback');
   if(nativeGoogle.clientId===webGoogle.clientId||nativeGoogle.clientSecret===webGoogle.clientSecret)fail('google_profile_isolation');
- }else if(Object.keys(env).some(k=>k.startsWith('AUTH_PRIVATE_NATIVE_GOOGLE_')||k.startsWith('AUTH_PRIVATE_WEB_GOOGLE_')))fail('disabled_google_configuration');
+ }else if(Object.keys(env).some(k=>(k.startsWith('AUTH_PRIVATE_NATIVE_GOOGLE_')||k.startsWith('AUTH_PRIVATE_WEB_GOOGLE_'))&&!(databaseMode==='runtime'&&env[k]===''&&/^(AUTH_PRIVATE_(NATIVE|WEB)_GOOGLE_(CLIENT_ID|CLIENT_SECRET|STATE_KEY_B64))$/.test(k))))fail('disabled_google_configuration');
  const keys=[Buffer.from(postgresPassword,'hex'),Buffer.from(redisPassword,'hex'),rateSecret,mailKey,...(nativeGoogle?[nativeGoogle.secret,webGoogle.secret]:[])];
  for(let i=0;i<keys.length;i++){
   if(new Set(keys[i]).size<8)fail('weak_secret');

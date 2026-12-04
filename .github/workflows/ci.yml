@@ -128,7 +128,10 @@ jobs:
       - name: SOURCE-04a1 validate Compose interpolation before database startup
         run: |
           docker compose --env-file .env -f infra/compose.yaml --profile snapshot-maintenance config --quiet
-          PRIVATE_POSTGRES_PASSWORD=ci_validation_only PRIVATE_REDIS_PASSWORD=ci_validation_only PRIVATE_ENV_FILE=../.env docker compose --env-file .env -f infra/compose.private.yaml --profile snapshot-maintenance config --quiet
+          private_fixture="$(mktemp)"
+          trap 'rm -f "$private_fixture"' EXIT
+          node scripts/ci/private-compose-fixture.cjs > "$private_fixture"
+          docker compose --env-file "$private_fixture" -f infra/compose.private.yaml --profile snapshot-maintenance --profile auth-operator config --quiet
       - name: Seed old PostgreSQL schema before migration 002
         run: bash scripts/ci/seed-legacy-postgres.sh
       - name: Launch API/PostgreSQL/Redis containers

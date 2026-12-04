@@ -5,16 +5,16 @@ import {lstat,readFile,writeFile} from 'node:fs/promises';
 import {spawnSync} from 'node:child_process';
 import {dirname,join,resolve} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import configModule from '../apps/api/src/auth-private-config.cjs';
-const {readPrivateDeployment}=configModule;
+import preflightModule from './private-deployment-preflight.cjs';
+const {preflightCompose}=preflightModule;
 const ROOT=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const ENV=join(ROOT,'.env.private');
 const PROJECT='ai-smart-collection-private';
 const FILES=['compose.private.yaml','compose.private.gateway.yaml','compose.private.web.yaml'];
 const fail=code=>{throw Error(code);};
-const required=['NODE_ENV','AUTH_MODE','ALLOW_DEMO_AUTH','PRIVATE_API_ORIGIN','PRIVATE_WEB_ORIGIN','PRIVATE_POSTGRES_PASSWORD','PRIVATE_REDIS_PASSWORD','AUTH_PRIVATE_KEY_B64','AUTH_PRIVATE_RATE_SECRET_B64','AUTH_PRIVATE_MAIL_KEY_B64','AUTH_PRIVATE_SMTP_HOST','AUTH_PRIVATE_SMTP_PORT','AUTH_PRIVATE_SMTP_MODE','AUTH_PRIVATE_SMTP_USER','AUTH_PRIVATE_SMTP_PASSWORD','AUTH_PRIVATE_SMTP_FROM','AUTH_PRIVATE_GOOGLE'];
+const required=['NODE_ENV','AUTH_MODE','ALLOW_DEMO_AUTH','PRIVATE_API_ORIGIN','PRIVATE_WEB_ORIGIN','PRIVATE_POSTGRES_PASSWORD','PRIVATE_API_DB_PASSWORD','PRIVATE_REDIS_PASSWORD','AUTH_PRIVATE_KEY_B64','AUTH_PRIVATE_RATE_SECRET_B64','AUTH_PRIVATE_MAIL_KEY_B64','AUTH_PRIVATE_SMTP_HOST','AUTH_PRIVATE_SMTP_PORT','AUTH_PRIVATE_SMTP_MODE','AUTH_PRIVATE_SMTP_USER','AUTH_PRIVATE_SMTP_PASSWORD','AUTH_PRIVATE_SMTP_FROM','AUTH_PRIVATE_GOOGLE'];
 const googleNames=['NATIVE','WEB'].flatMap(p=>['CLIENT_ID','CLIENT_SECRET','STATE_KEY_B64'].map(s=>'AUTH_PRIVATE_'+p+'_GOOGLE_'+s));
-const allowed=new Set([...required,...googleNames,'PRIVATE_GATEWAY_BIND']);
+const allowed=new Set([...required,...googleNames,'PRIVATE_GATEWAY_BIND','SNAPSHOT_MAINTENANCE_DB_PASSWORD']);
 // Only literal, unquoted values shared unambiguously by dotenv and Compose.
 // No interpolation, escapes, duplicate keys, unknown variables or multiline.
 export function parsePrivateEnv(source){
@@ -33,7 +33,8 @@ export function validateLaunchEnv(env){
  for(const k of required)if(!Object.hasOwn(env,k))fail('missing_private_variable');
  const bind=env.PRIVATE_GATEWAY_BIND??'127.0.0.1';
  if(!['127.0.0.1','0.0.0.0'].includes(bind))fail('invalid_gateway_bind');
- const c=readPrivateDeployment({...env,PRIVATE_GATEWAY_ENABLED:'true',PRIVATE_WEB_ENABLED:'true'});
+ if(env.NODE_ENV!=='production'||env.AUTH_MODE!=='private'||env.ALLOW_DEMO_AUTH!=='false')fail('invalid_private_mode');
+ const c=preflightCompose(env);
  const hosts=[new URL(c.apiOrigin).hostname,new URL(c.webOrigin).hostname,c.smtp.host,c.smtp.from.split('@')[1]];
  if(hosts.some(h=>/(^|\.)example\.(com|org|net)$/i.test(h)))fail('placeholder_origin');
  return {configurationValid:true,bind,googleConfigured:c.nativeGoogle!==null,apiOrigin:c.apiOrigin,webOrigin:c.webOrigin};
@@ -46,7 +47,7 @@ export function generateTemplate(){
  'NODE_ENV=production','AUTH_MODE=private','ALLOW_DEMO_AUTH=false',
  'PRIVATE_API_ORIGIN=https://api.example.com','PRIVATE_WEB_ORIGIN=https://collection.example.com',
  'PRIVATE_GATEWAY_BIND=127.0.0.1',
- 'PRIVATE_POSTGRES_PASSWORD='+hex(),'PRIVATE_REDIS_PASSWORD='+hex(),
+ 'PRIVATE_POSTGRES_PASSWORD='+hex(),'PRIVATE_API_DB_PASSWORD='+hex(),'PRIVATE_REDIS_PASSWORD='+hex(),
  'AUTH_PRIVATE_KEY_B64='+Buffer.from(privateKey).toString('base64'),
  'AUTH_PRIVATE_RATE_SECRET_B64='+b64(),'AUTH_PRIVATE_MAIL_KEY_B64='+b64(),
  'AUTH_PRIVATE_SMTP_HOST=smtp.example.com','AUTH_PRIVATE_SMTP_PORT=587','AUTH_PRIVATE_SMTP_MODE=starttls',

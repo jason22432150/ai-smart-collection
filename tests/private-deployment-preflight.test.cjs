@@ -2,7 +2,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {randomBytes,generateKeyPairSync}=require('node:crypto');
-const {readPrivateDeployment}=require('../scripts/private-deployment-preflight.cjs');
+const {readPrivateDeployment,preflightCompose}=require('../scripts/private-deployment-preflight.cjs');
 const random=()=>randomBytes(32).toString('base64');
 function fixture(){
  const key=generateKeyPairSync('ec',{namedCurve:'prime256v1',privateKeyEncoding:{format:'pem',type:'pkcs8'},publicKeyEncoding:{format:'pem',type:'spki'}});
@@ -42,4 +42,15 @@ test('private Web requires the explicit gateway and defaults off',()=>{
  assert.throws(()=>readPrivateDeployment({...env,PRIVATE_WEB_ENABLED:'true'}),/PRIVATE_WEB_ENABLED/);
  assert.equal(readPrivateDeployment({...env,PRIVATE_GATEWAY_ENABLED:'true',PRIVATE_WEB_ENABLED:'true'}).webEnabled,true);
  assert.throws(()=>readPrivateDeployment({...env,PRIVATE_WEB_ENABLED:'1'}),/PRIVATE_WEB_ENABLED/);
+});
+
+test('host Compose preflight validates separate database credentials and disabled OAuth slots',()=>{
+ const env={...fixture(),PRIVATE_API_DB_PASSWORD:randomBytes(32).toString('hex')};
+ const c=preflightCompose(env);assert.equal(c.databaseMode,'runtime');assert.equal(c.databaseRole,'collection_api_runtime');
+ assert.equal(c.postgresPassword,env.PRIVATE_API_DB_PASSWORD);
+ assert.throws(()=>preflightCompose({...env,PRIVATE_API_DB_PASSWORD:env.PRIVATE_POSTGRES_PASSWORD}),/database_separation/);
+ assert.throws(()=>preflightCompose({...env,SNAPSHOT_MAINTENANCE_DB_PASSWORD:env.PRIVATE_API_DB_PASSWORD}),/database_separation/);
+ assert.throws(()=>preflightCompose({...env,PRIVATE_API_DB_PASSWORD:''}),/database_separation/);
+ assert.throws(()=>preflightCompose({...env,AUTH_PRIVATE_WEB_GOOGLE_CLIENT_ID:'unexpected'}),/disabled_google_configuration/);
+ assert.throws(()=>preflightCompose({...env,PRIVATE_API_DB_PASSWORD:env.PRIVATE_REDIS_PASSWORD}),/reused_secret/);
 });
