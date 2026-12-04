@@ -3,6 +3,9 @@ const assert=require('node:assert/strict');
 const {randomUUID,createHash}=require('node:crypto');
 const {Pool}=require('pg');
 const {createSourceFetchLease}=require('./apps/api/dist/source-fetch-lease.cjs');
+const {createEgressValidation}=require('./apps/api/dist/source-egress-validation.cjs');
+const {EventEmitter}=require('node:events');
+const {Readable}=require('node:stream');
 const {createSourceReadEvidenceAdministration}=require('./apps/api/dist/source-read-evidence-admin.cjs');
 const pool=(user,password)=>new Pool({host:'postgres',user,password,database:'smart_collection',max:2,connectionTimeoutMillis:3000,statement_timeout:5000});
 const db=pool('source_fetch_worker',process.env.CI_FETCH_DB_PASSWORD);
@@ -45,7 +48,23 @@ async function main(){
  assert.deepEqual(await a.recheck(refresh,source),verdict(true));
  assert.equal(await a.cancel(refresh),true);assert.equal(await a.cancel(refresh),false);
  assert.deepEqual(await a.recheck(refresh,source),verdict(false));
- const last=await b.claim();assert.equal(last.jobId,job(5));
+ // Real restricted database claim/recheck/cancel with a synthetic HTTP response.
+ let lookups=0,sends=0;
+ const validator=createEgressValidation({pool:db,resolveHost:async host=>{
+  assert.equal(host,'article.example.org');lookups++;return [{address:'93.184.216.34',family:4}];
+ },send(url,opts,cb){
+  assert.equal(url.href,source);assert.equal(opts.rejectUnauthorized,true);sends++;
+  const req=new EventEmitter();req.destroy=()=>{};
+  req.end=()=>queueMicrotask(()=>{
+   const res=Readable.from([Buffer.from('<article>CI synthetic body</article>')]);
+   res.statusCode=200;res.headers={'content-type':'text/html; charset=utf-8'};
+   res.complete=true;res.socket={remoteAddress:'93.184.216.34'};cb(res);
+  });
+  return req;
+ }});
+ assert.deepEqual(await validator.run(),{outcome:'VALIDATED',networkEnabled:false,persistentStorageAuthorized:false,aiProcessingAuthorized:false});
+ assert.equal(lookups,1);assert.equal(sends,1);
+ const last=await b.claim();assert.equal(last.jobId,job(6));
  assert.deepEqual(await b.recheck(last,source),verdict(true));
  assert.equal((await api.query("UPDATE auth_sessions SET revoked_at=clock_timestamp() WHERE id=$1 AND revoked_at IS NULL",['e1000000-0000-4000-8000-000000000103'])).rowCount,1);
  assert.deepEqual(await b.recheck(last,source),verdict(false));

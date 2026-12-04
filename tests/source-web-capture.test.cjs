@@ -46,12 +46,12 @@ test('rights must be explicitly approved before any DNS',async()=>{
 });
 test('revocation or URL change during DNS blocks request',async()=>{
  for(const change of [a=>a.disable(),a=>a.change()]){
-  const f=await fixture({afterDns:change});await assert.rejects(f.capture(f.input),{message:'web_capture_transport_failed'});assert.deepEqual(f.counts(),{dns:1,sends:0});
+  const f=await fixture({afterDns:change});await assert.rejects(f.capture(f.input),{message:'web_capture_rejected'});assert.deepEqual(f.counts(),{dns:1,sends:0});
  }
 });
 test('redirect requires fresh source rights; non-UTF-8 or malformed charset rejected',async()=>{
  const red=await fixture({rights:p=>p.sourceUrl===url,responses:[{status:302,headers:{location:'/next'}}]});
- await assert.rejects(red.capture(red.input),{message:'web_capture_transport_failed'});assert.deepEqual(red.counts(),{dns:1,sends:1});
+ await assert.rejects(red.capture(red.input),{message:'web_capture_rejected'});assert.deepEqual(red.counts(),{dns:1,sends:1});
  for(const type of ['text/html; charset=big5','text/html; charset=utf-8; charset=big5','text/html; unknown=x']){
   const f=await fixture({responses:[{headers:{'content-type':type}}]});await assert.rejects(f.capture(f.input),{message:'web_capture_transport_failed'});
  }
@@ -60,6 +60,31 @@ test('authorization after response prevents releasing revoked content',async()=>
  let f,calls=0;
  f=await fixture({rights:()=>{if(++calls===4)f.disable();return true;}});
  await assert.rejects(f.capture(f.input),{message:'web_capture_rejected'});assert.equal(f.counts().sends,1);
+});
+
+test('ordinary HTTP failures remain transport errors, not authorization denials',async()=>{
+ const f=await fixture({responses:[{status:503}]});
+ await assert.rejects(f.capture(f.input),{message:'web_capture_transport_failed'});
+ assert.deepEqual(f.counts(),{dns:1,sends:1});
+});
+test('authorization denial is sticky even if a transport attempts another check',async()=>{
+ let checks=0,storageCalls=0;
+ const capture=createWebArticleSnapshotDraft({
+  grants:{consumeForArticle:async()=>({
+   url,decision:{stage:'ARTICLE',route:'PUBLIC_WEB',userId,bookmarkId,operation:'INITIAL_CAPTURE'},
+   recheck:async()=>url
+  })},
+  rightsPolicy:()=>++checks!==2,
+  transport:async(value,{beforeRequest})=>{
+   assert.equal(await beforeRequest(value),false);
+   assert.equal(await beforeRequest(value),false);
+   return {finalUrl:value,body:Buffer.from('<article>must not escape</article>'),contentType:'text/html'};
+  },
+  snapshotPolicy:()=>{storageCalls++;return null;}
+ });
+ await assert.rejects(capture({}),{message:'web_capture_rejected'});
+ assert.equal(checks,2);
+ assert.equal(storageCalls,0);
 });
 
 const validStorage=p=>({status:'STORAGE_APPROVED',basis:'LICENSE_PERMITS_STORAGE',reference:'fixture-license:1',retentionUntil:Date.parse(p.capturedAt)+86400000});

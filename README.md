@@ -594,3 +594,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04b2d2b 擷取專用租約
 
 [獨立 FETCH_LEASE、每跳權利重驗及取消](docs/architecture/source-04b2d2b-fetch-reservation.md)：只建立受限執行預約，networkEnabled=false；尚未接入正式外網傳輸。
+
+## SOURCE-04b2d3a 租約與安全 HTTPS 傳輸驗證
+
+[每跳授權、逾期取消、受控傳輸驗證](docs/architecture/source-04b2d3a-egress-validation.md)：真實 PostgreSQL 租約配合合成 DNS/HTTPS 測試，仍不啟用正式對外擷取或文章保存。

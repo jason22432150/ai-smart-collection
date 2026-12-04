@@ -31,8 +31,18 @@ function buildWebArticleCapture({grants,transport,rightsPolicy},snapshotPolicy=n
    }catch{return false;}
   }
   if(!await authorize(proof.url))fail('web_capture_rejected');
-  let fetched;
-  try{fetched=await transport(proof.url,{beforeRequest:authorize});}catch{fail('web_capture_transport_failed');}
+  let fetched,authorizationDenied=false;
+  // Authorization can fail inside transport (before/after DNS or response).
+  // Preserve the authorization rejection without exposing transport errors.
+  async function authorizeTransport(value){
+   if(authorizationDenied)return false;
+   const allowed=await authorize(value);
+   if(!allowed)authorizationDenied=true;
+   return allowed;
+  }
+  try{fetched=await transport(proof.url,{beforeRequest:authorizeTransport});}
+  catch{fail(authorizationDenied?'web_capture_rejected':'web_capture_transport_failed');}
+  if(authorizationDenied)fail('web_capture_rejected');
   if(!fetched||typeof fetched.finalUrl!=='string'||fetched.finalUrl!==lastApproved||!await authorize(fetched.finalUrl))fail('web_capture_rejected');
   let parsed;
   try{parsed=extractArticle(fetched);}catch{fail('web_capture_parse_failed');}

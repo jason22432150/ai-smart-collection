@@ -125,16 +125,22 @@ function getOnce(url,pin,send,signal){
 function createPublicWebTransport({resolveHost=lookup,send=request}={}){
  if(typeof resolveHost!=='function'||typeof send!=='function')throw TypeError('invalid_source_transport_configuration');
  let active=0;
- return async function fetchPublicWeb(value,{beforeRequest=null}={}){
+ return async function fetchPublicWeb(value,{beforeRequest=null,signal=null}={}){
+  if(signal!==null&&!(signal instanceof AbortSignal))fail('source_authorization_blocked');
+  if(signal?.aborted)fail('source_timeout');
   if(beforeRequest!==null&&typeof beforeRequest!=='function')fail('source_authorization_blocked');
   let url=target(value);
   const origin=url.origin;
   if(active>=MAX_ACTIVE)fail('source_busy');
   active++;
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),DEADLINE_MS);
+  const abort=()=>controller.abort();
+  signal?.addEventListener('abort',abort,{once:true});
   try{
+   if(signal?.aborted)abort();
    for(let redirects=0;;redirects++){
     async function authorize(){
+     if(controller.signal.aborted)fail('source_timeout');
      if(!beforeRequest)return;
      try{if(await until(Promise.resolve().then(()=>beforeRequest(url.href)),controller.signal)!==true)fail('source_authorization_blocked');}
      catch{fail(controller.signal.aborted?'source_timeout':'source_authorization_blocked');}
@@ -143,13 +149,21 @@ function createPublicWebTransport({resolveHost=lookup,send=request}={}){
     const pin=await pinnedAddress(url.hostname,resolveHost,controller.signal);
     await authorize();
     const result=await getOnce(url,pin,send,controller.signal);
+    // A revoked lease must not release a received body or follow a redirect.
+    try{
+     await authorize();
+     if(controller.signal.aborted)fail('source_timeout');
+    }catch(e){
+     if(Buffer.isBuffer(result.body))result.body.fill(0);
+     throw e;
+    }
     if(!Object.hasOwn(result,'location'))return Object.freeze({...result,finalUrl:url.href,redirects});
     if(redirects>=MAX_REDIRECTS)fail('source_redirect_limit');
     let next;try{next=new URL(result.location,url);}catch{fail('source_redirect_blocked');}
     if(next.origin!==origin)fail('source_redirect_blocked');
     url=target(next.href);
    }
-  }finally{clearTimeout(timer);active--;}
+  }finally{signal?.removeEventListener('abort',abort);clearTimeout(timer);active--;}
  };
 }
 module.exports={createPublicWebTransport,publicAddress,SourceTransportError};
