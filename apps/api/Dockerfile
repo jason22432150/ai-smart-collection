@@ -63,6 +63,7 @@ RUN npm run build --workspace @smart-collection/api \
  && cp apps/api/src/source-capture-grant.cjs apps/api/dist/source-capture-grant.cjs \
  && cp apps/api/src/source-resolver.cjs apps/api/dist/source-resolver.cjs \
  && cp apps/api/src/source-https.cjs apps/api/dist/source-https.cjs \
+ && cp apps/api/src/source-tls.cjs apps/api/dist/source-tls.cjs \
  && cp apps/api/src/source-article.cjs apps/api/dist/source-article.cjs \
  && cp apps/api/src/source-web-capture.cjs apps/api/dist/source-web-capture.cjs \
  && cp apps/api/src/source-snapshot-retention.cjs apps/api/dist/source-snapshot-retention.cjs \
