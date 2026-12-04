@@ -32,7 +32,7 @@ BEGIN
  (SELECT q.id FROM public.source_capture_jobs q WHERE q.expires_at<=t ORDER BY q.expires_at,q.id LIMIT 100 FOR UPDATE SKIP LOCKED);
  IF (SELECT count(*) FROM public.source_capture_jobs q WHERE q.status='FETCH_LEASE')>=4 THEN RETURN; END IF;
  SELECT * INTO j FROM public.source_capture_jobs q
- WHERE q.status='AWAITING_POLICY' AND q.expires_at>t
+ WHERE (q.status='AWAITING_POLICY' OR (q.status='RETRY_WAIT' AND q.next_attempt_at<=t)) AND q.attempt_count<3 AND q.expires_at>t
  AND NOT EXISTS(SELECT 1 FROM public.source_capture_jobs a WHERE a.owner_id=q.owner_id AND a.status='FETCH_LEASE')
  AND EXISTS(SELECT 1 FROM public.source_read_evidence e WHERE e.owner_id=q.owner_id
  AND e.canonical_url_sha256=q.source_url_sha256 AND e.target_url_sha256=q.source_url_sha256
@@ -40,7 +40,7 @@ BEGIN
  ORDER BY q.created_at,q.id LIMIT 1;
  IF NOT FOUND THEN RETURN; END IF;
  IF NOT public.source_review_live(j) THEN
-  UPDATE public.source_capture_jobs x SET status='CANCELLED' WHERE x.id=j.id AND x.status='AWAITING_POLICY';
+  UPDATE public.source_capture_jobs x SET status='CANCELLED',next_attempt_at=NULL WHERE x.id=j.id AND x.status IN ('AWAITING_POLICY','RETRY_WAIT');
   RETURN;
  END IF;
  rights_until:=public.source_fetch_evidence_until(j,j.source_url_sha256);
@@ -50,9 +50,9 @@ BEGIN
  SELECT s.expires_at INTO session_until FROM public.auth_sessions s WHERE s.id=j.session_id AND s.revoked_at IS NULL;
  IF NOT FOUND THEN RETURN; END IF;
  t:=clock_timestamp();
- UPDATE public.source_capture_jobs x SET status='FETCH_LEASE',lease_id=gen_random_uuid(),
+ UPDATE public.source_capture_jobs x SET status='FETCH_LEASE',lease_id=gen_random_uuid(),attempt_count=x.attempt_count+1,next_attempt_at=NULL,result_code=NULL,
  lease_until=LEAST(x.expires_at,rights_until,session_until,t+interval '30 seconds')
- WHERE x.id=j.id AND x.status='AWAITING_POLICY' AND x.expires_at>t AND rights_until>t AND session_until>t
+ WHERE x.id=j.id AND x.status IN ('AWAITING_POLICY','RETRY_WAIT') AND x.attempt_count<3 AND x.expires_at>t AND rights_until>t AND session_until>t
  RETURNING x.id,x.lease_id,x.lease_until,x.operation INTO job_id,lease_id,lease_until,operation;
  IF FOUND THEN canonical_url:=source; RETURN NEXT; END IF;
 END $body$;

@@ -73,7 +73,7 @@ function deadlineSignal(ms,outer){
  if(outer?.aborted||ms<=0)abort();
  return {signal:controller.signal,dispose(){clearTimeout(timer);outer?.removeEventListener('abort',abort);}};
 }
-async function brokerSession({input,output,lease,leases,signal=null}){
+async function brokerSession({input,output,lease,leases,signal=null,recordOutcome=null}){
  const source=sourceUrl(lease?.canonicalUrl),until=Date.parse(lease?.leaseUntil);
  if(!source||!Number.isFinite(until)||until<=Date.now()||signal?.aborted)fail();
  const end=Math.min(until,Date.now()+MAX_TIME),id=randomUUID();
@@ -103,18 +103,22 @@ async function brokerSession({input,output,lease,leases,signal=null}){
     continue;
    }
    if(exact(m,['kind','id','seq','outcome'])&&m.kind==='finish'){
-    if(m.outcome!=='VALIDATED'||checks<3||phase!==0)fail();
+    const ok=m.outcome==='VALIDATED';
+    const httpFailure=['HTTP_429','HTTP_503','HTTP_PERMANENT'].includes(m.outcome);
+    if(ok?(checks<3||phase!==0):(!recordOutcome||!httpFailure||checks<2||phase!==2))fail();
     const r=await leases.recheck(lease,last);
     if(deadline.signal.aborted||Date.now()>=end||r?.leaseValid!==true||r.networkEnabled!==false||r.persistentStorageAuthorized!==false||r.aiProcessingAuthorized!==false)fail();
+    const outcome=recordOutcome?await recordOutcome(last,m.outcome):'VALIDATED';
+    if(!['VALIDATED','RETRY_WAIT','FAILED'].includes(outcome))fail();
     await channel.write({kind:'ack',id,seq:m.seq});
     success=true;
-    return receipt('VALIDATED');
+    return receipt(outcome);
    }
    fail();
   }
  }finally{deadline.dispose();channel.close(success);}
 }
-async function egressSession({input,output,transport,signal=null}){
+async function egressSession({input,output,transport,signal=null,reportFailures=false}){
  if(typeof transport!=='function')fail();
  const deadline=deadlineSignal(MAX_TIME,signal),channel=createChannel({input,output,signal:deadline.signal});
  let timer,body,seq=0,success=false;
@@ -123,19 +127,25 @@ async function egressSession({input,output,transport,signal=null}){
   if(!exact(start,['kind','id','url','until'])||start.kind!=='start'||typeof start.id!=='string'||!UUID.test(start.id)||!sourceUrl(start.url)||!Number.isSafeInteger(start.until)||start.until<=Date.now()||start.until>Date.now()+MAX_TIME)fail();
   const runDeadline=deadlineSignal(start.until-Date.now(),deadline.signal);
   timer=runDeadline;
-  const result=await transport(start.url,{signal:runDeadline.signal,beforeRequest:async target=>{
+  let result,code='VALIDATED';
+  try{result=await transport(start.url,{signal:runDeadline.signal,beforeRequest:async target=>{
    if(runDeadline.signal.aborted||Date.now()>=start.until||!sourceUrl(target)||++seq>MAX_CHECKS)return false;
    await channel.write({kind:'check',id:start.id,seq,target});
    const d=await channel.read();
    return !runDeadline.signal.aborted&&Date.now()<start.until&&exact(d,['kind','id','seq','allowed'])&&d.kind==='decision'&&d.id===start.id&&d.seq===seq&&d.allowed===true;
-  }});
+  }});}catch(e){
+   if(!reportFailures||e?.name!=='SourceTransportError'||e.message!=='source_http_status'||!Number.isInteger(e.httpStatus)||e.httpStatus<100||e.httpStatus>599)throw e;
+   // Do not retry earlier than a server-requested Retry-After; current short-lived
+   // intent has no durable server-delay scheduler, so fail this intent instead.
+   code=e.retryAfterPresent===false?(e.httpStatus===429?'HTTP_429':e.httpStatus===503?'HTTP_503':'HTTP_PERMANENT'):'HTTP_PERMANENT';
+  }
   body=result?.body;
-  if(!Buffer.isBuffer(body)||runDeadline.signal.aborted||Date.now()>=start.until)fail();
-  await channel.write({kind:'finish',id:start.id,seq:++seq,outcome:'VALIDATED'});
+  if((code==='VALIDATED'&&!Buffer.isBuffer(body))||runDeadline.signal.aborted||Date.now()>=start.until)fail();
+  await channel.write({kind:'finish',id:start.id,seq:++seq,outcome:code});
   const ack=await channel.read();
   if(runDeadline.signal.aborted||!exact(ack,['kind','id','seq'])||ack.kind!=='ack'||ack.id!==start.id||ack.seq!==seq)fail();
   success=true;
-  return receipt('VALIDATED');
+  return receipt(code);
  }finally{if(Buffer.isBuffer(body))body.fill(0);timer?.dispose();deadline.dispose();channel.close(success);}
 }
 module.exports={brokerSession,egressSession,createChannel};

@@ -65,10 +65,10 @@ function parseTextType(type){
 function getOnce(url,pin,send,signal){
  return new Promise((resolve,reject)=>{
   let req,res,done=false;
-  function finish(error,value){
+  function finish(error,value,httpStatus=null,retryAfterPresent=false){
    if(done)return;done=true;
    signal.removeEventListener('abort',abort);
-   if(error){reject(new SourceTransportError(error));res?.destroy();req?.destroy();}
+   if(error){const e=new SourceTransportError(error);if(error==='source_http_status'&&Number.isInteger(httpStatus)){e.httpStatus=httpStatus;e.retryAfterPresent=retryAfterPresent;}reject(e);res?.destroy();req?.destroy();}
    else resolve(value);
   }
   function abort(){finish('source_timeout');}
@@ -95,7 +95,7 @@ function getOnce(url,pin,send,signal){
       if(typeof location!=='string'||!location||location.length>2048||/[\x00-\x20\x7f\\]/.test(location)){finish('source_redirect_blocked');return;}
       finish(null,{location});res.destroy();return;
      }
-     if(res.statusCode!==200){finish('source_http_status');return;}
+     if(res.statusCode!==200){finish('source_http_status',null,res.statusCode,res.headers['retry-after']!==undefined);return;}
      const encoding=res.headers['content-encoding'];
      if(encoding!==undefined&&(typeof encoding!=='string'||encoding.toLowerCase()!=='identity')){finish('source_encoding_blocked');return;}
      let type;try{type=parseTextType(res.headers['content-type']);}catch(e){finish(e.message);return;}
