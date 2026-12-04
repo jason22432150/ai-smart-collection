@@ -10,6 +10,7 @@ const {createAccessTokenService}=require('./apps/api/dist/auth-access-token.cjs'
 const {createCaptureGrantService}=require(process.env.SOURCE_TEST_DIR+'/source-capture-grant.cjs');
 const {createWebArticleSnapshotWriter}=require(process.env.SOURCE_TEST_DIR+'/source-web-capture.cjs');
 const {createPrivateSnapshotReader,createPrivateSnapshotLister}=require(process.env.SOURCE_TEST_DIR+'/source-snapshot-reader.cjs');
+const {pruneExpiredSnapshots}=require(process.env.SOURCE_TEST_DIR+'/source-snapshot-retention.cjs');
 if(process.env.SOURCE_TEST_DISPOSABLE!=='1')throw Error('disposable CI only');
 const pool=new Pool({connectionString:process.env.DATABASE_URL,max:10,statement_timeout:15000,lock_timeout:8000});
 const prefix='snap_'+randomBytes(5).toString('hex'),ids=[],password='violet comet orchard 47';
@@ -190,6 +191,53 @@ async function checkLister(a,b,bb,other){
  await assert.rejects(lister(async()=>({status:'READ_DENIED'}))({...base,bookmarkId:large.id}),{message:'snapshot_read_rejected'});
  console.log('SOURCE-03c2 PASS: exact timestamp keyset, rights-filtered pages, cursor ACL, expiry, minimal fields and bounded scan.');
 }
+async function checkRetention(a,b,ba,bb,first,other){
+ const temp=await bookmark(a,'/purge'),foreign=await bookmark(b,'/purge');
+ const created=[];
+ for(let i=0;i<3;i++){
+  const q=await pool.query("INSERT INTO content_snapshots(owner_id,bookmark_id,canonical_url,operation,capture_method,parser_version,raw_content_sha256,captured_at,retention_until,rights_status,rights_basis,rights_reference,coverage,article_text) VALUES($1,$2,$3,'INITIAL_CAPTURE','PLAIN_TEXT',1,$4,clock_timestamp()-interval '12 days',clock_timestamp()-($5::int*interval '1 day'),'STORAGE_APPROVED','LICENSE_PERMITS_STORAGE','fixture-license:1','PARTIAL','fixture') RETURNING id",
+   [i===2?b.userId:a.userId,i===2?foreign.id:temp.id,i===2?foreign.url:temp.url,createHash('sha256').update('purge'+i).digest('hex'),11-i]);
+  created.push(q.rows[0].id);
+ }
+ const [oldest,second,third]=created;
+ const exists=async id=>(await pool.query('SELECT id FROM content_snapshots WHERE id=$1',[id])).rowCount===1;
+ for(const batchSize of [0,-1,1001,1.5,'2',Infinity]){
+  await assert.rejects(pruneExpiredSnapshots(pool,{batchSize}),{message:'invalid_snapshot_retention_configuration'});
+ }
+ const held=await pool.connect();
+ try{
+  await held.query('BEGIN');await held.query('SELECT pg_advisory_xact_lock(245819,306)');
+  assert.deepEqual(await pruneExpiredSnapshots(pool),{outcome:'busy',deleted:0});
+  assert.ok(await exists(oldest));assert.ok(await exists(second));
+  await held.query('ROLLBACK');
+  await held.query('BEGIN');
+  await held.query('SELECT id FROM content_snapshots WHERE id=$1 FOR UPDATE',[oldest]);
+  assert.deepEqual(await pruneExpiredSnapshots(pool,{batchSize:1}),{outcome:'completed',deleted:1});
+  assert.ok(await exists(oldest));assert.equal(await exists(second),false);assert.ok(await exists(third));
+ }finally{try{await held.query('ROLLBACK');}finally{held.release();}}
+ // Fail after actual DELETE but before COMMIT; no durable deletion may occur.
+ const db={connect:async()=>{
+  const c=await pool.connect();let removed=false;
+  return {query:async(sql,params)=>{
+   if(sql==='COMMIT'&&removed)throw Error('fixture commit failure');
+   const r=await c.query(sql,params);
+   if(sql.startsWith('WITH candidate AS')){assert.equal(r.rowCount,1);removed=true;}
+   return r;
+  },release:destroy=>c.release(destroy)};
+ }};
+ await assert.rejects(pruneExpiredSnapshots(db,{batchSize:1}),{message:'snapshot_retention_unavailable'});
+ assert.ok(await exists(oldest));
+ const expired=(await pool.query('SELECT id FROM content_snapshots WHERE retention_until<=clock_timestamp()')).rows.map(r=>r.id);
+ assert.ok(expired.includes(oldest));assert.ok(expired.includes(third));assert.ok(expired.includes(first.id));
+ const purged=await pruneExpiredSnapshots(pool,{batchSize:1000});
+ assert.equal(purged.outcome,'completed');assert.equal(purged.deleted,expired.length);
+ for(const id of expired)assert.equal(await exists(id),false);
+ assert.ok(await exists(other.snapshotId));
+ for(const id of [temp.id,foreign.id,ba.id,bb.id])assert.equal((await pool.query('SELECT id FROM bookmarks WHERE id=$1',[id])).rowCount,1);
+ assert.deepEqual(await pruneExpiredSnapshots(pool),{outcome:'completed',deleted:0});
+ await assert.rejects(reader()(readInput(a,ba,first.id)),{message:'snapshot_read_rejected'});
+ console.log('SOURCE-03d1 PASS: bounded expired purge, advisory exclusion, skipped row locks, rollback, cross-owner expiry and live row preservation.');
+}
 async function main(){
  const a=await user('alice'),b=await user('bob'),race=await user('race');
  const ba=await bookmark(a),bb=await bookmark(b),br=await bookmark(race);
@@ -239,6 +287,7 @@ async function main(){
  assert.equal((await rows(ba)).length,1);assert.ok((await rows(ba))[0].retention_until.getTime()<Date.now());
  assert.equal((await rows(bb))[0].id,other.snapshotId);
  await assert.rejects(reader()(readInput(a,ba,first.id)),{message:'snapshot_read_rejected'});
+ await checkRetention(a,b,ba,bb,first,other);
  console.log('SOURCE-03c1 PASS: private read ACL, explicit rights, expiry, deleted bookmark, suspension and locked session revocation.');
  console.log('SOURCE-03b3 PASS: real PostgreSQL writes, concurrent dedupe, private scope, expiry, policy rejection, post-insert rollback and locked session revocation.');
 }
