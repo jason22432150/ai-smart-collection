@@ -79,6 +79,33 @@ function createSourceFetchLease({pool}={}){
    return status;
   }catch{return null;}
  }
- return Object.freeze({claim,recheck,cancel,finish});
+ // Only a trusted internal caller may pass the actual in-memory transport result.
+ // The parser and digest are derived here, never from user-supplied draft fields.
+ async function storeSnapshot(lease,fetched){
+  if(!lease||!issued.has(lease)||Date.parse(lease.leaseUntil)<=Date.now())return null;
+  const u=exactUrl(fetched?.finalUrl);
+  if(!u||u.origin!==new URL(lease.canonicalUrl).origin||!Buffer.isBuffer(fetched.body)||fetched.body.length>1024*1024)return null;
+  try{
+   const body=Buffer.from(fetched.body);
+   let hash,parsed;
+   try{
+    hash=createHash('sha256').update(body).digest('hex');
+    parsed=require('./source-article.cjs').extractArticle({body,contentType:fetched.contentType,charset:fetched.charset});
+   }finally{body.fill(0);}
+   const payload={method:parsed.method??'METADATA_ONLY',coverage:parsed.coverage,
+    title:parsed.metadata.title,description:parsed.metadata.description,author:parsed.metadata.author,
+    publishedAt:parsed.metadata.publishedAt,text:parsed.article,truncated:parsed.truncated};
+   const result=await tx(async c=>{
+    const q=await c.query('SELECT * FROM public.store_source_fetch_snapshot($1,$2,$3,$4,$5,$6,$7::jsonb)',
+     [lease.jobId,lease.leaseId,digest(lease.canonicalUrl),digest(u.href),lease.operation,hash,JSON.stringify(payload)]);
+    const r=q.rows?.[0];
+    return q.rowCount===1&&validId(r?.snapshot_id)&&['CREATED','UNCHANGED'].includes(r.outcome)
+     ?Object.freeze({snapshotId:r.snapshot_id,status:r.outcome,persistentStorageAuthorized:false,aiProcessingAuthorized:false}):null;
+   });
+   if(result)issued.delete(lease);
+   return result;
+  }catch{return null;}
+ }
+ return Object.freeze({claim,recheck,cancel,finish,storeSnapshot});
 }
 module.exports={createSourceFetchLease};
