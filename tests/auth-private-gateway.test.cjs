@@ -33,3 +33,11 @@ test('explicit private Web peer has separate exact routes and validated client I
  assert.equal(inspect(req('172.30.239.4',[],p),options),null);
  assert.equal(inspect(req('172.30.239.5',header,p),options),null);
 });
+
+test('source routes use exact native gateway paths; BFF access not enabled yet',()=>{
+ for(const [method,path] of [['POST','/api/v1/source/tasks'],['GET','/api/v1/source/task'],['GET','/api/v1/source/snapshots'],['GET','/api/v1/source/snapshot']]){
+  assert.deepEqual(inspect(req('172.30.239.2',header,path,method)),{clientIp:'203.0.113.42'});
+  assert.deepEqual(inspect(req('172.30.239.4',header,path,method),{webEnabled:true}),{notFound:true});
+  assert.deepEqual(inspect(req('172.30.239.2',header,path+'/',method)),{notFound:true});
+ }
+});
