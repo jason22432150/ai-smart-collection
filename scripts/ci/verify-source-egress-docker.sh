@@ -133,6 +133,7 @@ if [ -n "${SOURCE_EGRESS_API_IMAGE:-}" ]; then
  database="$(docker run -d --network none --log-driver none \
   -e POSTGRES_PASSWORD -e POSTGRES_USER=smart_collection -e POSTGRES_DB=smart_collection \
   -e POSTGRES_HOST_AUTH_METHOD=scram-sha-256 \
+  -e 'POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=scram-sha-256' \
   postgres:17-alpine -c listen_addresses=127.0.0.1)"
  test "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$database")" = none
  dp="$(docker inspect --format '{{.State.Pid}}' "$database")"
@@ -151,6 +152,10 @@ if [ -n "${SOURCE_EGRESS_API_IMAGE:-}" ]; then
   sleep 1
  done
  test "$ready" = true
+ # initdb creates its own loopback rules ahead of the image-appended host rule.
+ # Require SCRAM for every parsed host/local entry, not merely the last rule.
+ test "$(db -Atc "SELECT count(*) FROM pg_hba_file_rules WHERE error IS NOT NULL OR auth_method IS DISTINCT FROM 'scram-sha-256'")" = 0
+ test "$(db -Atc "SELECT count(*) FROM pg_hba_file_rules WHERE type='host' AND auth_method='scram-sha-256'")" -gt 0
  # All numbered migrations, exactly as committed. No real data or API process.
  for migration in apps/api/db/[0-9][0-9][0-9]_*.sql; do db < "$migration"; done
  docker exec -i -e CI_FETCH_DB_PASSWORD "$database" sh -ec 'export PGPASSWORD="$POSTGRES_PASSWORD"; exec psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U smart_collection -d smart_collection' < tests/sql/source-egress-docker-fixture.sql
@@ -158,6 +163,12 @@ if [ -n "${SOURCE_EGRESS_API_IMAGE:-}" ]; then
  if docker exec -e CI_FETCH_DB_PASSWORD "$database" sh -ec 'PGPASSWORD="$CI_FETCH_DB_PASSWORD" psql -X -q -h 127.0.0.1 -U smart_collection -d smart_collection -c "SELECT 1"' >/dev/null 2>&1; then
   echo 'unexpected privileged login' >&2; exit 1
  fi
+ # Both directions must reject a mismatched password; the positive worker
+ # authentication is verified by the actual Broker in each case.
+ if docker exec "$database" sh -ec 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -q -h 127.0.0.1 -U source_fetch_worker -d smart_collection -c "SELECT 1"' >/dev/null 2>&1; then
+  echo 'unexpected worker login using admin credential' >&2; exit 1
+ fi
+ echo 'SOURCE-04b2d3g PASS: explicit SCRAM policy and cross-role password rejection'
  for mode in allow deny disconnect idle; do
   test "$(sudo readlink /proc/$ap/ns/net)" = "$ans"
   test "$(sudo readlink /proc/$dp/ns/net)" = "$dns"
