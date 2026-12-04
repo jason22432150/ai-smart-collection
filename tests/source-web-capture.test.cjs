@@ -169,3 +169,17 @@ test('transaction rolls back on rights denial, stale authority, failed insert or
   assert.equal(w.statements.some(x=>x.sql==='COMMIT'),false);
  }
 });
+test('writer binds actual redirect digest and never trusts a supplied provenance hash',async()=>{
+ const w=writerFixture();
+ const f=await fixture({writer:w.writer,snapshotPolicy:validStorage,responses:[{status:302,headers:{location:'/next'}},{body:'<article>本文</article>'}]});
+ await f.capture({...f.input,finalUrlSha256:'0'.repeat(64),finalUrl:'https://evil.example.org/'});
+ const expected=require('node:crypto').createHash('sha256').update('https://article.example.org/next','utf8').digest('hex');
+ const q=w.statements.find(x=>x.sql.startsWith('INSERT'));
+ assert.equal(q.params[18],expected);assert.match(q.sql,/final_url_sha256/);
+ const duplicate=writerFixture({duplicate:true});
+ const next=await fixture({writer:duplicate.writer,snapshotPolicy:validStorage,responses:[{status:302,headers:{location:'/next'}},{body:'<article>本文</article>'}]});
+ await next.capture(next.input);
+ const lookup=duplicate.statements.find(x=>x.sql.startsWith('SELECT id FROM content_snapshots'));
+ assert.equal(lookup.params[8],expected);
+ assert.match(lookup.sql,/final_url_sha256=\$9/);
+});
