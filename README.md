@@ -550,3 +550,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-03e2 隔離備份與還原
 
 [備份工具、SHA-256 驗證及隔離還原](docs/architecture/source-03e2-isolated-backup-restore.md)：產出隔離復原檔案，並非正式可部署資料庫；不自動恢復文章保存權利。
+
+## SOURCE-04a1 維護服務最小權限
+
+[獨立維護角色、受限清除函式與部署前置設定](docs/architecture/source-04a1-maintenance-least-privilege.md)：維護 Worker 不再使用管理者帳號；啟用前需配置獨立密碼，API runtime 權限分離仍待完成。

@@ -1,6 +1,17 @@
 'use strict';
 const {setTimeout:sleep}=require('node:timers/promises');
-const {pruneExpiredSnapshots,pruneRevokedSnapshots}=require('./source-snapshot-retention.cjs');
+// Production worker has EXECUTE on one bounded routine, never direct table
+// SELECT/UPDATE/DELETE. The original internal retention helpers remain fixtures.
+async function runRestrictedBatch(pool,kind,{batchSize}={}){
+ if(typeof pool?.query!=='function'||!['expired','revoked'].includes(kind)||!Number.isSafeInteger(batchSize)||batchSize<1||batchSize>1000)throw Error('invalid_snapshot_maintenance_configuration');
+ const result=await pool.query('SELECT outcome,deleted FROM public.run_snapshot_maintenance($1,$2)',[kind,batchSize]);
+ const r=result?.rows?.[0];
+ if(result?.rowCount!==1||!r||!Number.isSafeInteger(r.deleted)||r.deleted<0||r.deleted>batchSize||
+  !['completed','busy'].includes(r.outcome)||(r.outcome==='busy'&&r.deleted!==0))throw Error('snapshot_maintenance_unavailable');
+ return Object.freeze({outcome:r.outcome,deleted:r.deleted});
+}
+const pruneExpiredSnapshots=(pool,options)=>runRestrictedBatch(pool,'expired',options);
+const pruneRevokedSnapshots=(pool,options)=>runRestrictedBatch(pool,'revoked',options);
 const integer=(v,fallback,min,max)=>{
  if(v===undefined)return fallback;
  if(typeof v!=='string'||!/^[0-9]+$/.test(v))throw Error('invalid_snapshot_maintenance_configuration');
@@ -52,11 +63,11 @@ async function main(){
   const config=readConfig(process.env);
   // Explicit connection fields; no API JWT, SMTP, Redis or provider secrets.
   const password=process.env.SNAPSHOT_DB_PASSWORD;
-  if(!password||!process.env.SNAPSHOT_DB_HOST||!process.env.SNAPSHOT_DB_USER||!process.env.SNAPSHOT_DB_NAME)throw Error('invalid_snapshot_maintenance_connection');
+  if(typeof password!=='string'||! /^[0-9a-f]{64}$/.test(password)||!process.env.SNAPSHOT_DB_HOST||process.env.SNAPSHOT_DB_USER!=='snapshot_maintenance'||!process.env.SNAPSHOT_DB_NAME)throw Error('invalid_snapshot_maintenance_connection');
   const {Pool}=require('pg');
   pool=new Pool({host:process.env.SNAPSHOT_DB_HOST,user:process.env.SNAPSHOT_DB_USER,database:process.env.SNAPSHOT_DB_NAME,password,
    port:integer(process.env.SNAPSHOT_DB_PORT,5432,1,65535),max:1,connectionTimeoutMillis:3000,statement_timeout:5000,
-   idle_in_transaction_session_timeout:10000,application_name:'snapshot-maintenance'});
+   options:'-c lock_timeout=1000',idle_in_transaction_session_timeout:10000,application_name:'snapshot-maintenance'});
   pool.on('error',()=>log({event:'snapshot_maintenance_idle_connection_error'}));
   log({event:'snapshot_maintenance_started',mode:args[0]==='--once'?'once':'loop',...config});
   process.exitCode=await runWorker(pool,{...config,signal:stop.signal,once:args[0]==='--once',log});
@@ -68,4 +79,4 @@ async function main(){
  }
 }
 if(require.main===module)main().catch(()=>{process.exitCode=1;});
-module.exports={readConfig,runCycle,runWorker};
+module.exports={readConfig,runCycle,runWorker,runRestrictedBatch};

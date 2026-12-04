@@ -45,8 +45,9 @@ services:
       - ../apps/api/db/024_source_storage_rights.sql:/migrations/024_source_storage_rights.sql:ro
       - ../apps/api/db/025_snapshot_provenance.sql:/migrations/025_snapshot_provenance.sql:ro
       - ../apps/api/db/026_source_restore_guard.sql:/migrations/026_source_restore_guard.sql:ro
+      - ../apps/api/db/027_snapshot_maintenance_role.sql:/migrations/027_snapshot_maintenance_role.sql:ro
     entrypoint: ["/bin/sh", "-ec"]
-    command: ["psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/002_bookmark_requests.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/003_auth_identity.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/004_email_verification_target.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/005_auth_mail_requests.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/006_auth_security_events.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/007_auth_retention_indexes.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/008_auth_session_delivery.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/009_auth_oidc_attempts.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/010_auth_oidc_login_events.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/011_auth_invitations.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/012_auth_invitation_email_challenges.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/013_auth_admission.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/014_auth_reauth_grants.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/015_auth_google_link_events.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/016_auth_email_link.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/017_auth_unlink_events.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/018_auth_ephemeral_indexes.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/019_bookmark_ownership.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/020_auth_oidc_callback.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/021_auth_password_change_event.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/022_auth_operator_revoke_event.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/023_content_snapshots.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/024_source_storage_rights.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/025_snapshot_provenance.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/026_source_restore_guard.sql"]
+    command: ["psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/002_bookmark_requests.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/003_auth_identity.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/004_email_verification_target.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/005_auth_mail_requests.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/006_auth_security_events.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/007_auth_retention_indexes.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/008_auth_session_delivery.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/009_auth_oidc_attempts.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/010_auth_oidc_login_events.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/011_auth_invitations.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/012_auth_invitation_email_challenges.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/013_auth_admission.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/014_auth_reauth_grants.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/015_auth_google_link_events.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/016_auth_email_link.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/017_auth_unlink_events.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/018_auth_ephemeral_indexes.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/019_bookmark_ownership.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/020_auth_oidc_callback.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/021_auth_password_change_event.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/022_auth_operator_revoke_event.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/023_content_snapshots.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/024_source_storage_rights.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/025_snapshot_provenance.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/026_source_restore_guard.sql && psql -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /migrations/027_snapshot_maintenance_role.sql"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -92,6 +93,29 @@ services:
       timeout: 3s
       retries: 20
     networks: [backend]
+  snapshot-maintenance-provision:
+    profiles: ["snapshot-maintenance"]
+    image: postgres:17-alpine
+    user: postgres
+    environment:
+      PGPASSWORD: ${PRIVATE_POSTGRES_PASSWORD:?Set PRIVATE_POSTGRES_PASSWORD}
+      SNAPSHOT_DB_PASSWORD: ${SNAPSHOT_MAINTENANCE_DB_PASSWORD:-}
+    volumes:
+      - ../apps/api/db/provision_snapshot_maintenance.sql:/maintenance/provision.sql:ro
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        case "$$SNAPSHOT_DB_PASSWORD" in *[!0-9a-f]*) exit 1;; esac
+        test "$${#SNAPSHOT_DB_PASSWORD}" -eq 64
+        test "$$SNAPSHOT_DB_PASSWORD" != "$$PGPASSWORD"
+        psql -X -q -v ON_ERROR_STOP=1 -h postgres -U smart_collection -d smart_collection -f /maintenance/provision.sql
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    networks: [backend]
   snapshot-maintenance:
     profiles: ["snapshot-maintenance"]
     build:
@@ -100,13 +124,13 @@ services:
     command: ["node", "apps/api/dist/source-snapshot-maintenance.cjs", "--loop"]
     environment:
       SNAPSHOT_DB_HOST: postgres
-      SNAPSHOT_DB_USER: smart_collection
+      SNAPSHOT_DB_USER: snapshot_maintenance
       SNAPSHOT_DB_NAME: smart_collection
-      SNAPSHOT_DB_PASSWORD: ${PRIVATE_POSTGRES_PASSWORD:?Set PRIVATE_POSTGRES_PASSWORD}
+      SNAPSHOT_DB_PASSWORD: ${SNAPSHOT_MAINTENANCE_DB_PASSWORD:-}
       SNAPSHOT_MAINTENANCE_BATCH_SIZE: ${SNAPSHOT_MAINTENANCE_BATCH_SIZE:-250}
       SNAPSHOT_MAINTENANCE_INTERVAL_SECONDS: ${SNAPSHOT_MAINTENANCE_INTERVAL_SECONDS:-300}
     depends_on:
-      migrate:
+      snapshot-maintenance-provision:
         condition: service_completed_successfully
     init: true
     restart: unless-stopped
