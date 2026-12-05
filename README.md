@@ -650,3 +650,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04f AI 文章分析核心
 
 [獨立分析授權、結構化摘要與本機模型相容介面](docs/architecture/source-04f-ai-analysis.md)：單次授權、暫態結果、測試用 loopback provider，尚未開放正式模型或分析 API。
+
+## SOURCE-04g 私人 AI 分析版本
+
+[分析保存交易、獨立授權與查詢 API](docs/architecture/source-04g-ai-results.md)：受限管理角色、原文版本綁定、去重及撤銷；正式模型與授權操作介面尚未開放。
