@@ -1,0 +1,5 @@
+# SOURCE-04o-001 — Model inventory readiness gate
+
+The production runner checks the fixed loopback OpenAI-compatible GET /v1/models endpoint before each reservation. It requires HTTP 200, JSON response, no redirect, bounded 64 KiB UTF-8 body, exact configured model ID and a three-second abort deadline. No article data, inference request or credentials are transmitted. Failed probes return PROVIDER_UNAVAILABLE and use existing exponential backoff; --once returns failure without reserving, --check remains database-only. Existing direct injected single-dispatch worker integration is unchanged.
+
+This is model inventory reachability, not a guarantee of loaded model capacity, inference success or absence of a race between probe and reservation. A job can still fail after successful probe; authorization expiry continues during outages. No remote bridge or real GPU deployment. CI covers local HTTP inventory, cancellation, redirects, mismatched models, invalid response and no reservation when offline, plus isolated Compose offline lifecycle. iOS remains paused.

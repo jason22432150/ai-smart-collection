@@ -682,3 +682,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04n-001 AI Worker Docker Compose
 
 [獨立容器與專屬憑證](docs/architecture/source-04n-ai-worker-compose.md)：預設停用的 source-ai profile、內部網路及受限資料庫角色；尚無模型橋接，不應啟用正式推論。
+
+## SOURCE-04o-001 AI 模型可用性檢查
+
+[模型清單與任務領取閘門](docs/architecture/source-04o-model-readiness.md)：模型不可達時不領取新任務；仍未開放遠端 GPU 連線。

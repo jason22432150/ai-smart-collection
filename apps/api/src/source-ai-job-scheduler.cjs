@@ -15,13 +15,13 @@ function createSourceAiJobScheduler({worker,intervalMs=5000,maxBackoffMs=60000}=
     let outcome;
     try{
      outcome=await runOnce({signal});
-     if(!['IDLE','COMPLETED','REJECTED'].includes(outcome))outcome='FAILED';
+     if(!['IDLE','COMPLETED','REJECTED','PROVIDER_UNAVAILABLE'].includes(outcome))outcome='FAILED';
     }catch{outcome='FAILED';}
     // Deliberately exclude request IDs, text, exceptions and model details.
     log(Object.freeze({event:'source_ai_scheduler_cycle',outcome}));
     if(once)return !signal?.aborted&&['IDLE','COMPLETED'].includes(outcome)?0:1;
     if(signal?.aborted)break;
-    failures=['FAILED','REJECTED'].includes(outcome)?Math.min(16,failures+1):0;
+    failures=['FAILED','REJECTED','PROVIDER_UNAVAILABLE'].includes(outcome)?Math.min(16,failures+1):0;
     const delay=failures?Math.min(maxBackoffMs,intervalMs*2**(failures-1)):intervalMs;
     try{await wait(delay);}catch(e){if(!signal?.aborted)throw Error('ai_scheduler_wait_failed');}
    }
