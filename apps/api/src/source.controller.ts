@@ -51,6 +51,24 @@ export class SourceController{
   const limit=q.limit===undefined?20:Number(q.limit);
   return this.safe(()=>this.source.listSnapshots({accessToken,bookmarkId,after,limit}));
  }
+ @Post('analysis-jobs')
+ @HttpCode(202)
+ @AuthHttpRoute('authenticated')
+ async requestAi(@Req() req:AuthRequest,@Body() raw:unknown){
+  const accessToken=this.token(req),b=fields(raw,['bookmarkId','snapshotId','requestId','provider','model','consent','resultConsent']);
+  const bookmarkId=uuid(b.bookmarkId),snapshotId=uuid(b.snapshotId),requestId=uuid(b.requestId);
+  if(b.provider!=='local-openai'||typeof b.model!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(b.model)||
+   b.consent!=='EXPLICIT_AI_ANALYSIS_PERMISSION'||b.resultConsent!=='EXPLICIT_AI_RESULT_STORAGE_PERMISSION')
+   throw new BadRequestException('explicit AI and result storage consent required');
+  return this.safe(()=>this.source.requestAi({accessToken,bookmarkId,snapshotId,requestId,provider:b.provider,model:b.model,consent:b.consent,resultConsent:b.resultConsent}));
+ }
+ @Get('analysis-job')
+ @AuthHttpRoute('authenticated')
+ async aiJob(@Req() req:AuthRequest,@Query() raw:unknown){
+  const accessToken=this.token(req),q=fields(raw,['bookmarkId','snapshotId','jobId']);
+  const bookmarkId=uuid(q.bookmarkId),snapshotId=uuid(q.snapshotId),jobId=uuid(q.jobId);
+  return this.safe(()=>this.source.aiJob({accessToken,bookmarkId,snapshotId,jobId}));
+ }
  @Get('analyses')
  @AuthHttpRoute('authenticated')
  async analyses(@Req() req:AuthRequest,@Query() raw:unknown){
