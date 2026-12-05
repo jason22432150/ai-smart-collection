@@ -670,3 +670,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04k-001 AI 任務佇列保留
 
 [AI 任務過期清理規格](docs/architecture/source-04k-ai-job-maintenance.md)：只刪除逾期超過 1 小時的分析任務回條，以受限的 snapshot-maintenance 角色分批執行；不會刪除 AI 分析成果，也不會自動啟動 AI 模型。CI 僅驗證一次性測試資料庫；正式部署與監控仍待完成。iOS 保持暫停。
+
+## SOURCE-04l-001 AI Worker 調度核心
+
+[調度核心規格](docs/architecture/source-04l-ai-worker-scheduler.md)：循序呼叫既有單次 Worker，限制調度間隔及失敗退避，支援停止與匿名結果日誌。尚未啟用正式服務、遠端 GPU 連線或自動授權；iOS 保持暫停。
