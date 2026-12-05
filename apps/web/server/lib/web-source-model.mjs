@@ -62,3 +62,17 @@ export function analysisPage(v,bookmarkId,snapshotId,now){
  });
  return {bookmarkId,snapshotId,data,accessScope:'PRIVATE',sharingAuthorized:false};
 }
+
+const aiJobStatuses=['AWAITING_APPROVAL','APPROVED','RUNNING','COMPLETED','FAILED','EXPIRED','REVOKED'];
+const modelId=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(v)&&!/[\r\n]/.test(v);
+export function aiJobInput(v){
+ const bookmarkId=sourceId(v.bookmarkId),snapshotId=sourceId(v.snapshotId),requestId=sourceId(v.requestId);
+ if(v.provider!=='local-openai'||!modelId(v.model)||v.consent!=='EXPLICIT_AI_ANALYSIS_PERMISSION'||v.resultConsent!=='EXPLICIT_AI_RESULT_STORAGE_PERMISSION')throw new WebAuthError(400);
+ return {bookmarkId,snapshotId,requestId,provider:v.provider,model:v.model,consent:v.consent,resultConsent:v.resultConsent};
+}
+export function aiJobReceipt(v,expected,created=false){
+ if(!uuid(v?.jobId)||v.bookmarkId!==expected.bookmarkId||v.snapshotId!==expected.snapshotId||v.provider!=='local-openai'||!modelId(v.model)||!aiJobStatuses.includes(v.status)||(created?(typeof v.created!=='boolean'||v.model!==expected.model):v.jobId!==expected.jobId))fail();
+ const createdAt=time(v.createdAt),expiresAt=time(v.expiresAt);
+ if(Date.parse(expiresAt)<=Date.parse(createdAt)||Date.parse(expiresAt)-Date.parse(createdAt)>300000)fail();
+ return {jobId:v.jobId,bookmarkId:v.bookmarkId,snapshotId:v.snapshotId,provider:v.provider,model:v.model,status:v.status,createdAt,expiresAt,...(created?{created:v.created}:{})};
+}

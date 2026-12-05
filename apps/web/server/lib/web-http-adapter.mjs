@@ -62,11 +62,11 @@ export function createWebHttpAdapter({env=process.env,makeService=createWebAuthS
    const privateMode=env.WEB_AUTH_MODE==='private';
    if(!privateMode&&(env.WEB_AUTH_MODE!==undefined||env.WEB_AUTH_PREVIEW!=='true'))return error(404);
    const privateOptions=privateMode?privateConfiguration(env):null;
-   if(!privateMode&&['createSourceTask','getSourceTask','listSourceSnapshots','readSourceSnapshot','listSourceAnalyses'].includes(action))return error(404);
+   if(!privateMode&&['createSourceTask','getSourceTask','listSourceSnapshots','readSourceSnapshot','listSourceAnalyses','createSourceAiJob','getSourceAiJob'].includes(action))return error(404);
    const google=['googleBegin','googleCallback','googleFinish','unlinkGoogle','linkGoogleBegin','linkGoogleCallback','linkGoogleFinish','linkEmailBegin','linkEmailCallback','linkEmailRequest','linkEmailActivate','unlinkEmailBegin','unlinkEmailCallback','unlinkEmailFinish'].includes(action);
    if(google&&(privateMode?!privateOptions.googleClientId:env.WEB_GOOGLE_PREVIEW!=='true'))return error(404);
    const method=['session','googleCallback','linkGoogleCallback','linkEmailCallback','unlinkEmailCallback'].includes(action)?'GET':'POST';
-   if(!['login','session','logout','inviteRequest','inviteActivate','forgotPassword','resetPassword','googleBegin','googleCallback','googleFinish','listBookmarks','createBookmark','createSourceTask','getSourceTask','listSourceSnapshots','readSourceSnapshot','listSourceAnalyses','listDevices','revokeDevice','logoutAll','changePassword','unlinkGoogle','linkGoogleBegin','linkGoogleCallback','linkGoogleFinish','linkEmailBegin','linkEmailCallback','linkEmailRequest','linkEmailActivate','unlinkEmailBegin','unlinkEmailCallback','unlinkEmailFinish'].includes(action)||req.method!==method)return error(405);
+   if(!['login','session','logout','inviteRequest','inviteActivate','forgotPassword','resetPassword','googleBegin','googleCallback','googleFinish','listBookmarks','createBookmark','createSourceTask','getSourceTask','listSourceSnapshots','readSourceSnapshot','listSourceAnalyses','createSourceAiJob','getSourceAiJob','listDevices','revokeDevice','logoutAll','changePassword','unlinkGoogle','linkGoogleBegin','linkGoogleCallback','linkGoogleFinish','linkEmailBegin','linkEmailCallback','linkEmailRequest','linkEmailActivate','unlinkEmailBegin','unlinkEmailCallback','unlinkEmailFinish'].includes(action)||req.method!==method)return error(405);
    const headers=browserHeaders(req.rawHeaders);
    const client=privateMode?privateClient(req,headers):null;
    return await clientContext.run(client,async()=>{

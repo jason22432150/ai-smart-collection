@@ -15,6 +15,7 @@ const ROUTES=new Set([
 // Fixed paths; IDs are validated by the private bearer controller.
 for(const route of ['POST /api/v1/source/tasks','GET /api/v1/source/task','GET /api/v1/source/snapshots','GET /api/v1/source/snapshot','GET /api/v1/source/analyses','POST /api/v1/source/analysis-jobs','GET /api/v1/source/analysis-job'])ROUTES.add(route);
 const WEB_ROUTES=new Set([
+ 'POST /api/v1/source/analysis-jobs','GET /api/v1/source/analysis-job',
  'GET /api/v1/source/analyses',
  'POST /api/v1/source/tasks','GET /api/v1/source/task','GET /api/v1/source/snapshots','GET /api/v1/source/snapshot',
  'GET /api/v1/me','GET /api/v1/bookmarks','POST /api/v1/bookmarks',

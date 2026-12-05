@@ -135,6 +135,7 @@ try{
  const literal='<img src=x onerror="window.sourceExecuted=true"> <script>window.sourceExecuted=true</script>';
  const analysisOne=randomUUID(),analysisTwo=randomUUID(),aiLiteral='<script>window.aiExecuted=true</script>';
  const aiEntry={analysisId:analysisOne,provider:'local-openai',model:'fixture-one',promptVersion:1,createdAt:version.capturedAt,retentionUntil:version.retentionUntil,analysisTrust:'UNVERIFIED_AI_OUTPUT',coverage:'PARTIAL',result:{summary:aiLiteral,keyPoints:[{text:'AI 重點',evidence:'原文引句'}],category:'TECHNOLOGY',tags:['AI']}};
+ const aiJobId=randomUUID();let aiRequests=0,aiDone=false;
  let sourceRequests=0;
  await a.route('**/api/web/source/*',async route=>{
   const req=route.request(),input=req.postDataJSON(),kind=new URL(req.url()).pathname.split('/').at(-1);
@@ -143,6 +144,15 @@ try{
   if(kind==='snapshots')data={bookmarkId:sourceBookmarkId,data:[version],nextCursor:null,...privacy};
   else if(kind==='snapshot'){assert.equal(input.snapshotId,sourceSnapshotId);data={...version,...privacy,bookmarkId:sourceBookmarkId,metadata:{title:'測試文章',description:null,author:null,publishedAt:null},articleText:literal};}
   else if(kind==='analyses'){assert.equal(input.snapshotId,sourceSnapshotId);data={bookmarkId:sourceBookmarkId,snapshotId:sourceSnapshotId,accessScope:'PRIVATE',sharingAuthorized:false,data:[aiEntry,{...aiEntry,analysisId:analysisTwo,model:'fixture-two',result:{...aiEntry.result,summary:'第二個模型摘要'}}]};}
+  else if(kind==='analysis-jobs'||kind==='analysis-job'){
+   assert.equal(input.snapshotId,sourceSnapshotId);
+   if(kind==='analysis-jobs'){
+    assert.equal(input.provider,'local-openai');assert.equal(input.model,'fixture-model');
+    assert.equal(input.consent,'EXPLICIT_AI_ANALYSIS_PERMISSION');assert.equal(input.resultConsent,'EXPLICIT_AI_RESULT_STORAGE_PERMISSION');
+    assert.match(input.requestId,/^[0-9a-f-]{36}$/);aiRequests++;
+   }else{assert.equal(input.jobId,aiJobId);aiDone=true;}
+   data={jobId:aiJobId,bookmarkId:sourceBookmarkId,snapshotId:sourceSnapshotId,provider:'local-openai',model:'fixture-model',status:aiDone?'COMPLETED':'AWAITING_APPROVAL',createdAt:version.capturedAt,expiresAt:version.retentionUntil,...(kind==='analysis-jobs'?{created:true}:{})};
+  }
   else if(kind==='tasks'){assert.equal(input.operation,'INITIAL_CAPTURE');assert.equal(input.consent,'INITIAL_CAPTURE_PERMISSION');assert.match(input.requestId,/^[0-9a-f-]{36}$/);sourceRequests++;data={jobId:sourceJobId,status:'AWAITING_POLICY',expiresAt:new Date(Date.now()+60000).toISOString(),created:true,networkEnabled:false};}
   else if(kind==='task'){assert.equal(input.jobId,sourceJobId);data={jobId:sourceJobId,bookmarkId:sourceBookmarkId,operation:'INITIAL_CAPTURE',status:'CAPTURED',attemptCount:1,nextAttemptAt:null,resultCode:'SNAPSHOT_STORED',createdAt:version.capturedAt,expiresAt:version.retentionUntil,networkEnabled:false};}
   else throw Error('unexpected UI fixture source route');
@@ -165,6 +175,25 @@ try{
  await hidden(a.getByText('第二個模型摘要',{exact:true}));
  await button(a,'載入 AI 分析').click();
  await visible(a.getByText(aiLiteral,{exact:true}));
+ // SOURCE-04j explicit dual consent, no automatic submission, manual status.
+ await a.locator('#source-ai-model').fill('fixture-model');
+ assert.equal(await button(a,'提交 AI 分析').isDisabled(),true);
+ await a.getByLabel('同意將此版本正文提供指定本機模型分析',{exact:true}).check();
+ assert.equal(await button(a,'提交 AI 分析').isDisabled(),true);
+ await a.getByLabel('同意保存此次 AI 分析結果（受保存權與期限限制）',{exact:true}).check();
+ await a.locator('#source-ai-model').fill('other-model');
+ assert.equal(await button(a,'提交 AI 分析').isDisabled(),true);
+ await a.locator('#source-ai-model').fill('fixture-model');
+ await a.getByLabel('同意將此版本正文提供指定本機模型分析',{exact:true}).check();
+ await a.getByLabel('同意保存此次 AI 分析結果（受保存權與期限限制）',{exact:true}).check();
+ assert.equal(aiRequests,0);
+ await button(a,'提交 AI 分析').click();
+ await visible(a.getByText('AI 任務：等待授權',{exact:true}));
+ assert.equal(aiRequests,1);
+ await button(a,'查詢 AI 分析進度').click();
+ await visible(a.getByText('AI 任務：分析完成',{exact:true}));
+ await visible(a.getByText(aiLiteral,{exact:true}));
+ assert.equal(aiRequests,1);
  await button(a,'關閉正文').click();
  await hidden(a.getByText(literal,{exact:true}));
  await hidden(a.getByText(aiLiteral,{exact:true}));

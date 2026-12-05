@@ -42,10 +42,10 @@ test('source routes use exact native and trusted BFF gateway paths',()=>{
  }
 });
 
-test('AI job routes are exact native bearer paths, not exposed to Web yet',()=>{
+test('AI job routes are exact native and trusted Web paths',()=>{
  for(const [method,path] of [['POST','/api/v1/source/analysis-jobs'],['GET','/api/v1/source/analysis-job']]){
   assert.deepEqual(inspect(req('172.30.239.2',header,path,method)),{clientIp:'203.0.113.42'});
-  assert.deepEqual(inspect(req('172.30.239.4',header,path,method),{webEnabled:true}),{notFound:true});
+  assert.deepEqual(inspect(req('172.30.239.4',header,path,method),{webEnabled:true}),{clientIp:'203.0.113.42'});
   assert.deepEqual(inspect(req('172.30.239.2',header,path+'/',method)),{notFound:true});
  }
 });

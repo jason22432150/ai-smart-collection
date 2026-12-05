@@ -4,7 +4,7 @@ import {BOOKMARK_PAGE_SIZE,validBookmarkId,bookmarkPage,bookmarkInput,bookmarkCr
 
 import {DEVICE_PAGE_SIZE,validFamilyId,devicePage,validatePasswordChange} from './web-device-model.mjs';
 
-import {sourceId,captureInput,taskCreated,taskStatus,snapshotPage,snapshotDetail,analysisPage,PAGE_SIZE} from './web-source-model.mjs';
+import {sourceId,captureInput,taskCreated,taskStatus,snapshotPage,snapshotDetail,analysisPage,aiJobInput,aiJobReceipt,PAGE_SIZE} from './web-source-model.mjs';
 const MAX_JSON_BYTES=16384;
 function object(value){
  if(!value||typeof value!=='object'||Array.isArray(value))throw new WebAuthError(503);
@@ -129,6 +129,14 @@ export function createWebUpstream({apiOrigin,http=fetch,now=Date.now,timeoutMs=1
    const bookmarkId=sourceId(input.bookmarkId),after=input.after===undefined||input.after===null?null:sourceId(input.after);
    const q=new URLSearchParams({bookmarkId,limit:String(PAGE_SIZE)});if(after)q.set('after',after);
    return snapshotPage(await call('source/snapshots?'+q,undefined,pair.accessToken,200,65536),bookmarkId,after,now());
+  },
+  async createSourceAiJob(pair,input){
+   const body=aiJobInput(input);
+   return aiJobReceipt(await call('source/analysis-jobs',body,pair.accessToken,202),body,true);
+  },
+  async getSourceAiJob(pair,input){
+   const expected={bookmarkId:sourceId(input.bookmarkId),snapshotId:sourceId(input.snapshotId),jobId:sourceId(input.jobId)};
+   return aiJobReceipt(await call('source/analysis-job?'+new URLSearchParams(expected),undefined,pair.accessToken),expected);
   },
   async listSourceAnalyses(pair,input){
    const bookmarkId=sourceId(input.bookmarkId),snapshotId=sourceId(input.snapshotId);

@@ -571,6 +571,30 @@ node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.da
 unset CI_AI_JOB
 echo 'SOURCE-04i PASS: native consent queue, restricted approval, loopback model, atomic result.'
 
+# SOURCE-04j: submit through real Web cookie/CSRF, retain same-session identity.
+web_ai_body="$(node -e 'const v=JSON.parse(process.argv[1]);v.requestId="e7500000-0000-4000-8000-000000000001";process.stdout.write(JSON.stringify(v))' "$ai_job_body")"
+web_ai_url="$weburl/api/web/source/analysis-jobs"
+test "$("${web[@]}" "${browser[@]}" -b "$d/web-cookie" -o /dev/null -w '%{http_code}' --data-binary "$web_ai_body" "$web_ai_url")" = 403
+test "$("${web_source[@]}" -o /dev/null -w '%{http_code}' --data-binary '{}' "$web_ai_url")" = 400
+test "$("${web_source[@]}" -o "$d/web-ai-job.json" -w '%{http_code}' --data-binary "$web_ai_body" "$web_ai_url")" = 200
+export CI_AI_JOB="$(node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.status!=="AWAITING_APPROVAL"||v.created!==true||v.model!=="ci-job-model"||"grantId" in v)process.exit(1);process.stdout.write(v.jobId)' "$d/web-ai-job.json")"
+[[ "$CI_AI_JOB" =~ ^[0-9a-f-]{36}$ ]]
+test "$("${web_source[@]}" -o "$d/web-ai-replay.json" -w '%{http_code}' --data-binary "$web_ai_body" "$web_ai_url")" = 200
+node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.jobId!==process.argv[2]||v.created!==false)process.exit(1)' "$d/web-ai-replay.json" "$CI_AI_JOB"
+web_ai_status="$(node -e 'process.stdout.write(JSON.stringify({bookmarkId:process.argv[1],snapshotId:"e7100000-0000-4000-8000-000000000011",jobId:process.argv[2]}))' "$source_bookmark" "$CI_AI_JOB")"
+test "$("${web_source[@]}" -o "$d/web-ai-pending.json" -w '%{http_code}' --data-binary "$web_ai_status" "$weburl/api/web/source/analysis-job")" = 200
+node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.status!=="AWAITING_APPROVAL"||"dispatchId" in v)process.exit(1)' "$d/web-ai-pending.json"
+test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/auth-header" "$url/api/v1/source/analysis-job?bookmarkId=$source_bookmark&snapshotId=e7100000-0000-4000-8000-000000000011&jobId=$CI_AI_JOB")" = 404
+"${compose[@]}" exec -T -e CI_AI_DB_PASSWORD -e CI_AI_OPERATOR_PASSWORD -e CI_AI_OWNER -e CI_AI_JOB api node - < tests/source-ai-jobs.integration.cjs
+test "$("${web_source[@]}" -o "$d/web-ai-done.json" -D "$d/web-ai-job-headers" -w '%{http_code}' --data-binary "$web_ai_status" "$weburl/api/web/source/analysis-job")" = 200
+grep -qi '^cache-control: no-store' "$d/web-ai-job-headers"
+node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.status!=="COMPLETED"||v.jobId!==process.argv[2]||"grantId" in v)process.exit(1)' "$d/web-ai-done.json" "$CI_AI_JOB"
+test "$("${web_source[@]}" -o "$d/web-ai-complete-results.json" -w '%{http_code}' --data-binary "$web_detail_body" "$weburl/api/web/source/analyses")" = 200
+node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.data.length!==2||!v.data.some(a=>a.model==="ci-job-model"&&a.result.summary==="任務分析摘要"))process.exit(1)' "$d/web-ai-complete-results.json"
+unset CI_AI_JOB
+echo 'SOURCE-04j PASS: Web consent, CSRF, session isolation, worker completion and shared analysis result.'
+
+
 
 "${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection -c 'ALTER ROLE source_ai_operator NOLOGIN PASSWORD NULL'
 unset CI_AI_OPERATOR_PASSWORD
