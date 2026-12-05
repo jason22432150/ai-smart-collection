@@ -9,14 +9,19 @@ const devices=ref([]),deviceCursor=ref(null),devicesLoaded=ref(false),currentPas
 function clearMailLink(){linkEmailTarget.value='';emailReturned.value=false;mailChallenge.value=null;mailProof.value='';mailPassword.value='';mailConfirm.value='';}
 function clearSecurity(){unlinkEmailReturned.value=false;clearMailLink();linkPassword.value='';linkReturned.value=false;unlinkPassword.value='';devices.value=[];deviceCursor.value=null;devicesLoaded.value=false;currentPassword.value='';newPassword.value='';confirmNewPassword.value='';}
 const sourceBookmark=ref(null),sourceVersions=ref([]),sourceCursor=ref(null),sourceArticle=ref(null),sourceTask=ref(null),sourceNotice=ref(''),sourceLoaded=ref(false);
-let sourceEpoch=0,pendingSource=null,sourceExpiryTimer=null;
+const sourceAnalyses=ref([]),sourceAnalysisId=ref(null),sourceAnalysisLoaded=ref(false);
+const aiCategories={TECHNOLOGY:'科技',SCIENCE:'科學',BUSINESS:'商業',HEALTH:'健康',EDUCATION:'教育',CULTURE:'文化',LIFESTYLE:'生活',OTHER:'其他'};
+let sourceEpoch=0,pendingSource=null,sourceExpiryTimer=null,analysisExpiryTimer=null;
 const sourceStatuses={AWAITING_POLICY:'等待授權',POLICY_REVIEW:'權限審查中',FETCH_LEASE:'擷取文章中',RETRY_WAIT:'等待重新擷取',VALIDATED:'傳輸驗證完成（未保存）',CAPTURED:'文章保存完成',POLICY_DENIED:'權限不足',FAILED:'擷取失敗',CANCELLED:'任務取消'};
 const activeSourceStatuses=['AWAITING_POLICY','POLICY_REVIEW','FETCH_LEASE','RETRY_WAIT'];
+function clearAnalyses(){clearTimeout(analysisExpiryTimer);analysisExpiryTimer=null;sourceAnalyses.value=[];sourceAnalysisId.value=null;sourceAnalysisLoaded.value=false;}
 function clearSource(){
+ clearAnalyses();
  sourceEpoch++;clearTimeout(sourceExpiryTimer);sourceExpiryTimer=null;
  sourceBookmark.value=null;sourceVersions.value=[];sourceCursor.value=null;sourceArticle.value=null;sourceTask.value=null;sourceNotice.value='';sourceLoaded.value=false;pendingSource=null;
 }
 function clearArticle(){
+ clearAnalyses();
  clearTimeout(sourceExpiryTimer);sourceExpiryTimer=null;sourceArticle.value=null;
 }
 function sourceLive(epoch){return mounted&&phase.value==='signedIn'&&epoch===sourceEpoch&&document.visibilityState==='visible';}
@@ -62,6 +67,18 @@ const readSource=item=>run(async()=>{
  if(!Number.isFinite(remaining)||remaining<=0){sourceNotice.value='文章已過期，請重新載入。';return;}
  sourceArticle.value=data;
  sourceExpiryTimer=setTimeout(()=>{clearArticle();sourceNotice.value='閱讀權限需重新確認，請再次開啟文章。';},Math.min(remaining,60000));
+});
+const loadSourceAnalyses=()=>run(async()=>{
+ const bookmarkId=sourceBookmark.value?.id,snapshotId=sourceArticle.value?.snapshotId;
+ if(!bookmarkId||!snapshotId)return;
+ clearAnalyses();sourceNotice.value='';
+ const data=await sourceCall('analyses',{bookmarkId,snapshotId});
+ if(!data||sourceArticle.value?.snapshotId!==snapshotId)return;
+ if(data.bookmarkId!==bookmarkId||data.snapshotId!==snapshotId||data.accessScope!=='PRIVATE'||data.sharingAuthorized!==false||!Array.isArray(data.data))throw Error('invalid_analysis_page');
+ const remaining=Math.min(Date.parse(sourceArticle.value.retentionUntil),...data.data.map(v=>Date.parse(v.retentionUntil)))-Date.now();
+ if(!Number.isFinite(remaining)||remaining<=0){sourceNotice.value='分析結果已過期，請重新讀取文章。';return;}
+ sourceAnalyses.value=data.data;sourceAnalysisId.value=data.data[0]?.analysisId??null;sourceAnalysisLoaded.value=true;
+ analysisExpiryTimer=setTimeout(()=>{clearAnalyses();sourceNotice.value='分析閱讀權限需重新確認。';},Math.min(remaining,60000));
 });
 const requestSource=operation=>run(async()=>{
  const bookmarkId=sourceBookmark.value?.id;if(!bookmarkId)return;
@@ -537,6 +554,30 @@ onBeforeUnmount(()=>{mounted=false;coordinator?.close();window.removeEventListen
        <p v-if="sourceArticle.metadata.description">{{ sourceArticle.metadata.description }}</p>
        <p class="muted">來源內容未經信任驗證 · {{ sourceArticle.truncated?'內容已截短':'僅呈現已保存內容' }}</p>
        <p class="article-text">{{ sourceArticle.articleText || '此版本沒有正文。' }}</p>
+       <section class="source-analysis" aria-label="AI 分析">
+        <h3>AI 分析</h3>
+        <p class="muted">僅顯示已授權保存的分析結果；目前尚未開放自行啟動模型分析。</p>
+        <button class="secondary" :disabled="busy" @click="loadSourceAnalyses">載入 AI 分析</button>
+        <p v-if="sourceAnalysisLoaded && !sourceAnalyses.length" class="muted">此文章版本沒有可讀取的 AI 分析。</p>
+        <template v-if="sourceAnalyses.length">
+         <label for="source-ai-version">分析版本與模型</label>
+         <select id="source-ai-version" v-model="sourceAnalysisId" :disabled="busy">
+          <option v-for="entry in sourceAnalyses" :key="entry.analysisId" :value="entry.analysisId">{{ entry.provider }} / {{ entry.model }} · {{ new Date(entry.createdAt).toLocaleString('zh-TW') }}</option>
+         </select>
+         <template v-for="entry in sourceAnalyses" :key="entry.analysisId">
+          <article v-if="entry.analysisId===sourceAnalysisId" class="bookmark">
+           <p class="muted">AI 生成，未經獨立事實查證 · 部分來源內容 · Prompt v{{ entry.promptVersion }}</p>
+           <p class="muted">保存期限：{{ new Date(entry.retentionUntil).toLocaleString('zh-TW') }}</p>
+           <h4>智慧摘要</h4><p class="article-text">{{ entry.result.summary }}</p>
+           <h4>文章重點</h4>
+           <ol><li v-for="(point,i) in entry.result.keyPoints" :key="i"><p>{{ point.text }}</p><blockquote class="article-text">{{ point.evidence }}</blockquote></li></ol>
+           <p>分類：{{ aiCategories[entry.result.category] }}</p>
+           <p>標籤：{{ entry.result.tags.join('、') || '無' }}</p>
+          </article>
+         </template>
+         <button class="secondary" :disabled="busy" @click="clearAnalyses">關閉 AI 分析</button>
+        </template>
+       </section>
        <button class="secondary" :disabled="busy" @click="clearArticle">關閉正文</button>
       </article>
       <button class="secondary" :disabled="busy" @click="clearSource">關閉文章與版本</button>
@@ -615,4 +656,5 @@ onBeforeUnmount(()=>{mounted=false;coordinator?.close();window.removeEventListen
 *{box-sizing:border-box}body{margin:0;background:#f1f5f9;color:#0f172a;font-family:system-ui,sans-serif}.shell{min-height:100vh;display:grid;place-items:center;padding:24px}.card{width:min(100%,420px);background:#fff;border:1px solid #cbd5e1;border-radius:16px;padding:28px;box-shadow:0 12px 32px #0f172a0c}.eyebrow{font-size:12px;font-weight:700;letter-spacing:.1em;color:#1d4ed8}h1{font-size:28px;margin:8px 0}.muted{color:#475569;font-size:14px;line-height:1.6}form{display:grid;gap:10px;margin-top:24px}label{font-weight:600}input,button{width:100%;font:inherit;border-radius:8px;padding:12px}input{border:1px solid #94a3b8}button{border:0;background:#1d4ed8;color:white;font-weight:600;margin-top:8px;cursor:pointer}button.secondary{background:#e2e8f0;color:#0f172a}button:disabled{opacity:.5;cursor:default}.message{line-height:1.6;overflow-wrap:anywhere}
 .collection{margin:24px 0;border-top:1px solid #cbd5e1;padding-top:12px}.bookmark{padding:12px 0;border-bottom:1px solid #e2e8f0;overflow-wrap:anywhere}.bookmark a{color:#1d4ed8}.bookmark p{white-space:pre-wrap}
 .source-panel{margin:18px 0;padding:16px;border:1px solid #cbd5e1;border-radius:12px;overflow-wrap:anywhere}.source-reader{margin-top:20px;border-top:1px solid #cbd5e1;padding-top:12px;line-height:1.8}.article-text{white-space:pre-wrap;overflow-wrap:anywhere}
+.source-analysis{border-top:1px solid #cbd5e1;margin-top:16px;padding-top:12px}.source-analysis select{max-width:100%;width:100%;padding:8px}.source-analysis blockquote{border-left:3px solid #cbd5e1;padding-left:12px;margin-left:0;color:#475569}
 </style>
