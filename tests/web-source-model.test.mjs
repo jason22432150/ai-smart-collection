@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {captureInput,taskCreated,taskStatus,snapshotPage,snapshotDetail,analysisPage} from '../apps/web/server/lib/web-source-model.mjs';
+import {captureInput,taskCreated,taskStatus,snapshotPage,snapshotDetail,analysisPage,aiJobInput,aiJobReceipt} from '../apps/web/server/lib/web-source-model.mjs';
 const bookmarkId=randomUUID(),snapshotId=randomUUID(),jobId=randomUUID(),now=Date.now();
 const createdAt=new Date(now-1000).toISOString(),expiresAt=new Date(now+60000).toISOString();
 const row={snapshotId,captureMethod:'PLAIN_TEXT',parserVersion:1,capturedAt:createdAt,retentionUntil:expiresAt,coverage:'PARTIAL',contentTrust:'UNTRUSTED_SOURCE',truncated:false};
@@ -38,4 +38,16 @@ test('AI analyses are private bounded text and exact-version DTOs',()=>{
  for(const v of [{...page,sharingAuthorized:true},{...page,snapshotId:randomUUID()},{...page,data:[entry,entry]},{...page,data:[{...entry,retentionUntil:createdAt}]},{...page,data:[{...entry,analysisTrust:'VERIFIED'}]},{...page,data:[{...entry,result:{...entry.result,tags:['AI','ai']}}]},{...page,data:[{...entry,result:{...entry.result,summary:'x'.repeat(1201)}}]}])
   assert.throws(()=>analysisPage(v,bookmarkId,snapshotId,now),e=>e.status===503);
  assert.deepEqual(analysisPage({...page,data:[]},bookmarkId,snapshotId,now).data,[]);
+});
+
+test('AI job request requires both consents and exact local model identifier',()=>{
+ const request={bookmarkId,snapshotId,requestId:randomUUID(),provider:'local-openai',model:'fixture-model',consent:'EXPLICIT_AI_ANALYSIS_PERMISSION',resultConsent:'EXPLICIT_AI_RESULT_STORAGE_PERMISSION'};
+ assert.deepEqual(aiJobInput(request),request);
+ for(const v of [{...request,resultConsent:false},{...request,consent:false},{...request,provider:'cloud'},{...request,model:'bad model'},{...request,model:'fixture\n'}]){
+  assert.throws(()=>aiJobInput(v),e=>e.status===400);
+ }
+ const receipt={bookmarkId,snapshotId,jobId:randomUUID(),provider:request.provider,model:request.model,status:'AWAITING_APPROVAL',createdAt,expiresAt,created:true,grantId:randomUUID()};
+ assert.ok(!('grantId' in aiJobReceipt(receipt,request,true)));
+ assert.equal(aiJobReceipt({...receipt,status:'COMPLETED'},receipt).status,'COMPLETED');
+ for(const v of [{...receipt,model:'other-model'},{...receipt,snapshotId:randomUUID()},{...receipt,status:'UNKNOWN'},{...receipt,created:1}])assert.throws(()=>aiJobReceipt(v,request,true),e=>e.status===503);
 });
