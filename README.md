@@ -706,3 +706,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04t-001 GPU 離線憑證簽發
 
 [離線 CA 與分離憑證工具](docs/architecture/source-04t-gpu-pki.md)：專屬用途、SAN、期限與指紋；不會自動部署正式憑證。
+
+## SOURCE-04u-001 GPU systemd 服務配置
+
+[低權限服務與啟動檢查](docs/architecture/source-04u-gpu-systemd.md)：尚未安裝或啟用正式服務。
