@@ -662,3 +662,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04i AI 分析任務
 
 [使用者同意、獨立審核、單次 Worker 領取與原子保存](docs/architecture/source-04i-ai-jobs.md)：私人 API 與本機模型協定測試；正式 Worker 尚未啟用。
+
+## SOURCE-04j Web 與 Android AI 分析任務
+
+[模型識別名稱、雙重同意、分析提交及進度查詢](docs/architecture/source-04j-ai-job-ui.md)：正式模型及 Worker 部署仍待完成。
