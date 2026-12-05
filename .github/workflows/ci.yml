@@ -303,12 +303,12 @@ jobs:
           docker compose --env-file .env -f infra/compose.yaml exec -T postgres psql -U smart_collection -d smart_collection -v ON_ERROR_STOP=1 < tests/sql/snapshot_maintenance.fixture.sql
           docker compose --env-file .env -f infra/compose.yaml --profile snapshot-maintenance run --rm --no-deps --build -T snapshot-maintenance node apps/api/dist/source-snapshot-maintenance.cjs --once > /tmp/snapshot-maintenance-once.log
           cat /tmp/snapshot-maintenance-once.log
-          grep -Fq '"event":"snapshot_maintenance_cycle","expired":1,"revoked":1,"busy":0,"failed":0,"attempted":2' /tmp/snapshot-maintenance-once.log
+          grep -Fq '"event":"snapshot_maintenance_cycle","expired":1,"revoked":1,"aiJobs":0,"busy":0,"failed":0,"attempted":3' /tmp/snapshot-maintenance-once.log
           docker compose --env-file .env -f infra/compose.yaml exec -T postgres psql -U smart_collection -d smart_collection -v ON_ERROR_STOP=1 < tests/sql/snapshot_maintenance.verify.sql
           docker compose --env-file .env -f infra/compose.yaml --profile snapshot-maintenance up -d --no-deps snapshot-maintenance
           ready=0
           for i in $(seq 1 30); do
-            if docker compose --env-file .env -f infra/compose.yaml --profile snapshot-maintenance logs --no-color snapshot-maintenance | grep -Fq '"event":"snapshot_maintenance_cycle","expired":0,"revoked":0,"busy":0,"failed":0,"attempted":2'; then ready=1; break; fi
+            if docker compose --env-file .env -f infra/compose.yaml --profile snapshot-maintenance logs --no-color snapshot-maintenance | grep -Fq '"event":"snapshot_maintenance_cycle","expired":0,"revoked":0,"aiJobs":0,"busy":0,"failed":0,"attempted":3'; then ready=1; break; fi
             sleep 1
           done
           test "$ready" -eq 1
