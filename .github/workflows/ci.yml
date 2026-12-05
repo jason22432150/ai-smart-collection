@@ -161,6 +161,8 @@ jobs:
       - name: AUTH-08c1/c2/c3/d/e1/e3 private Compose, operator and recovery drill
         timeout-minutes: 35
         run: bash scripts/ci/verify-private-compose.sh
+      - name: SOURCE-04r-001 private GPU Compose overlay
+        run: bash scripts/ci/verify-private-gpu-compose.sh
   api-integration:
     name: NestJS + PostgreSQL E2E
     runs-on: ubuntu-latest
