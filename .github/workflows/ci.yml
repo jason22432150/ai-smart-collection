@@ -72,6 +72,8 @@ jobs:
         run: node --test tests/source-egress-snapshot-ipc.test.cjs
       - name: SOURCE-04f isolated AI analysis and local provider tests
         run: node --test tests/source-ai-analysis.test.cjs
+      - name: SOURCE-04l-001 bounded AI scheduler lifecycle
+        run: node --test tests/source-ai-job-scheduler.test.cjs
       - name: SOURCE-04b2d3c isolated kernel firewall verification
         timeout-minutes: 3
         run: bash scripts/ci/verify-source-egress-firewall.sh
