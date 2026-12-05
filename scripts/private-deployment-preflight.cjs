@@ -16,7 +16,7 @@ function preflightCompose(env){
  }
  if(env.SOURCE_REVIEW_INTERVAL_SECONDS!==undefined&&(!/^[0-9]+$/.test(env.SOURCE_REVIEW_INTERVAL_SECONDS)||Number(env.SOURCE_REVIEW_INTERVAL_SECONDS)<5||Number(env.SOURCE_REVIEW_INTERVAL_SECONDS)>300))throw Error('invalid_source_review_interval');
  const ai=env.SOURCE_AI_WORKER_DB_PASSWORD;
- const aiKeys=['SOURCE_AI_WORKER_MODE','SOURCE_AI_WORKER_DB_PASSWORD','SOURCE_AI_WORKER_ORIGIN','SOURCE_AI_WORKER_MODEL'];
+ const aiKeys=['SOURCE_AI_WORKER_MODE','SOURCE_AI_WORKER_DB_PASSWORD','SOURCE_AI_WORKER_ORIGIN','SOURCE_AI_WORKER_MODEL',...Object.keys(env).filter(k=>k.startsWith('SOURCE_AI_WORKER_TLS_'))];
  if(aiKeys.some(k=>env[k]!==undefined&&env[k]!=='')){
   if(!valid(ai)||[admin,api,maintenance,review].includes(ai))throw Error('invalid_private_database_separation');
   const {readConfig}=require('../apps/api/src/source-ai-job-runner.cjs');

@@ -1,5 +1,25 @@
 'use strict';
 const {createLocalAiProvider}=require('./source-ai-local-provider.cjs');
+const {createSourceAiTlsTransport}=require('./source-ai-tls-transport.cjs');
+const fs=require('node:fs');
+const path=require('node:path');
+const tlsFields=['ADDRESS','PORT','SERVER_NAME','CERT_DIR'].map(k=>'SOURCE_AI_WORKER_TLS_'+k);
+function readCredential(dir,name,secret){
+ let fd;
+ try{
+  if(typeof dir!=='string'||!path.isAbsolute(dir)||path.resolve(dir)!==dir||fs.realpathSync(dir)!==dir)throw Error();
+  const ds=fs.statSync(dir);
+  if(!ds.isDirectory()||(ds.mode&0o022)!==0)throw Error();
+  fd=fs.openSync(path.join(dir,name),fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+  const s=fs.fstatSync(fd);
+  if(!s.isFile()||s.size<1||s.size>32768||(s.mode&0o022)!==0||(secret&&(s.mode&0o077)!==0))throw Error();
+  const bytes=Buffer.alloc(32769);let n=0;
+  while(n<bytes.length){const count=fs.readSync(fd,bytes,n,bytes.length-n,null);if(!count)break;n+=count;}
+  if(n!==s.size||n>32768)throw Error();
+  return new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(0,n));
+ }catch{throw Error('invalid_ai_runner_credentials');}
+ finally{if(fd!==undefined)fs.closeSync(fd);}
+}
 const {createSourceAiJobWorker}=require('./source-ai-job-worker.cjs');
 const {createSourceAiJobScheduler}=require('./source-ai-job-scheduler.cjs');
 const integer=(v,d,min,max)=>{
@@ -9,12 +29,23 @@ const integer=(v,d,min,max)=>{
 };
 function readConfig(env){
  const password=env.SOURCE_AI_WORKER_DB_PASSWORD;
- if(env.SOURCE_AI_WORKER_MODE!=='loopback-only'||typeof password!=='string'||!/^[a-f0-9]{64}$/.test(password)||new Set(password).size<8||
+ if(!['loopback-only','private-mtls'].includes(env.SOURCE_AI_WORKER_MODE)||typeof password!=='string'||!/^[a-f0-9]{64}$/.test(password)||new Set(password).size<8||
  Object.keys(env).some(k=>k.startsWith('AUTH_PRIVATE_')||k.startsWith('PG')||['DATABASE_URL','PRIVATE_POSTGRES_PASSWORD','POSTGRES_PASSWORD','PRIVATE_API_DB_PASSWORD','PRIVATE_OPERATOR_DB_PASSWORD','PRIVATE_REDIS_PASSWORD','SNAPSHOT_DB_PASSWORD','SNAPSHOT_MAINTENANCE_DB_PASSWORD','SOURCE_REVIEW_DB_PASSWORD','SOURCE_AI_OPERATOR_DB_PASSWORD'].includes(k)))throw Error('invalid_ai_runner_configuration');
  const intervalMs=1000*integer(env.SOURCE_AI_WORKER_INTERVAL_SECONDS,5,1,300);
  const maxBackoffMs=1000*integer(env.SOURCE_AI_WORKER_MAX_BACKOFF_SECONDS,60,1,300);
  if(maxBackoffMs<intervalMs)throw Error('invalid_ai_runner_configuration');
- const provider=createLocalAiProvider({origin:env.SOURCE_AI_WORKER_ORIGIN,model:env.SOURCE_AI_WORKER_MODEL});
+ const model=env.SOURCE_AI_WORKER_MODEL;
+ let provider;
+ if(env.SOURCE_AI_WORKER_MODE==='loopback-only'){
+  if(tlsFields.some(k=>env[k]!==undefined&&env[k]!==''))throw Error('invalid_ai_runner_configuration');
+  provider=createLocalAiProvider({origin:env.SOURCE_AI_WORKER_ORIGIN,model});
+ }else{
+  if(env.SOURCE_AI_WORKER_ORIGIN!==undefined&&env.SOURCE_AI_WORKER_ORIGIN!=='')throw Error('invalid_ai_runner_configuration');
+  const dir=env.SOURCE_AI_WORKER_TLS_CERT_DIR;
+  const http=createSourceAiTlsTransport({address:env.SOURCE_AI_WORKER_TLS_ADDRESS,port:integer(env.SOURCE_AI_WORKER_TLS_PORT,undefined,1,65535),serverName:env.SOURCE_AI_WORKER_TLS_SERVER_NAME,model,
+   ca:readCredential(dir,'ca.crt',false),cert:readCredential(dir,'client.crt',false),key:readCredential(dir,'client.key',true)});
+  provider=createLocalAiProvider({origin:'http://127.0.0.1:18888',model,http});
+ }
  return Object.freeze({password,intervalMs,maxBackoffMs,provider});
 }
 const REQUIRED=['public.reserve_source_ai_job(text,text)','public.source_ai_job_step(uuid,uuid,uuid,uuid,uuid,text,text,uuid,text,uuid)','public.store_source_ai_job_result(uuid,uuid,uuid,uuid,uuid,text,text,uuid,jsonb,uuid)','public.fail_source_ai_job(uuid,uuid,uuid)'];

@@ -2,7 +2,8 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {createSourceAiTlsTransport}=require('../apps/api/src/source-ai-tls-transport.cjs');
 const {createLocalAiProvider}=require('../apps/api/src/source-ai-local-provider.cjs');
-const {mkdtempSync,readFileSync,rmSync}=require('node:fs');
+const {mkdtempSync,readFileSync,rmSync,copyFileSync,chmodSync,symlinkSync,unlinkSync}=require('node:fs');
+const {readConfig}=require('../apps/api/src/source-ai-job-runner.cjs');
 const {tmpdir}=require('node:os');
 const {join}=require('node:path');
 const {execFileSync}=require('node:child_process');
@@ -40,6 +41,15 @@ test('real mutual TLS, fixed destination, request allowlist and fail-closed veri
   assert.equal(await provider.ready(),true);
   const signal=new AbortController().signal;
   assert.equal(await provider.generate({signal,messages:[{role:'system',content:'test'},{role:'user',content:'fixture'}]}),'{}');
+  copyFileSync(join(d,'worker.crt'),join(d,'client.crt'));
+  copyFileSync(join(d,'worker.key'),join(d,'client.key'));chmodSync(join(d,'client.key'),0o600);
+  const env={SOURCE_AI_WORKER_MODE:'private-mtls',SOURCE_AI_WORKER_DB_PASSWORD:'0123456789abcdef'.repeat(4),SOURCE_AI_WORKER_MODEL:'ci-model',SOURCE_AI_WORKER_TLS_ADDRESS:address,SOURCE_AI_WORKER_TLS_PORT:String(server.address().port),SOURCE_AI_WORKER_TLS_SERVER_NAME:'gpu.internal',SOURCE_AI_WORKER_TLS_CERT_DIR:d};
+  const configured=readConfig(env);
+  assert.equal(await configured.provider.ready(),true);
+  assert.equal(await configured.provider.generate({signal,messages:[{role:'system',content:'test'},{role:'user',content:'fixture'}]}),'{}');
+  for(const patch of [{SOURCE_AI_WORKER_ORIGIN:'http://127.0.0.1:18888'},{SOURCE_AI_WORKER_MODE:'loopback-only'},{SOURCE_AI_WORKER_TLS_PORT:''},{SOURCE_AI_WORKER_TLS_ADDRESS:'8.8.8.8'}])assert.throws(()=>readConfig({...env,...patch}));
+  chmodSync(join(d,'client.key'),0o644);assert.throws(()=>readConfig(env),/invalid_ai_runner_credentials/);
+  unlinkSync(join(d,'client.key'));symlinkSync(join(d,'worker.key'),join(d,'client.key'));assert.throws(()=>readConfig(env),/invalid_ai_runner_credentials/);
   const before=requests;
   const opts={method:'GET',redirect:'error',credentials:'omit',signal};
   for(const url of ['http://127.0.0.1:18888/admin','http://127.0.0.1:18888/v1/models?x=1','http://example.org:18888/v1/models'])await assert.rejects(transport(url,opts));

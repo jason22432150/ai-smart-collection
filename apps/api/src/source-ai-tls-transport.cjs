@@ -17,7 +17,9 @@ function createSourceAiTlsTransport({address,port,serverName,ca,cert,key,model}=
  [ca,cert,key].some(v=>typeof v!=='string'||v.length===0||v.length>32768))throw bad();
  try{
   const root=new X509Certificate(ca),client=new X509Certificate(cert);
-  if(!root.ca||!client.checkPrivateKey(createPrivateKey(key)))throw bad();
+  const now=Date.now();
+  if(!root.ca||client.ca||!client.checkPrivateKey(createPrivateKey(key))||!client.checkIssued(root)||!client.verify(root.publicKey)||
+   [root,client].some(c=>!(Date.parse(c.validFrom)<=now&&now<Date.parse(c.validTo))))throw bad();
  }catch{throw bad();}
  // This adapter accepts only the existing provider's fixed local URL shape.
  return async function transport(url,opts={}){

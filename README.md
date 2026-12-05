@@ -690,3 +690,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04p-001 GPU 安全通訊核心
 
 [固定私有端點與雙向 TLS](docs/architecture/source-04p-model-tls-transport.md)：通訊介面及測試，尚未啟用正式 GPU 連線。
+
+## SOURCE-04q-001 AI Worker mTLS 啟動設定
+
+[雙模式與憑證檔案檢查](docs/architecture/source-04q-worker-mtls-config.md)：新增明確的 private-mtls 啟動模式；正式 Compose 網路及 GPU Proxy 尚未啟用。
