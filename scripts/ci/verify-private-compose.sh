@@ -628,6 +628,24 @@ ALTER ROLE snapshot_maintenance NOLOGIN PASSWORD NULL;
 SQL
 unset CI_AI_MAINTENANCE_PASSWORD
 echo 'SOURCE-04k-001 PASS: bounded expired AI receipts, restricted role and retained results.'
+# SOURCE-04m-001: launch the actual CLI with a minimal child environment.
+"${compose[@]}" exec -T -e CI_AI_DB_PASSWORD api node - <<'NODE'
+const assert=require('node:assert/strict');
+const {spawnSync}=require('node:child_process');
+const env={SOURCE_AI_WORKER_MODE:'loopback-only',SOURCE_AI_WORKER_DB_PASSWORD:process.env.CI_AI_DB_PASSWORD,SOURCE_AI_WORKER_ORIGIN:'http://127.0.0.1:18888',SOURCE_AI_WORKER_MODEL:'ci-no-matching-job'};
+for(const mode of ['--check','--once']){
+ const r=spawnSync(process.execPath,['apps/api/dist/source-ai-job-runner.cjs',mode],{env,encoding:'utf8',timeout:15000});
+ assert.equal(r.status,0,r.stdout);
+ assert.ok(r.stdout.includes('"event":"source_ai_runner_ready"'));
+ assert.ok(r.stdout.includes('"event":"source_ai_runner_stopped"'));
+ if(mode==='--once')assert.ok(r.stdout.includes('"outcome":"IDLE"'));
+ assert.ok(!r.stdout.includes(env.SOURCE_AI_WORKER_DB_PASSWORD));
+}
+const bad=spawnSync(process.execPath,['apps/api/dist/source-ai-job-runner.cjs','--check'],{env:{...env,DATABASE_URL:'forbidden'},encoding:'utf8',timeout:15000});
+assert.equal(bad.status,1);assert.ok(!bad.stdout.includes('source_ai_runner_ready'));
+NODE
+echo 'SOURCE-04m-001 PASS: actual restricted role CLI check and idle one-shot.'
+
 
 
 

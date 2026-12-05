@@ -1,0 +1,7 @@
+# SOURCE-04m-001 — Isolated AI worker entrypoint
+
+Explicit opt-in mode loopback-only; fixed PostgreSQL service postgres:5432/smart_collection, source_ai_worker login, dedicated 64-character hex credential. No privileged environment or libpq overrides. Provider remains fixed to literal loopback with explicit model. Startup checks role identity, flags, membership, schema and direct table privileges, required dispatch routines and forbidden approval/maintenance routines. The existing worker role retains earlier internal grant-bound processing routines; this check is not proof against a compromised role or database administrator.
+
+--check validates database authorization without reserving jobs or contacting the provider. It is readiness evidence only, not inference health. --once executes one cycle, --loop executes serial scheduling with existing backoff. SIGTERM/SIGINT cancel scheduling and wait for outstanding work before closing pool. Logs contain fixed events and outcome only. No new Compose profile, credential provisioning, external network, auto approval or production startup. CI exercises a minimal environment child process using a real disposable restricted SCRAM role and a nonmatching model; no actual model inference in this new CLI test. Earlier loopback fixture tests still cover approved dispatch.
+
+Defaults: 5 seconds interval, 60 seconds maximum backoff; integer seconds 1–300. Deployment, ongoing service health, production GPU transport and operator provisioning remain pending. iOS paused.
