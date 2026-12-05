@@ -57,6 +57,7 @@ RUN npm run build --workspace @smart-collection/api \
  && cp apps/api/src/source-private-queries.cjs apps/api/dist/source-private-queries.cjs \
  && cp apps/api/src/source-ai-analysis.cjs apps/api/dist/source-ai-analysis.cjs \
  && cp apps/api/src/source-ai-local-provider.cjs apps/api/dist/source-ai-local-provider.cjs \
+ && cp apps/api/src/source-ai-tls-transport.cjs apps/api/dist/source-ai-tls-transport.cjs \
  && cp apps/api/src/source-ai-job-worker.cjs apps/api/dist/source-ai-job-worker.cjs \
  && cp apps/api/src/source-ai-job-scheduler.cjs apps/api/dist/source-ai-job-scheduler.cjs \
  && cp apps/api/src/source-ai-job-runner.cjs apps/api/dist/source-ai-job-runner.cjs \

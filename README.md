@@ -686,3 +686,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04o-001 AI 模型可用性檢查
 
 [模型清單與任務領取閘門](docs/architecture/source-04o-model-readiness.md)：模型不可達時不領取新任務；仍未開放遠端 GPU 連線。
+
+## SOURCE-04p-001 GPU 安全通訊核心
+
+[固定私有端點與雙向 TLS](docs/architecture/source-04p-model-tls-transport.md)：通訊介面及測試，尚未啟用正式 GPU 連線。
