@@ -547,6 +547,30 @@ test "$("${api[@]}" -o "$d/ai-after-revoke.json" -w '%{http_code}' -H @"$d/auth-
 node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.data.length!==1||v.data[0].result.summary!=="第二版摘要")process.exit(1)' "$d/ai-after-revoke.json"
 test "$("${web_source[@]}" -o "$d/web-ai-revoked.json" -w '%{http_code}' --data-binary "$web_detail_body" "$weburl/api/web/source/analyses")" = 200
 node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.data.length!==1||v.data[0].result.summary!=="第二版摘要")process.exit(1)' "$d/web-ai-revoked.json"
+# SOURCE-04i: real native submission/status, operator approval, worker + loopback model.
+ai_job_body="$(node -e 'process.stdout.write(JSON.stringify({bookmarkId:process.argv[1],snapshotId:"e7100000-0000-4000-8000-000000000011",requestId:"e7400000-0000-4000-8000-000000000001",provider:"local-openai",model:"ci-job-model",consent:"EXPLICIT_AI_ANALYSIS_PERMISSION",resultConsent:"EXPLICIT_AI_RESULT_STORAGE_PERMISSION"}))' "$source_bookmark")"
+ai_jobs_path="$url/api/v1/source/analysis-jobs"
+test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data-binary "$ai_job_body" "$ai_jobs_path")" = 401
+test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/auth-header" -H 'Content-Type: application/json' --data-binary '{}' "$ai_jobs_path")" = 400
+test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/source-other-header" -H 'Content-Type: application/json' --data-binary "$ai_job_body" "$ai_jobs_path")" = 404
+test "$("${api[@]}" -o "$d/ai-job.json" -w '%{http_code}' -H @"$d/auth-header" -H 'Content-Type: application/json' --data-binary "$ai_job_body" "$ai_jobs_path")" = 202
+export CI_AI_JOB="$(node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.status!=="AWAITING_APPROVAL"||v.created!==true||"grantId" in v)process.exit(1);process.stdout.write(v.jobId)' "$d/ai-job.json")"
+[[ "$CI_AI_JOB" =~ ^[0-9a-f-]{36}$ ]]
+test "$("${api[@]}" -o "$d/ai-job-replay.json" -w '%{http_code}' -H @"$d/auth-header" -H 'Content-Type: application/json' --data-binary "$ai_job_body" "$ai_jobs_path")" = 202
+node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.jobId!==process.argv[2]||v.created!==false)process.exit(1)' "$d/ai-job-replay.json" "$CI_AI_JOB"
+ai_job_path="$url/api/v1/source/analysis-job?bookmarkId=$source_bookmark&snapshotId=e7100000-0000-4000-8000-000000000011&jobId=$CI_AI_JOB"
+test "$("${api[@]}" -o "$d/ai-job-status.json" -w '%{http_code}' -H @"$d/auth-header" "$ai_job_path")" = 200
+node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.status!=="AWAITING_APPROVAL")process.exit(1)' "$d/ai-job-status.json"
+test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/source-other-header" "$ai_job_path")" = 404
+"${compose[@]}" exec -T -e CI_AI_DB_PASSWORD -e CI_AI_OPERATOR_PASSWORD -e CI_AI_OWNER -e CI_AI_JOB api node - < tests/source-ai-jobs.integration.cjs
+test "$("${api[@]}" -o "$d/ai-job-done.json" -w '%{http_code}' -H @"$d/auth-header" "$ai_job_path")" = 200
+node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.status!=="COMPLETED"||"dispatchId" in v||"grantId" in v)process.exit(1)' "$d/ai-job-done.json"
+test "$("${api[@]}" -o "$d/ai-job-results.json" -w '%{http_code}' -H @"$d/auth-header" "$ai_path")" = 200
+node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.data.length!==2||!v.data.some(a=>a.model==="ci-job-model"&&a.result.summary==="任務分析摘要"))process.exit(1)' "$d/ai-job-results.json"
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection < apps/api/db/039_source_ai_jobs.sql
+unset CI_AI_JOB
+echo 'SOURCE-04i PASS: native consent queue, restricted approval, loopback model, atomic result.'
+
 
 "${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection -c 'ALTER ROLE source_ai_operator NOLOGIN PASSWORD NULL'
 unset CI_AI_OPERATOR_PASSWORD
@@ -556,6 +580,7 @@ UPDATE public.source_storage_rights SET revoked_at=clock_timestamp() WHERE owner
 SQL
 test "$("${web_source[@]}" -o /dev/null -w '%{http_code}' --data-binary "$web_detail_body" "$weburl/api/web/source/snapshot")" = 404
 test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/auth-header" "$ai_path")" = 404
+test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/auth-header" "$ai_job_path")" = 404
 test "$("${web_source[@]}" -o /dev/null -w '%{http_code}' --data-binary "$web_detail_body" "$weburl/api/web/source/analyses")" = 404
 echo 'SOURCE-04h PASS: real Web BFF private AI history and revocation.'
 
