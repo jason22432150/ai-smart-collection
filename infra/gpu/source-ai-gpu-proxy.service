@@ -1,0 +1,40 @@
+[Unit]
+Description=AI Smart Collection GPU mTLS proxy
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=source-ai-gpu
+Group=source-ai-gpu
+EnvironmentFile=/etc/source-ai-gpu/proxy.env
+ExecStartPre=/usr/bin/node /opt/source-ai-gpu/source-ai-reverse-proxy.cjs --check
+ExecStart=/usr/bin/node /opt/source-ai-gpu/source-ai-reverse-proxy.cjs --serve
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=35s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET
+TasksMax=64
+MemoryMax=256M
+LimitNOFILE=256
+
+[Install]
+WantedBy=multi-user.target

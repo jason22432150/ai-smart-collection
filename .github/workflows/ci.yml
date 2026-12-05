@@ -84,6 +84,8 @@ jobs:
         run: node --test tests/source-ai-gpu-proxy.test.cjs
       - name: SOURCE-04t-001 offline GPU certificate issuance
         run: node --test tests/source-ai-gpu-pki.test.cjs
+      - name: SOURCE-04u-001 GPU service configuration and unit checks
+        run: node --test tests/source-ai-gpu-service.test.cjs
       - name: SOURCE-04b2d3c isolated kernel firewall verification
         timeout-minutes: 3
         run: bash scripts/ci/verify-source-egress-firewall.sh

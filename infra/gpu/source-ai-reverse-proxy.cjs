@@ -69,14 +69,38 @@ function createProxy({address,port,upstreamPort,model,ca,cert,key,clientFingerpr
  server.requestTimeout=30000;server.headersTimeout=5000;server.keepAliveTimeout=1000;server.maxConnections=16;
  return server;
 }
+function readServiceConfig(e){
+ const path=require('node:path'),dir=e.SOURCE_AI_GPU_CERT_DIR;
+ const invalid=()=>Error('invalid_gpu_proxy_configuration');
+ if(typeof dir!=='string'||!path.isAbsolute(dir)||path.resolve(dir)!==dir||fs.realpathSync(dir)!==dir)throw invalid();
+ const ds=fs.statSync(dir);
+ if(!ds.isDirectory()||(ds.mode&0o022)!==0)throw invalid();
+ const read=(name,secret=false)=>{
+  const fd=fs.openSync(path.join(dir,name),fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+  try{
+   const s=fs.fstatSync(fd);
+   if(!s.isFile()||s.size<1||s.size>32768||(s.mode&0o022)!==0||(secret&&(s.mode&0o077)!==0))throw invalid();
+   const buf=Buffer.alloc(32769);let n=0;
+   while(n<buf.length){const count=fs.readSync(fd,buf,n,buf.length-n,null);if(!count)break;n+=count;}
+   if(n!==s.size||n>32768)throw invalid();
+   return new TextDecoder('utf-8',{fatal:true}).decode(buf.subarray(0,n));
+  }finally{fs.closeSync(fd);}
+ };
+ const port=k=>{if(!/^[0-9]{1,5}$/.test(e[k]??'')||!validPort(Number(e[k])))throw invalid();return Number(e[k]);};
+ const cfg={address:e.SOURCE_AI_GPU_BIND_ADDRESS,port:port('SOURCE_AI_GPU_TLS_PORT'),upstreamPort:port('SOURCE_AI_GPU_UPSTREAM_PORT'),model:e.SOURCE_AI_GPU_MODEL,clientFingerprint:e.SOURCE_AI_GPU_CLIENT_SHA256,ca:read('ca.crt'),cert:read('server.crt'),key:read('server.key',true)};
+ if(cfg.port<1024||cfg.port===cfg.upstreamPort)throw invalid();
+ return cfg;
+}
 function main(){
- const e=process.env,dir=e.SOURCE_AI_GPU_CERT_DIR;
- const read=name=>fs.readFileSync(require('node:path').join(dir,name),'utf8');
- const server=createProxy({address:e.SOURCE_AI_GPU_BIND_ADDRESS,port:Number(e.SOURCE_AI_GPU_TLS_PORT),upstreamPort:Number(e.SOURCE_AI_GPU_UPSTREAM_PORT),model:e.SOURCE_AI_GPU_MODEL,clientFingerprint:e.SOURCE_AI_GPU_CLIENT_SHA256,ca:read('ca.crt'),cert:read('server.crt'),key:read('server.key')});
+ const args=process.argv.slice(2);
+ if(args.length!==1||!['--check','--serve'].includes(args[0]))throw Error();
+ if(process.getuid?.()===0)throw Error();
+ const cfg=readServiceConfig(process.env),server=createProxy(cfg);
+ if(args[0]==='--check'){console.log('gpu_proxy_configuration_valid');return;}
  server.on('error',()=>{console.error('gpu_proxy_unavailable');process.exitCode=1;});
- server.listen(Number(e.SOURCE_AI_GPU_TLS_PORT),e.SOURCE_AI_GPU_BIND_ADDRESS,()=>console.log('gpu_proxy_ready'));
+ server.listen(cfg.port,cfg.address,()=>console.log('gpu_proxy_ready'));
  const stop=()=>{server.close();server.closeAllConnections();};
  process.once('SIGTERM',stop);process.once('SIGINT',stop);
 }
 if(require.main===module){try{main();}catch{console.error('gpu_proxy_unavailable');process.exitCode=1;}}
-module.exports={createProxy};
+module.exports={createProxy,readServiceConfig};
