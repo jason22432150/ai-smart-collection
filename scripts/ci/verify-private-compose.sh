@@ -535,10 +535,19 @@ test "$("${api[@]}" -o "$d/ai-results.json" -D "$d/ai-result-headers" -w '%{http
 grep -qi '^cache-control: no-store' "$d/ai-result-headers"
 node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.data.length!==2||v.data[0].result.summary!=="第二版摘要"||v.data[1].result.summary!=="第一版摘要"||v.accessScope!=="PRIVATE"||v.sharingAuthorized!==false||v.data.some(r=>r.analysisTrust!=="UNVERIFIED_AI_OUTPUT"||"grantId" in r||"ownerId" in r))process.exit(1)' "$d/ai-results.json"
 test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/source-other-header" "$ai_path")" = 404
+# SOURCE-04h: real Web BFF reads identical private analysis results.
+test "$("${web[@]}" "${browser[@]}" -b "$d/web-cookie" -o /dev/null -w '%{http_code}' --data-binary "$web_detail_body" "$weburl/api/web/source/analyses")" = 403
+test "$("${web_source[@]}" -o "$d/web-ai-results.json" -D "$d/web-ai-headers" -w '%{http_code}' --data-binary "$web_detail_body" "$weburl/api/web/source/analyses")" = 200
+grep -qi '^cache-control: no-store' "$d/web-ai-headers"
+node -e 'const fs=require("fs"),a=JSON.parse(fs.readFileSync(process.argv[1])),b=JSON.parse(fs.readFileSync(process.argv[2]));if(a.snapshotId!==b.snapshotId||a.bookmarkId!==b.bookmarkId||a.data.length!==2||b.accessScope!=="PRIVATE"||b.sharingAuthorized!==false||a.data.some((r,i)=>r.analysisId!==b.data[i].analysisId||r.result.summary!==b.data[i].result.summary||"grantId" in b.data[i]))process.exit(1)' "$d/ai-results.json" "$d/web-ai-results.json"
+
 "${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection < apps/api/db/038_source_ai_results.sql
 "${compose[@]}" exec -T -e CI_AI_DB_PASSWORD -e CI_AI_OPERATOR_PASSWORD -e CI_AI_OWNER -e CI_AI_BOOKMARK -e CI_AI_SESSION -e CI_AI_RESULT_REVOKE=1 api node - < tests/source-ai-results.integration.cjs
 test "$("${api[@]}" -o "$d/ai-after-revoke.json" -w '%{http_code}' -H @"$d/auth-header" "$ai_path")" = 200
 node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.data.length!==1||v.data[0].result.summary!=="第二版摘要")process.exit(1)' "$d/ai-after-revoke.json"
+test "$("${web_source[@]}" -o "$d/web-ai-revoked.json" -w '%{http_code}' --data-binary "$web_detail_body" "$weburl/api/web/source/analyses")" = 200
+node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.data.length!==1||v.data[0].result.summary!=="第二版摘要")process.exit(1)' "$d/web-ai-revoked.json"
+
 "${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection -c 'ALTER ROLE source_ai_operator NOLOGIN PASSWORD NULL'
 unset CI_AI_OPERATOR_PASSWORD
 
@@ -547,6 +556,9 @@ UPDATE public.source_storage_rights SET revoked_at=clock_timestamp() WHERE owner
 SQL
 test "$("${web_source[@]}" -o /dev/null -w '%{http_code}' --data-binary "$web_detail_body" "$weburl/api/web/source/snapshot")" = 404
 test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/auth-header" "$ai_path")" = 404
+test "$("${web_source[@]}" -o /dev/null -w '%{http_code}' --data-binary "$web_detail_body" "$weburl/api/web/source/analyses")" = 404
+echo 'SOURCE-04h PASS: real Web BFF private AI history and revocation.'
+
 "${compose[@]}" exec -T -e CI_AI_DB_PASSWORD -e CI_AI_OWNER -e CI_AI_BOOKMARK -e CI_AI_SESSION -e CI_AI_REVOKED=1 api node - < tests/source-ai-grants.integration.cjs
 "${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection -c 'ALTER ROLE source_ai_worker NOLOGIN PASSWORD NULL'
 unset CI_AI_DB_PASSWORD CI_AI_OWNER CI_AI_BOOKMARK CI_AI_SESSION

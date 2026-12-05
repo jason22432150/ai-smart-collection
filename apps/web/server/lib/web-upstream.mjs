@@ -4,7 +4,7 @@ import {BOOKMARK_PAGE_SIZE,validBookmarkId,bookmarkPage,bookmarkInput,bookmarkCr
 
 import {DEVICE_PAGE_SIZE,validFamilyId,devicePage,validatePasswordChange} from './web-device-model.mjs';
 
-import {sourceId,captureInput,taskCreated,taskStatus,snapshotPage,snapshotDetail,PAGE_SIZE} from './web-source-model.mjs';
+import {sourceId,captureInput,taskCreated,taskStatus,snapshotPage,snapshotDetail,analysisPage,PAGE_SIZE} from './web-source-model.mjs';
 const MAX_JSON_BYTES=16384;
 function object(value){
  if(!value||typeof value!=='object'||Array.isArray(value))throw new WebAuthError(503);
@@ -129,6 +129,10 @@ export function createWebUpstream({apiOrigin,http=fetch,now=Date.now,timeoutMs=1
    const bookmarkId=sourceId(input.bookmarkId),after=input.after===undefined||input.after===null?null:sourceId(input.after);
    const q=new URLSearchParams({bookmarkId,limit:String(PAGE_SIZE)});if(after)q.set('after',after);
    return snapshotPage(await call('source/snapshots?'+q,undefined,pair.accessToken,200,65536),bookmarkId,after,now());
+  },
+  async listSourceAnalyses(pair,input){
+   const bookmarkId=sourceId(input.bookmarkId),snapshotId=sourceId(input.snapshotId);
+   return analysisPage(await call('source/analyses?'+new URLSearchParams({bookmarkId,snapshotId}),undefined,pair.accessToken,200,1048576),bookmarkId,snapshotId,now());
   },
   async readSourceSnapshot(pair,input){
    const bookmarkId=sourceId(input.bookmarkId),snapshotId=sourceId(input.snapshotId);

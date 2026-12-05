@@ -133,6 +133,8 @@ try{
  const version={snapshotId:sourceSnapshotId,captureMethod:'PLAIN_TEXT',parserVersion:1,capturedAt:new Date().toISOString(),retentionUntil:new Date(Date.now()+300000).toISOString(),coverage:'PARTIAL',contentTrust:'UNTRUSTED_SOURCE',truncated:false};
  const privacy={accessScope:'PRIVATE',sharingAuthorized:false,aiProcessingAuthorized:false};
  const literal='<img src=x onerror="window.sourceExecuted=true"> <script>window.sourceExecuted=true</script>';
+ const analysisOne=randomUUID(),analysisTwo=randomUUID(),aiLiteral='<script>window.aiExecuted=true</script>';
+ const aiEntry={analysisId:analysisOne,provider:'local-openai',model:'fixture-one',promptVersion:1,createdAt:version.capturedAt,retentionUntil:version.retentionUntil,analysisTrust:'UNVERIFIED_AI_OUTPUT',coverage:'PARTIAL',result:{summary:aiLiteral,keyPoints:[{text:'AI 重點',evidence:'原文引句'}],category:'TECHNOLOGY',tags:['AI']}};
  let sourceRequests=0;
  await a.route('**/api/web/source/*',async route=>{
   const req=route.request(),input=req.postDataJSON(),kind=new URL(req.url()).pathname.split('/').at(-1);
@@ -140,6 +142,7 @@ try{
   let data;
   if(kind==='snapshots')data={bookmarkId:sourceBookmarkId,data:[version],nextCursor:null,...privacy};
   else if(kind==='snapshot'){assert.equal(input.snapshotId,sourceSnapshotId);data={...version,...privacy,bookmarkId:sourceBookmarkId,metadata:{title:'測試文章',description:null,author:null,publishedAt:null},articleText:literal};}
+  else if(kind==='analyses'){assert.equal(input.snapshotId,sourceSnapshotId);data={bookmarkId:sourceBookmarkId,snapshotId:sourceSnapshotId,accessScope:'PRIVATE',sharingAuthorized:false,data:[aiEntry,{...aiEntry,analysisId:analysisTwo,model:'fixture-two',result:{...aiEntry.result,summary:'第二個模型摘要'}}]};}
   else if(kind==='tasks'){assert.equal(input.operation,'INITIAL_CAPTURE');assert.equal(input.consent,'INITIAL_CAPTURE_PERMISSION');assert.match(input.requestId,/^[0-9a-f-]{36}$/);sourceRequests++;data={jobId:sourceJobId,status:'AWAITING_POLICY',expiresAt:new Date(Date.now()+60000).toISOString(),created:true,networkEnabled:false};}
   else if(kind==='task'){assert.equal(input.jobId,sourceJobId);data={jobId:sourceJobId,bookmarkId:sourceBookmarkId,operation:'INITIAL_CAPTURE',status:'CAPTURED',attemptCount:1,nextAttemptAt:null,resultCode:'SNAPSHOT_STORED',createdAt:version.capturedAt,expiresAt:version.retentionUntil,networkEnabled:false};}
   else throw Error('unexpected UI fixture source route');
@@ -151,8 +154,20 @@ try{
  await visible(a.getByText(literal,{exact:true}));
  assert.equal(await a.locator('.source-reader img,.source-reader script').count(),0);
  assert.equal(await a.evaluate(()=>window.sourceExecuted),undefined);
+ await button(a,'載入 AI 分析').click();
+ await visible(a.getByText(aiLiteral,{exact:true}));
+ assert.equal(await a.locator('.source-analysis script').count(),0);
+ assert.equal(await a.evaluate(()=>window.aiExecuted),undefined);
+ await a.locator('#source-ai-version').selectOption(analysisTwo);
+ await visible(a.getByText('第二個模型摘要',{exact:true}));
+ await hidden(a.getByText(aiLiteral,{exact:true}));
+ await button(a,'關閉 AI 分析').click();
+ await hidden(a.getByText('第二個模型摘要',{exact:true}));
+ await button(a,'載入 AI 分析').click();
+ await visible(a.getByText(aiLiteral,{exact:true}));
  await button(a,'關閉正文').click();
  await hidden(a.getByText(literal,{exact:true}));
+ await hidden(a.getByText(aiLiteral,{exact:true}));
  a.once('dialog',dialog=>dialog.accept());
  await button(a,'擷取文章').click();await visible(a.getByText('任務：等待授權',{exact:true}));
  await button(a,'查詢擷取進度').click();await visible(a.getByText('任務：文章保存完成',{exact:true}));

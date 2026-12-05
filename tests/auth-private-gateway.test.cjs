@@ -35,7 +35,7 @@ test('explicit private Web peer has separate exact routes and validated client I
 });
 
 test('source routes use exact native and trusted BFF gateway paths',()=>{
- for(const [method,path] of [['POST','/api/v1/source/tasks'],['GET','/api/v1/source/task'],['GET','/api/v1/source/snapshots'],['GET','/api/v1/source/snapshot']]){
+ for(const [method,path] of [['POST','/api/v1/source/tasks'],['GET','/api/v1/source/task'],['GET','/api/v1/source/snapshots'],['GET','/api/v1/source/snapshot'],['GET','/api/v1/source/analyses']]){
   assert.deepEqual(inspect(req('172.30.239.2',header,path,method)),{clientIp:'203.0.113.42'});
   assert.deepEqual(inspect(req('172.30.239.4',header,path,method),{webEnabled:true}),{clientIp:'203.0.113.42'});
   assert.deepEqual(inspect(req('172.30.239.2',header,path+'/',method)),{notFound:true});

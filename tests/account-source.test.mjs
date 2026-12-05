@@ -8,6 +8,8 @@ const pair={userId:owner,sessionId:randomUUID(),refreshFamilyId:randomUUID(),acc
 const privacy={accessScope:'PRIVATE',sharingAuthorized:false,aiProcessingAuthorized:false};
 const row={snapshotId,captureMethod:'PLAIN_TEXT',parserVersion:1,capturedAt:time(-1000),retentionUntil:time(600000),coverage:'PARTIAL',contentTrust:'UNTRUSTED_SOURCE',truncated:false};
 const article={...row,...privacy,bookmarkId,metadata:{title:'測試文章',description:null,author:null,publishedAt:null},articleText:'<script>not executable</script>'};
+const analysis={analysisId:randomUUID(),provider:'local-openai',model:'fixture',promptVersion:1,createdAt:time(-1000),retentionUntil:time(600000),analysisTrust:'UNVERIFIED_AI_OUTPUT',coverage:'PARTIAL',result:{summary:'<script>AI fixture</script>',keyPoints:[{text:'重點',evidence:'原文'}],category:'TECHNOLOGY',tags:['AI']}};
+const analysisPage={bookmarkId,snapshotId,accessScope:'PRIVATE',sharingAuthorized:false,data:[{...analysis,grantId:randomUUID()}]};
 const task={jobId,status:'AWAITING_POLICY',expiresAt:time(120000),networkEnabled:false,created:true};
 function fixture(){
  let raw=null,now=start,override=null,mode='normal';
@@ -28,6 +30,7 @@ function fixture(){
   if(u.pathname.endsWith('/tasks'))return json(override??task,202);
   if(u.pathname.endsWith('/task'))return json(override??{...task,bookmarkId,operation:'INITIAL_CAPTURE',attemptCount:1,status:'CAPTURED'});
   if(u.pathname.endsWith('/snapshots'))return json(override??{...privacy,bookmarkId,data:[{...row,articleText:'not exposed'}],nextCursor:null});
+  if(u.pathname.endsWith('/analyses'))return json(override??analysisPage);
   if(u.pathname.endsWith('/snapshot'))return json(override??{...article,rawContentSha256:'not exposed'});
   assert.fail('unexpected route');
  }});
@@ -75,4 +78,18 @@ test('ambiguous source submission never retries automatically',async()=>{
  f.mode='normal';await m.createSourceTask(s,bookmarkId,requestId,'INITIAL_CAPTURE');
  assert.equal(f.calls.filter(c=>c.path.endsWith('/tasks')).length,2);
  assert.deepEqual(f.calls.filter(c=>c.path.endsWith('/tasks')).map(c=>c.body.requestId),[requestId,requestId]);
+});
+
+test('native AI result history validates snapshot, scope and session, never persists output',async()=>{
+ const f=fixture(),m=f.manager,s=await m.signIn('fixture@example.test','fixture password');
+ const result=await m.listSourceAnalyses(s,bookmarkId,snapshotId);
+ assert.deepEqual(result,[analysis]);assert.ok(!f.raw.includes(analysis.result.summary));
+ assert.equal(f.calls.at(-1).path,'/api/v1/source/analyses');
+ assert.equal(f.calls.at(-1).query,'?bookmarkId='+bookmarkId+'&snapshotId='+snapshotId);
+ for(const page of [{...analysisPage,snapshotId:randomUUID()},{...analysisPage,sharingAuthorized:true},{...analysisPage,data:[analysis,analysis]},{...analysisPage,data:[{...analysis,retentionUntil:time(-1)}]},{...analysisPage,data:[{...analysis,result:{...analysis.result,summary:'x'.repeat(1201)}}]}]){
+  f.override=page;await assert.rejects(m.listSourceAnalyses(s,bookmarkId,snapshotId),/unavailable/);
+ }
+ f.override=null;
+ const n=f.calls.length;await assert.rejects(m.listSourceAnalyses({...s,sessionId:randomUUID()},bookmarkId,snapshotId),/signed_out/);assert.equal(f.calls.length,n);
+ f.mode='revoked';await assert.rejects(m.listSourceAnalyses(s,bookmarkId,snapshotId),/signed_out/);assert.equal(m.snapshot(),null);
 });
