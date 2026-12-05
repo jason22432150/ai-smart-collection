@@ -495,10 +495,37 @@ web_detail_body="$(node -e 'process.stdout.write(JSON.stringify({bookmarkId:proc
 test "$("${web_source[@]}" -o "$d/web-source-detail.json" -D "$d/web-source-detail-headers" -w '%{http_code}' --data-binary "$web_detail_body" "$weburl/api/web/source/snapshot")" = 200
 grep -qi '^cache-control: no-store' "$d/web-source-detail-headers"
 node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.articleText!=="Web fixture body <script>not executable</script>"||v.contentTrust!=="UNTRUSTED_SOURCE"||v.sharingAuthorized!==false||v.aiProcessingAuthorized!==false||"rightsReference" in v)process.exit(1)' "$d/web-source-detail.json"
+# SOURCE-04f: disposable grants, independent from storage permission, no actual model traffic.
+export CI_AI_DB_PASSWORD="$(openssl rand -hex 32)"
+export CI_AI_OWNER="$source_owner" CI_AI_BOOKMARK="$source_bookmark"
+export CI_AI_SESSION="$("${compose[@]}" exec -T postgres psql -X -Atq -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection -c "SELECT session_id FROM public.source_capture_jobs WHERE id='$web_source_job'")"
+[[ "$CI_AI_SESSION" =~ ^[0-9a-f-]{36}$ ]]
+"${compose[@]}" exec -T -e CI_AI_DB_PASSWORD postgres psql -X -q -v ON_ERROR_STOP=1 -v job="$web_source_job" -U smart_collection -d smart_collection <<'SQL'
+\getenv ai_password CI_AI_DB_PASSWORD
+BEGIN;
+SET LOCAL password_encryption='scram-sha-256';
+ALTER ROLE source_ai_worker LOGIN PASSWORD :'ai_password';
+INSERT INTO public.source_ai_grants(id,owner_id,session_id,bookmark_id,snapshot_id,provider_key,model_key,evidence_reference,consent,valid_until,revoked_at)
+SELECT v.id::uuid,j.owner_id,j.session_id,j.bookmark_id,'e7100000-0000-4000-8000-000000000011',
+ 'local-openai','ci-fixture','ci:ai-grant','EXPLICIT_AI_ANALYSIS_PERMISSION',clock_timestamp()+interval '3 minutes',
+ CASE WHEN v.revoked THEN clock_timestamp() END
+FROM public.source_capture_jobs j CROSS JOIN (VALUES
+ ('e7200000-0000-4000-8000-000000000001',false),
+ ('e7200000-0000-4000-8000-000000000002',true),
+ ('e7200000-0000-4000-8000-000000000003',false)
+) v(id,revoked) WHERE j.id=:'job'::uuid;
+COMMIT;
+SQL
+"${compose[@]}" exec -T -e CI_AI_DB_PASSWORD -e CI_AI_OWNER -e CI_AI_BOOKMARK -e CI_AI_SESSION api node - < tests/source-ai-grants.integration.cjs
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection < apps/api/db/037_source_ai_grants.sql
+test "$("${compose[@]}" exec -T postgres psql -X -Atq -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection -c "SELECT count(*) FROM public.source_ai_grants WHERE completed_at IS NOT NULL")" = 1
 "${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -v owner="$source_owner" -U smart_collection -d smart_collection <<'SQL'
 UPDATE public.source_storage_rights SET revoked_at=clock_timestamp() WHERE owner_id=:'owner'::uuid AND rights_reference='ci:web-source';
 SQL
 test "$("${web_source[@]}" -o /dev/null -w '%{http_code}' --data-binary "$web_detail_body" "$weburl/api/web/source/snapshot")" = 404
+"${compose[@]}" exec -T -e CI_AI_DB_PASSWORD -e CI_AI_OWNER -e CI_AI_BOOKMARK -e CI_AI_SESSION -e CI_AI_REVOKED=1 api node - < tests/source-ai-grants.integration.cjs
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection -c 'ALTER ROLE source_ai_worker NOLOGIN PASSWORD NULL'
+unset CI_AI_DB_PASSWORD CI_AI_OWNER CI_AI_BOOKMARK CI_AI_SESSION
 "${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -v bookmark="$source_bookmark" -U smart_collection -d smart_collection <<'SQL'
 DELETE FROM public.source_capture_jobs WHERE bookmark_id=:'bookmark'::uuid;
 DELETE FROM public.content_snapshots WHERE bookmark_id=:'bookmark'::uuid;
