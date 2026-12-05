@@ -8,7 +8,7 @@ function createSourceAiJobWorker({pool,provider}={}){
  if(key!=='local-openai')throw TypeError('invalid_ai_job_worker');
  let active=false;
  return Object.freeze({async runOnce({signal}={}){
-  if(active||signal?.aborted)return 'REJECTED';
+  if(active||analysis.busy||signal?.aborted)return 'REJECTED';
   active=true;let job,controller,timer,abort;
   try{
    const r=await pool.query('SELECT public.reserve_source_ai_job($1,$2) AS result',[key,model]);
