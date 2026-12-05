@@ -10,6 +10,7 @@ const row={snapshotId,captureMethod:'PLAIN_TEXT',parserVersion:1,capturedAt:time
 const article={...row,...privacy,bookmarkId,metadata:{title:'測試文章',description:null,author:null,publishedAt:null},articleText:'<script>not executable</script>'};
 const analysis={analysisId:randomUUID(),provider:'local-openai',model:'fixture',promptVersion:1,createdAt:time(-1000),retentionUntil:time(600000),analysisTrust:'UNVERIFIED_AI_OUTPUT',coverage:'PARTIAL',result:{summary:'<script>AI fixture</script>',keyPoints:[{text:'重點',evidence:'原文'}],category:'TECHNOLOGY',tags:['AI']}};
 const analysisPage={bookmarkId,snapshotId,accessScope:'PRIVATE',sharingAuthorized:false,data:[{...analysis,grantId:randomUUID()}]};
+const aiJob={jobId,bookmarkId,snapshotId,provider:'local-openai',model:'fixture-model',status:'AWAITING_APPROVAL',createdAt:time(-1000),expiresAt:time(120000),created:true};
 const task={jobId,status:'AWAITING_POLICY',expiresAt:time(120000),networkEnabled:false,created:true};
 function fixture(){
  let raw=null,now=start,override=null,mode='normal';
@@ -27,6 +28,8 @@ function fixture(){
   if(mode==='revoked')return json({},401);
   if(mode==='missing')return json({},404);
   if(mode==='offline')throw Error('private transport diagnostic');
+  if(u.pathname.endsWith('/analysis-jobs'))return json(override??aiJob,202);
+  if(u.pathname.endsWith('/analysis-job'))return json(override??{...aiJob,status:'COMPLETED'});
   if(u.pathname.endsWith('/tasks'))return json(override??task,202);
   if(u.pathname.endsWith('/task'))return json(override??{...task,bookmarkId,operation:'INITIAL_CAPTURE',attemptCount:1,status:'CAPTURED'});
   if(u.pathname.endsWith('/snapshots'))return json(override??{...privacy,bookmarkId,data:[{...row,articleText:'not exposed'}],nextCursor:null});
@@ -92,4 +95,18 @@ test('native AI result history validates snapshot, scope and session, never pers
  f.override=null;
  const n=f.calls.length;await assert.rejects(m.listSourceAnalyses({...s,sessionId:randomUUID()},bookmarkId,snapshotId),/signed_out/);assert.equal(f.calls.length,n);
  f.mode='revoked';await assert.rejects(m.listSourceAnalyses(s,bookmarkId,snapshotId),/signed_out/);assert.equal(m.snapshot(),null);
+});
+
+test('AI job submission requires both consents, exact session and explicit retry',async()=>{
+ const f=fixture(),m=f.manager,s=await m.signIn('fixture@example.test','fixture password'),n=f.calls.length;
+ for(const [model,consent,storage] of [['bad model',true,true],['fixture-model',false,true],['fixture-model',true,false]])await assert.rejects(m.createSourceAiJob(s,bookmarkId,snapshotId,requestId,model,consent,storage),/configuration/);
+ assert.equal(f.calls.length,n);
+ f.mode='offline';await assert.rejects(m.createSourceAiJob(s,bookmarkId,snapshotId,requestId,'fixture-model',true,true),/unavailable/);
+ assert.equal(f.calls.filter(c=>c.path.endsWith('/analysis-jobs')).length,1);
+ f.mode='normal';const job=await m.createSourceAiJob(s,bookmarkId,snapshotId,requestId,'fixture-model',true,true);
+ assert.deepEqual(f.calls.at(-1).body,{bookmarkId,snapshotId,requestId,provider:'local-openai',model:'fixture-model',consent:'EXPLICIT_AI_ANALYSIS_PERMISSION',resultConsent:'EXPLICIT_AI_RESULT_STORAGE_PERMISSION'});
+ assert.equal(job.status,'AWAITING_APPROVAL');
+ assert.equal((await m.getSourceAiJob(s,job)).status,'COMPLETED');
+ f.override={...aiJob,model:'wrong-model'};await assert.rejects(m.getSourceAiJob(s,job),/unavailable/);
+ const count=f.calls.length;await assert.rejects(m.getSourceAiJob({...s,sessionId:randomUUID()},job),/signed_out/);assert.equal(f.calls.length,count);
 });
