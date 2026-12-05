@@ -8,6 +8,7 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/native-qa.yml'
+      - 'scripts/ci/android-gradle-build.sh'
       - 'scripts/ci/android-share-smoke.sh'
   push:
     branches: [main]
@@ -17,6 +18,7 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/native-qa.yml'
+      - 'scripts/ci/android-gradle-build.sh'
   workflow_dispatch:
     inputs:
       target:
@@ -83,7 +85,7 @@ jobs:
               except (OSError, subprocess.CalledProcessError):
                   # Unknown diff: run every active Android check instead of silently skipping.
                   paths = {'.github/workflows/native-qa.yml'}
-              config = '.github/workflows/native-qa.yml' in paths
+              config = bool(paths & {'.github/workflows/native-qa.yml', 'scripts/ci/android-gradle-build.sh'})
               shared = bool(paths & {'package.json', 'package-lock.json'}) or any(p.startswith(('apps/mobile/', 'packages/')) for p in paths)
               if event == 'pull_request':
                   selected['android'] = shared or config
@@ -127,7 +129,7 @@ jobs:
         run: npx expo prebuild --platform android --non-interactive --clean
       - name: Compile Development Build (no store credentials required)
         working-directory: apps/mobile/android
-        run: ./gradlew :app:assembleDebug --no-daemon --console=plain
+        run: bash ../../../scripts/ci/android-gradle-build.sh :app:assembleDebug
       - name: Verify Android manifest contains sharing declarations
         shell: bash
         run: |
@@ -255,7 +257,7 @@ jobs:
         run: npx expo prebuild --platform android --non-interactive --clean
       - name: Compile standalone APK with embedded JS bundle
         working-directory: apps/mobile/android
-        run: ./gradlew :app:assembleRelease --no-daemon --console=plain
+        run: bash ../../../scripts/ci/android-gradle-build.sh :app:assembleRelease
       - name: Verify APK contains bundled JavaScript and a valid signature
         shell: bash
         run: |
@@ -309,7 +311,7 @@ jobs:
         run: npx expo prebuild --platform android --non-interactive --clean
       - name: Compile bundled-JS APK
         working-directory: apps/mobile/android
-        run: ./gradlew :app:assembleRelease --no-daemon --console=plain
+        run: bash ../../../scripts/ci/android-gradle-build.sh :app:assembleRelease
       - name: System share Intent then app restart
         uses: reactivecircus/android-emulator-runner@v2.38.0
         with:
