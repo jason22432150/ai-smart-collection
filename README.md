@@ -674,3 +674,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04l-001 AI Worker 調度核心
 
 [調度核心規格](docs/architecture/source-04l-ai-worker-scheduler.md)：循序呼叫既有單次 Worker，限制調度間隔及失敗退避，支援停止與匿名結果日誌。尚未啟用正式服務、遠端 GPU 連線或自動授權；iOS 保持暫停。
+
+## SOURCE-04m-001 AI Worker 獨立啟動程序
+
+[啟動與權限檢查規格](docs/architecture/source-04m-ai-worker-runner.md)：獨立 CLI 支援授權檢查、單次和持續調度；目前僅允許 loopback 模型且未部署正式服務。
