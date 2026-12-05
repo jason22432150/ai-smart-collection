@@ -18,8 +18,8 @@ function validateOutput(raw,body){
  if(v.tags.some(t=>!text(t,40)||t!==t.trim())||new Set(v.tags.map(t=>t.toLowerCase())).size!==v.tags.length)denied();
  return Object.freeze({summary:v.summary,keyPoints:Object.freeze(points),category:v.category,tags:Object.freeze([...v.tags])});
 }
-function createSourceAiAnalysis({pool,provider,persist=false}={}){
- if(typeof persist!=='boolean')throw TypeError('invalid_source_ai_configuration');
+function createSourceAiAnalysis({pool,provider,persist=false,jobMode=false}={}){
+ if(typeof persist!=='boolean'||typeof jobMode!=='boolean'||(jobMode&&!persist))throw TypeError('invalid_source_ai_configuration');
  if(typeof pool?.connect!=='function'||!provider||typeof provider.generate!=='function'||
  typeof provider.key!=='string'||!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(provider.key)||
  typeof provider.model!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(provider.model))throw TypeError('invalid_source_ai_configuration');
@@ -32,7 +32,7 @@ function createSourceAiAnalysis({pool,provider,persist=false}={}){
    await c.query("SET LOCAL lock_timeout='1s'");
    await c.query("SET LOCAL statement_timeout='5s'");
    const args=[input.grantId,input.ownerId,input.sessionId,input.bookmarkId,input.snapshotId,key,model,lease];
-   const r=action==='STORE'?await c.query('SELECT public.store_source_ai_result($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb) AS result',[...args,JSON.stringify(result)]):
+   const r=jobMode?(action==='STORE'?await c.query('SELECT public.store_source_ai_job_result($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10) AS result',[...args,JSON.stringify(result),input.dispatchId]):await c.query('SELECT public.source_ai_job_step($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) AS result',[...args,action,input.dispatchId])):action==='STORE'?await c.query('SELECT public.store_source_ai_result($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb) AS result',[...args,JSON.stringify(result)]):
     await c.query('SELECT public.source_ai_step($1,$2,$3,$4,$5,$6,$7,$8,$9) AS result',[...args,action]);
    if(r.rowCount!==1)denied();
    const v=r.rows[0]?.result;
@@ -47,8 +47,8 @@ function createSourceAiAnalysis({pool,provider,persist=false}={}){
    denied();
   }finally{c?.release();}
  }
- return Object.freeze({async analyze(input,{signal}={}){
-  if(active||signal?.aborted||!exact(input,['grantId','ownerId','sessionId','bookmarkId','snapshotId'])||!Object.values(input).every(id))denied();
+ return Object.freeze({get busy(){return active;},async analyze(input,{signal}={}){
+  if(active||signal?.aborted||!exact(input,['grantId','ownerId','sessionId','bookmarkId','snapshotId',...(jobMode?['dispatchId']:[])])||!Object.values(input).every(id))denied();
   input=Object.freeze({...input});active=true;
   let controller,timer,abort,providerPending=false;
   try{

@@ -658,3 +658,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04h Web 與 Android AI 分析閱讀
 
 [私人 AI 摘要、原文證據與模型版本切換](docs/architecture/source-04h-ai-reader.md)：讀取既有分析結果；尚未啟用使用者自行發動正式 AI 推論。
+
+## SOURCE-04i AI 分析任務
+
+[使用者同意、獨立審核、單次 Worker 領取與原子保存](docs/architecture/source-04i-ai-jobs.md)：私人 API 與本機模型協定測試；正式 Worker 尚未啟用。
