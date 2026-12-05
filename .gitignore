@@ -31,3 +31,6 @@ coverage/
 *.pgdump.*
 collection-20*/
 .collection-partial-*/
+
+# GPU PKI bundles are local-only.
+source-ai-pki-*/
