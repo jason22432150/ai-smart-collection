@@ -8,7 +8,7 @@ export PRIVATE_ENV_FILE="$d/private.env"
 compose=(docker compose --project-name "$project" --env-file "$PRIVATE_ENV_FILE" -f infra/compose.private.yaml)
 cleanup(){
   if [[ -f "$PRIVATE_ENV_FILE" ]]; then
-    "${compose[@]}" --profile source-review down --volumes --remove-orphans >/dev/null 2>&1 || true
+    "${compose[@]}" --profile source-review --profile source-ai down --volumes --remove-orphans >/dev/null 2>&1 || true
   fi
   rm -rf "$d"
 }
@@ -645,6 +645,47 @@ const bad=spawnSync(process.execPath,['apps/api/dist/source-ai-job-runner.cjs','
 assert.equal(bad.status,1);assert.ok(!bad.stdout.includes('source_ai_runner_ready'));
 NODE
 echo 'SOURCE-04m-001 PASS: actual restricted role CLI check and idle one-shot.'
+# SOURCE-04n-001: independent isolated Compose service, no model listener.
+export SOURCE_AI_WORKER_MODE=loopback-only SOURCE_AI_WORKER_DB_PASSWORD="$(openssl rand -hex 32)"
+export SOURCE_AI_WORKER_ORIGIN=http://127.0.0.1:18888 SOURCE_AI_WORKER_MODEL=ci-no-matching-job
+export SOURCE_AI_WORKER_INTERVAL_SECONDS=1
+node --env-file="$PRIVATE_ENV_FILE" scripts/private-deployment-preflight.cjs --runtime-compose
+ai_service=( "${compose[@]}" --profile source-ai )
+test -z "$("${compose[@]}" ps -q source-ai-worker)"
+admin_password="$(node --env-file="$PRIVATE_ENV_FILE" -p 'process.env.PRIVATE_POSTGRES_PASSWORD')"
+if SOURCE_AI_WORKER_DB_PASSWORD="$admin_password" "${ai_service[@]}" run --rm --no-deps -T source-ai-provision >/dev/null 2>&1; then
+ echo 'AI provisioning accepted admin credential' >&2; exit 1
+fi
+unset admin_password
+"${ai_service[@]}" run --rm --no-deps -T source-ai-provision
+"${ai_service[@]}" build source-ai-worker
+"${ai_service[@]}" run --rm --no-deps -T source-ai-worker node apps/api/dist/source-ai-job-runner.cjs --check
+"${ai_service[@]}" up -d --no-deps source-ai-worker
+ai_id="$("${ai_service[@]}" ps -q source-ai-worker)"
+test -n "$ai_id"
+test "$(docker inspect --format '{{.Config.User}}' "$ai_id")" = node
+test "$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' "$ai_id")" = true
+test "$(docker inspect --format '{{len .NetworkSettings.Networks}}' "$ai_id")" = 1
+test "$(docker network inspect --format '{{.Internal}}' "${project}_source-ai-db")" = true
+test "$(docker inspect --format '{{len .HostConfig.PortBindings}}' "$ai_id")" = 0
+ready=0
+for i in $(seq 1 30); do
+ if "${ai_service[@]}" logs --no-color source-ai-worker | grep -Fq '"outcome":"IDLE"'; then ready=1; break; fi
+ sleep 1
+done
+test "$ready" = 1
+"${ai_service[@]}" stop -t 70 source-ai-worker
+test "$(docker inspect --format '{{.State.ExitCode}}' "$ai_id")" = 0
+"${ai_service[@]}" logs --no-color source-ai-worker | grep -Fq '"event":"source_ai_runner_stopped"'
+# Restore existing disposable test credential for subsequent earlier-stage fixtures.
+"${compose[@]}" exec -T -e CI_AI_DB_PASSWORD postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection <<'SQL'
+\getenv ai_password CI_AI_DB_PASSWORD
+SET password_encryption='scram-sha-256';
+ALTER ROLE source_ai_worker LOGIN PASSWORD :'ai_password';
+SQL
+unset SOURCE_AI_WORKER_MODE SOURCE_AI_WORKER_DB_PASSWORD SOURCE_AI_WORKER_ORIGIN SOURCE_AI_WORKER_MODEL SOURCE_AI_WORKER_INTERVAL_SECONDS
+echo 'SOURCE-04n-001 PASS: isolated Compose AI worker provisioning, idle loop and graceful stop.'
+
 
 
 

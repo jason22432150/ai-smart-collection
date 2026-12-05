@@ -62,3 +62,10 @@ test('optional offline review credentials must be separate and deny-only',()=>{
  for(const p of [{SOURCE_REVIEW_MODE:'capture'},{SOURCE_REVIEW_DB_PASSWORD:env.PRIVATE_API_DB_PASSWORD},{SOURCE_REVIEW_DB_PASSWORD:env.PRIVATE_POSTGRES_PASSWORD},{SOURCE_REVIEW_DB_PASSWORD:env.PRIVATE_REDIS_PASSWORD}])assert.throws(()=>preflightCompose({...review,...p}),/database_separation/);
  assert.throws(()=>preflightCompose({...review,SOURCE_REVIEW_INTERVAL_SECONDS:'1'}),/invalid_source_review_interval/);
 });
+
+test('optional AI worker requires distinct credential, explicit loopback configuration and bounded intervals',()=>{
+ const env={...fixture(),PRIVATE_API_DB_PASSWORD:randomBytes(32).toString('hex')};
+ const ai={...env,SOURCE_AI_WORKER_MODE:'loopback-only',SOURCE_AI_WORKER_DB_PASSWORD:randomBytes(32).toString('hex'),SOURCE_AI_WORKER_ORIGIN:'http://127.0.0.1:18888',SOURCE_AI_WORKER_MODEL:'ci-model'};
+ assert.equal(preflightCompose(ai).databaseRole,'collection_api_runtime');
+ for(const v of [{SOURCE_AI_WORKER_MODE:''},{SOURCE_AI_WORKER_DB_PASSWORD:env.PRIVATE_POSTGRES_PASSWORD},{SOURCE_AI_WORKER_DB_PASSWORD:env.PRIVATE_API_DB_PASSWORD},{SOURCE_AI_WORKER_DB_PASSWORD:env.PRIVATE_REDIS_PASSWORD},{SOURCE_AI_WORKER_ORIGIN:'http://192.168.1.1:8080'},{SOURCE_AI_WORKER_INTERVAL_SECONDS:'0'}])assert.throws(()=>preflightCompose({...ai,...v}));
+});

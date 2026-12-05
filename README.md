@@ -678,3 +678,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04m-001 AI Worker 獨立啟動程序
 
 [啟動與權限檢查規格](docs/architecture/source-04m-ai-worker-runner.md)：獨立 CLI 支援授權檢查、單次和持續調度；目前僅允許 loopback 模型且未部署正式服務。
+
+## SOURCE-04n-001 AI Worker Docker Compose
+
+[獨立容器與專屬憑證](docs/architecture/source-04n-ai-worker-compose.md)：預設停用的 source-ai profile、內部網路及受限資料庫角色；尚無模型橋接，不應啟用正式推論。

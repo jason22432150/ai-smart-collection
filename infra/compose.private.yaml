@@ -14,7 +14,7 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
-    networks: [backend, source-review-db]
+    networks: [backend, source-review-db, source-ai-db]
   migrate:
     image: postgres:17-alpine
     environment:
@@ -282,7 +282,62 @@ services:
     cpus: 0.5
     networks: [source-review-db]
 
+  source-ai-provision:
+    profiles: ["source-ai"]
+    image: postgres:17-alpine
+    user: postgres
+    environment:
+      PGPASSWORD: ${PRIVATE_POSTGRES_PASSWORD:?Set PRIVATE_POSTGRES_PASSWORD}
+      SOURCE_AI_WORKER_DB_PASSWORD: ${SOURCE_AI_WORKER_DB_PASSWORD:-}
+      SOURCE_AI_WORKER_MODE: ${SOURCE_AI_WORKER_MODE:-}
+      PRIVATE_API_DB_PASSWORD: ${PRIVATE_API_DB_PASSWORD:?Set PRIVATE_API_DB_PASSWORD}
+      PRIVATE_REDIS_PASSWORD: ${PRIVATE_REDIS_PASSWORD:?Set PRIVATE_REDIS_PASSWORD}
+      SOURCE_REVIEW_DB_PASSWORD: ${SOURCE_REVIEW_DB_PASSWORD:-}
+      SNAPSHOT_MAINTENANCE_DB_PASSWORD: ${SNAPSHOT_MAINTENANCE_DB_PASSWORD:-}
+    volumes:
+      - ../apps/api/db/provision_source_ai_worker.sql:/ai/provision.sql:ro
+      - ../apps/api/db/provision_source_ai_worker.sh:/ai/provision.sh:ro
+    entrypoint: ["/bin/sh", "/ai/provision.sh"]
+    command: []
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    networks: [source-ai-db]
+  source-ai-worker:
+    profiles: ["source-ai"]
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+    command: ["node", "apps/api/dist/source-ai-job-runner.cjs", "--loop"]
+    environment:
+      SOURCE_AI_WORKER_MODE: ${SOURCE_AI_WORKER_MODE:-}
+      SOURCE_AI_WORKER_DB_PASSWORD: ${SOURCE_AI_WORKER_DB_PASSWORD:-}
+      SOURCE_AI_WORKER_ORIGIN: ${SOURCE_AI_WORKER_ORIGIN:-}
+      SOURCE_AI_WORKER_MODEL: ${SOURCE_AI_WORKER_MODEL:-}
+      SOURCE_AI_WORKER_INTERVAL_SECONDS: ${SOURCE_AI_WORKER_INTERVAL_SECONDS:-5}
+      SOURCE_AI_WORKER_MAX_BACKOFF_SECONDS: ${SOURCE_AI_WORKER_MAX_BACKOFF_SECONDS:-60}
+    depends_on:
+      source-ai-provision:
+        condition: service_completed_successfully
+    user: node
+    init: true
+    restart: "no"
+    stop_grace_period: 70s
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 256m
+    cpus: 0.5
+    networks: [source-ai-db]
+
 networks:
+  source-ai-db:
+    driver: bridge
+    internal: true
   source-review-db:
     driver: bridge
     internal: true
