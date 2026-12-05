@@ -70,6 +70,7 @@ BEGIN
   OR NOT EXISTS(SELECT 1 FROM public.source_ai_grants a WHERE a.id=old_result.grant_id AND a.revoked_at IS NULL
    AND a.completed_at IS NOT NULL AND a.result_valid_until>=old_result.retention_until FOR SHARE) THEN RETURN NULL; END IF;
   found_id:=old_result.id;disposition:='UNCHANGED';
+  retention:=old_result.retention_until;
  ELSE
   IF (SELECT count(*) FROM public.source_ai_results r WHERE r.snapshot_id=p_snapshot)>=20 THEN RETURN NULL; END IF;
   INSERT INTO public.source_ai_results(grant_id,snapshot_id,provider_key,model_key,prompt_version,result_sha256,result,created_at,retention_until)
@@ -78,7 +79,8 @@ BEGIN
  END IF;
  checked:=public.source_ai_step(p_grant,p_owner,p_session,p_bookmark,p_snapshot,p_provider,p_model,p_lease,'COMPLETE');
  IF checked IS NULL OR retention<=clock_timestamp() THEN RAISE EXCEPTION 'AI result fence expired' USING ERRCODE='40001'; END IF;
- RETURN checked||jsonb_build_object('analysisId',found_id,'outcome',disposition);
+ RETURN checked||jsonb_build_object('analysisId',found_id,'outcome',disposition,
+ 'releaseUntil',LEAST((checked->>'releaseUntil')::timestamptz,retention));
 END $body$;
 REVOKE ALL ON FUNCTION public.store_source_ai_result(uuid,uuid,uuid,uuid,uuid,text,text,uuid,jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.store_source_ai_result(uuid,uuid,uuid,uuid,uuid,text,text,uuid,jsonb) TO source_ai_worker;
