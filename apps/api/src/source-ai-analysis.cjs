@@ -47,7 +47,7 @@ function createSourceAiAnalysis({pool,provider,persist=false,jobMode=false}={}){
    denied();
   }finally{c?.release();}
  }
- return Object.freeze({async analyze(input,{signal}={}){
+ return Object.freeze({get busy(){return active;},async analyze(input,{signal}={}){
   if(active||signal?.aborted||!exact(input,['grantId','ownerId','sessionId','bookmarkId','snapshotId',...(jobMode?['dispatchId']:[])])||!Object.values(input).every(id))denied();
   input=Object.freeze({...input});active=true;
   let controller,timer,abort,providerPending=false;
