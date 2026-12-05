@@ -722,3 +722,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04x-001 GPU 主機唯讀部署前檢查
 
 [主機環境與衝突檢查](docs/architecture/source-04x-gpu-host-preflight.md)：不修改主機、不啟用服務；正式安裝與防火牆仍待驗證。
+
+## SOURCE-04y-001 GPU 未啟用安裝程序
+
+[首次安裝與檔案復原](docs/architecture/source-04y-gpu-install-disabled.md)：待可信快照交接、主機實測及防火牆驗收，不得提前正式啟用。
