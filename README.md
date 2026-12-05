@@ -646,3 +646,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04e Android 文章閱讀
 
 [已同步收藏、私人文章版本與原生閱讀面板](docs/architecture/source-04e-android-reader.md)：僅 Android 私人模式、純文字閱讀、手動擷取及進度查詢；正文不保存於手機資料庫。
+
+## SOURCE-04f AI 文章分析核心
+
+[獨立分析授權、結構化摘要與本機模型相容介面](docs/architecture/source-04f-ai-analysis.md)：單次授權、暫態結果、測試用 loopback provider，尚未開放正式模型或分析 API。
