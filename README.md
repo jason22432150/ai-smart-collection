@@ -666,3 +666,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04j Web 與 Android AI 分析任務
 
 [模型識別名稱、雙重同意、分析提交及進度查詢](docs/architecture/source-04j-ai-job-ui.md)：正式模型及 Worker 部署仍待完成。
+
+## SOURCE-04k-001 AI 任務佇列保留
+
+[AI 任務過期清理規格](docs/architecture/source-04k-ai-job-maintenance.md)：只刪除逾期超過 1 小時的分析任務回條，以受限的 snapshot-maintenance 角色分批執行；不會刪除 AI 分析成果，也不會自動啟動 AI 模型。CI 僅驗證一次性測試資料庫；正式部署與監控仍待完成。iOS 保持暫停。

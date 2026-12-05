@@ -3,8 +3,10 @@ const {setTimeout:sleep}=require('node:timers/promises');
 // Production worker has EXECUTE on one bounded routine, never direct table
 // SELECT/UPDATE/DELETE. The original internal retention helpers remain fixtures.
 async function runRestrictedBatch(pool,kind,{batchSize}={}){
- if(typeof pool?.query!=='function'||!['expired','revoked'].includes(kind)||!Number.isSafeInteger(batchSize)||batchSize<1||batchSize>1000)throw Error('invalid_snapshot_maintenance_configuration');
- const result=await pool.query('SELECT outcome,deleted FROM public.run_snapshot_maintenance($1,$2)',[kind,batchSize]);
+ if(typeof pool?.query!=='function'||!['expired','revoked','ai-jobs'].includes(kind)||!Number.isSafeInteger(batchSize)||batchSize<1||batchSize>1000)throw Error('invalid_snapshot_maintenance_configuration');
+ const result=kind==='ai-jobs'
+  ?await pool.query('SELECT outcome,deleted FROM public.run_source_ai_job_maintenance($1)',[batchSize])
+  :await pool.query('SELECT outcome,deleted FROM public.run_snapshot_maintenance($1,$2)',[kind,batchSize]);
  const r=result?.rows?.[0];
  if(result?.rowCount!==1||!r||!Number.isSafeInteger(r.deleted)||r.deleted<0||r.deleted>batchSize||
   !['completed','busy'].includes(r.outcome)||(r.outcome==='busy'&&r.deleted!==0))throw Error('snapshot_maintenance_unavailable');
@@ -12,6 +14,7 @@ async function runRestrictedBatch(pool,kind,{batchSize}={}){
 }
 const pruneExpiredSnapshots=(pool,options)=>runRestrictedBatch(pool,'expired',options);
 const pruneRevokedSnapshots=(pool,options)=>runRestrictedBatch(pool,'revoked',options);
+const pruneExpiredAiJobs=(pool,options)=>runRestrictedBatch(pool,'ai-jobs',options);
 const integer=(v,fallback,min,max)=>{
  if(v===undefined)return fallback;
  if(typeof v!=='string'||!/^[0-9]+$/.test(v))throw Error('invalid_snapshot_maintenance_configuration');
@@ -24,9 +27,9 @@ function readConfig(env){
 }
 // At most one batch per category per cycle. Never infer exhaustion from a
 // short/empty batch: locked rows and concurrent changes may remain.
-async function runCycle(pool,{batchSize,signal,expired=pruneExpiredSnapshots,revoked=pruneRevokedSnapshots}){
- const report={expired:0,revoked:0,busy:0,failed:0,attempted:0};
- for(const [name,prune] of [['revoked',revoked],['expired',expired]]){
+async function runCycle(pool,{batchSize,signal,expired=pruneExpiredSnapshots,revoked=pruneRevokedSnapshots,aiJobs=pruneExpiredAiJobs}){
+ const report={expired:0,revoked:0,aiJobs:0,busy:0,failed:0,attempted:0};
+ for(const [name,prune] of [['revoked',revoked],['expired',expired],['aiJobs',aiJobs]]){
   if(signal?.aborted)break;
   report.attempted++;
   try{
@@ -43,7 +46,7 @@ async function runWorker(pool,{batchSize,intervalMs,signal,once=false,log=()=>{}
  while(!signal?.aborted){
   const r=await cycle(pool,{batchSize,signal});
   log(Object.freeze({event:'snapshot_maintenance_cycle',...r}));
-  if(once)return r.failed||r.busy||r.attempted!==2?1:0;
+  if(once)return r.failed||r.busy||r.attempted!==3?1:0;
   if(signal?.aborted)break;
   failures=r.failed?Math.min(failures+1,7):0;
   const delay=failures?Math.min(intervalMs,5000*2**(failures-1),300000):r.busy?Math.min(intervalMs,10000):intervalMs;
