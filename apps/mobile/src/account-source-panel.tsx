@@ -1,0 +1,96 @@
+import {useEffect,useRef,useState} from 'react';
+import {Alert,AppState,Pressable,StyleSheet,Text,View} from 'react-native';
+import {randomUUID} from 'expo-crypto';
+import {AuthClientError} from './auth-client';
+import type {SessionView,SourceTask,SourceOperation,SourceVersion,SourceArticle,createSessionManager} from './auth-client';
+import {sameAccountSession} from './account-view';
+const labels={AWAITING_POLICY:'等待授權',POLICY_REVIEW:'權限審查中',FETCH_LEASE:'擷取文章中',RETRY_WAIT:'等待重新擷取',VALIDATED:'傳輸驗證完成（未保存）',CAPTURED:'文章保存完成',POLICY_DENIED:'權限不足',FAILED:'擷取失敗',CANCELLED:'任務取消'};
+const activeStatuses=['AWAITING_POLICY','POLICY_REVIEW','FETCH_LEASE','RETRY_WAIT'];
+type Props={bookmarkId:string;session:SessionView;manager:ReturnType<typeof createSessionManager>;busy:boolean;run:(work:()=>Promise<void>,onError?:(e:unknown)=>void)=>Promise<void>;onRecovery:()=>void;onClose:()=>void};
+export default function AccountSourcePanel({bookmarkId,session,manager,busy,run,onRecovery,onClose}:Props){
+ const [versions,setVersions]=useState<readonly SourceVersion[]>([]),[cursor,setCursor]=useState<string|null>(null),[loaded,setLoaded]=useState(false);
+ const [article,setArticle]=useState<SourceArticle|null>(null),[task,setTask]=useState<SourceTask|null>(null),[notice,setNotice]=useState('');
+ const mounted=useRef(false),epoch=useRef(0),expiry=useRef<ReturnType<typeof setTimeout>|null>(null);
+ const pending=useRef<{requestId:string;operation:SourceOperation}|null>(null);
+ const live=(ticket:number)=>mounted.current&&epoch.current===ticket&&AppState.currentState==='active'&&sameAccountSession(session,manager.snapshot());
+ function clearArticle(){if(expiry.current!==null)clearTimeout(expiry.current);expiry.current=null;setArticle(null);}
+ useEffect(()=>{
+  mounted.current=true;
+  const sub=AppState.addEventListener('change',state=>{
+   if(state!=='active'){epoch.current++;clearArticle();setVersions([]);setCursor(null);setLoaded(false);setTask(null);pending.current=null;setNotice('已離開前景，請重新載入。');}
+  });
+  return()=>{mounted.current=false;epoch.current++;if(expiry.current!==null)clearTimeout(expiry.current);sub.remove();pending.current=null;};
+ },[bookmarkId,session.sessionId,session.userId]);
+ function failure(e:unknown,ticket:number){
+  if(!mounted.current||ticket!==epoch.current)return;
+  clearArticle();
+  if(!sameAccountSession(session,manager.snapshot())){onRecovery();return;}
+  if(e instanceof AuthClientError&&e.kind==='not_found'){setVersions([]);setCursor(null);setLoaded(false);setNotice('文章或任務不存在、已過期、權限已變更，或服務尚未啟用。');}
+  else if(e instanceof AuthClientError&&e.kind==='invalid')setNotice('請重新確認登入狀態，再開啟文章面板；舊任務不會自動重送。');
+  else setNotice('目前無法確認操作結果，請手動重試。');
+ }
+ function perform(work:(ticket:number)=>Promise<void>){
+  const ticket=epoch.current;
+  if(!live(ticket))return;
+  void run(async()=>{try{await work(ticket);}catch(e){failure(e,ticket);}});
+ }
+ async function load(ticket:number,after:string|null){
+  clearArticle();setNotice('');
+  const page=await manager.listSourceSnapshots(session,bookmarkId,after);
+  if(!live(ticket))return;
+  const previous=after===null?[]:versions,seen=new Set(previous.map(v=>v.snapshotId));
+  if(page.data.some(v=>seen.has(v.snapshotId))){setVersions([]);setCursor(null);setLoaded(false);setNotice('版本清單已變更，請重新載入。');return;}
+  setVersions([...previous,...page.data]);setCursor(page.nextCursor);setLoaded(true);
+ }
+ const read=(version:SourceVersion)=>perform(async ticket=>{
+  clearArticle();setNotice('');
+  const data=await manager.readSourceSnapshot(session,bookmarkId,version.snapshotId);
+  if(!live(ticket))return;
+  const remaining=Date.parse(data.retentionUntil)-Date.now();
+  if(remaining<=0){setNotice('文章已過期。');return;}
+  setArticle(data);expiry.current=setTimeout(()=>{if(live(ticket)){clearArticle();setNotice('閱讀權限需重新確認，請再次開啟文章。');}},Math.min(remaining,60000));
+ });
+ const submit=(operation:SourceOperation)=>{
+  const ticket=epoch.current;
+  if(busy||!live(ticket)||task&&activeStatuses.includes(task.status)&&Date.parse(task.expiresAt)>Date.now())return;
+  Alert.alert(operation==='INITIAL_CAPTURE'?'擷取文章':'重新擷取','提交任務不代表已取得讀取或保存權限。',[{text:'取消',style:'cancel'},{text:'確認',onPress:()=>{
+   if(!live(ticket))return;
+   perform(async current=>{
+    clearArticle();
+    if(!pending.current||pending.current.operation!==operation)pending.current={requestId:randomUUID(),operation};
+    const receipt=await manager.createSourceTask(session,bookmarkId,pending.current.requestId,operation);
+    if(!live(current))return;
+    pending.current=null;setTask(receipt);setNotice('已提交任務，等待授權及擷取服務處理。');
+   });
+  }}]);
+ };
+ const status=()=>perform(async ticket=>{
+  if(!task)return;
+  clearArticle();
+  if(Date.parse(task.expiresAt)<=Date.now()){setTask(null);setNotice('任務已過期，可重新確認版本。');return;}
+  const updated=await manager.getSourceTask(session,bookmarkId,task);
+  if(!live(ticket))return;
+  setTask(updated);
+  if(updated.status==='CAPTURED')await load(ticket,null);
+ });
+ function button(label:string,action:()=>void,disabled=false){
+  const off=busy||disabled;
+  return <Pressable accessibilityRole="button" accessibilityState={{disabled:off}} disabled={off} style={[styles.button,off&&styles.disabled]} onPress={action}><Text style={styles.buttonText}>{label}</Text></Pressable>;
+ }
+ const waiting=!!task&&activeStatuses.includes(task.status)&&Date.parse(task.expiresAt)>Date.now();
+ return <View style={styles.panel}>
+  <Text style={styles.title}>文章與版本</Text>
+  <Text style={styles.caption}>私人文章 · 僅顯示有保存權限的內容。尚未同步的收藏需先上傳。</Text>
+  {button('擷取文章',()=>submit('INITIAL_CAPTURE'),waiting)}
+  {button('重新擷取',()=>submit('REFRESH_SOURCE'),waiting)}
+  {!!task&&<View style={styles.version}><Text style={styles.label}>任務：{labels[task.status]}</Text><Text style={styles.caption}>期限：{new Date(task.expiresAt).toLocaleString('zh-TW')}</Text>{task.attemptCount!==undefined&&<Text>嘗試次數：{task.attemptCount} / 3</Text>}{button('查詢擷取進度',status)}</View>}
+  {button('重新載入文章版本',()=>perform(ticket=>load(ticket,null)))}
+  {loaded&&!versions.length&&<Text style={styles.caption}>目前沒有可讀取的文章版本。</Text>}
+  {versions.map(v=><View key={v.snapshotId} style={styles.version}><Text style={styles.label}>{new Date(v.capturedAt).toLocaleString('zh-TW')}</Text><Text style={styles.caption}>保存期限：{new Date(v.retentionUntil).toLocaleString('zh-TW')} · {v.coverage==='PARTIAL'?'部分正文':'僅摘要資料'}</Text>{button('閱讀此版本',()=>read(v))}</View>)}
+  {cursor!==null&&button('載入更多文章版本',()=>perform(ticket=>load(ticket,cursor)))}
+  {article&&<View style={styles.version}><Text style={styles.title}>{article.metadata.title||'文章正文'}</Text>{!!article.metadata.author&&<Text>{article.metadata.author}</Text>}{!!article.metadata.description&&<Text>{article.metadata.description}</Text>}<Text style={styles.caption}>來源內容未經信任驗證 · {article.truncated?'內容已截短':'僅呈現已保存內容'}</Text><Text style={styles.body}>{article.articleText||'此版本沒有正文。'}</Text>{button('關閉正文',clearArticle)}</View>}
+  {!!notice&&<Text accessibilityLiveRegion="polite" style={styles.caption}>{notice}</Text>}
+  {button('關閉文章與版本',onClose)}
+ </View>;
+}
+const styles=StyleSheet.create({panel:{gap:10,padding:12,borderWidth:1,borderColor:'#cbd5e1',borderRadius:12},title:{fontSize:20,fontWeight:'700',color:'#0f172a'},caption:{fontSize:13,color:'#475569'},label:{fontWeight:'600',color:'#334155'},version:{padding:12,gap:8,backgroundColor:'white',borderRadius:10},button:{padding:12,borderRadius:10,backgroundColor:'#e2e8f0',alignItems:'center'},disabled:{opacity:0.45},buttonText:{color:'#0f172a',fontWeight:'600'},body:{fontSize:16,lineHeight:26,color:'#0f172a'}});

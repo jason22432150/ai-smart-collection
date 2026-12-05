@@ -642,3 +642,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04d Web 文章閱讀
 
 [私人 Web BFF、擷取任務及文章版本面板](docs/architecture/source-04d-web-reader.md)：Cookie/CSRF、純文字正文、手動進度查詢；正式擷取服務尚未啟用。
+
+## SOURCE-04e Android 文章閱讀
+
+[已同步收藏、私人文章版本與原生閱讀面板](docs/architecture/source-04e-android-reader.md)：僅 Android 私人模式、純文字閱讀、手動擷取及進度查詢；正文不保存於手機資料庫。

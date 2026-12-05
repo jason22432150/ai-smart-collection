@@ -11,7 +11,7 @@ export type AccountUploadResult=Readonly<{ok:true;remoteId:string}|{ok:false;err
 export type RemoteBookmark=Readonly<{id:string;originalUrl:string;canonicalUrl:string;createdAt:string}>;
 export type AccountDownloadResult=Readonly<{ok:true;rows:readonly RemoteBookmark[];nextCursor:string|null}|{ok:false;error:'NETWORK'|'UNAUTHORIZED'|'UNAVAILABLE'}>;
 export interface CredentialStore {read():Promise<string|null>;write(value:string):Promise<void>;clear():Promise<void>}
-type ErrorKind='pending'|'invalid'|'unavailable'|'storage'|'configuration'|'signed_out'|'session_exists';
+type ErrorKind='not_found'|'pending'|'invalid'|'unavailable'|'storage'|'configuration'|'signed_out'|'session_exists';
 export class AuthClientError extends Error {
  readonly kind:ErrorKind;
  constructor(kind:ErrorKind){super(kind);this.name='AuthClientError';this.kind=kind;}
@@ -41,6 +41,37 @@ function devicePage(value:unknown,p:TokenPair,after:string|null,limit:number):De
  }
  if(v.nextCursor!==null&&(items.length!==limit||v.nextCursor!==items[items.length-1]?.familyId))return fail('unavailable');
  return Object.freeze({items:Object.freeze(items),nextCursor:v.nextCursor as string|null});
+}
+export type SourceOperation='INITIAL_CAPTURE'|'REFRESH_SOURCE';
+export type SourceStatus='AWAITING_POLICY'|'POLICY_REVIEW'|'FETCH_LEASE'|'POLICY_DENIED'|'CANCELLED'|'RETRY_WAIT'|'VALIDATED'|'FAILED'|'CAPTURED';
+export type SourceTask=Readonly<{jobId:string;status:SourceStatus;expiresAt:string;operation:SourceOperation;attemptCount?:number}>;
+export type SourceVersion=Readonly<{snapshotId:string;captureMethod:string;parserVersion:number;capturedAt:string;retentionUntil:string;coverage:'PARTIAL'|'NONE';contentTrust:'UNTRUSTED_SOURCE';truncated:boolean}>;
+export type SourcePage=Readonly<{data:readonly SourceVersion[];nextCursor:string|null}>;
+export type SourceArticle=SourceVersion&Readonly<{bookmarkId:string;metadata:Readonly<{title:string|null;description:string|null;author:string|null;publishedAt:string|null}>;articleText:string|null}>;
+const SOURCE_STATUSES:readonly string[]=['AWAITING_POLICY','POLICY_REVIEW','FETCH_LEASE','POLICY_DENIED','CANCELLED','RETRY_WAIT','VALIDATED','FAILED','CAPTURED'];
+const sourceId=(v:unknown):string=>uuid(v)&&v===v.toLowerCase()?v:fail('configuration');
+function sourcePrivacy(v:Record<string,unknown>){
+ if(v.accessScope!=='PRIVATE'||v.sharingAuthorized!==false||v.aiProcessingAuthorized!==false)return fail('unavailable');
+}
+function sourceVersion(raw:unknown):SourceVersion{
+ const v=object(raw);
+ if(!uuid(v.snapshotId)||v.snapshotId!==v.snapshotId.toLowerCase()||typeof v.captureMethod!=='string'||!['HTML_ARTICLE','HTML_MAIN','PLAIN_TEXT','METADATA_ONLY'].includes(v.captureMethod)||typeof v.parserVersion!=='number'||!Number.isSafeInteger(v.parserVersion)||v.parserVersion<1||!date(v.capturedAt)||!date(v.retentionUntil)||Date.parse(v.retentionUntil)<=Date.now()||Date.parse(v.capturedAt)>=Date.parse(v.retentionUntil)||(v.coverage!=='PARTIAL'&&v.coverage!=='NONE')||v.contentTrust!=='UNTRUSTED_SOURCE'||typeof v.truncated!=='boolean')return fail('unavailable');
+ return Object.freeze({snapshotId:v.snapshotId,captureMethod:v.captureMethod,parserVersion:v.parserVersion,capturedAt:v.capturedAt,retentionUntil:v.retentionUntil,coverage:v.coverage,contentTrust:v.contentTrust,truncated:v.truncated});
+}
+function sourceText(v:unknown,max:number):string|null{
+ if(v===null)return null;
+ if(typeof v!=='string'||!v||[...v].length>max||v.includes('\0'))return fail('unavailable');
+ return v;
+}
+function sourceTask(raw:unknown,operation:SourceOperation,expected?:{bookmarkId:string;jobId:string}):SourceTask{
+ const v=object(raw);
+ if(!uuid(v.jobId)||v.jobId!==v.jobId.toLowerCase()||typeof v.status!=='string'||!SOURCE_STATUSES.includes(v.status)||!date(v.expiresAt)||v.networkEnabled!==false)return fail('unavailable');
+ if(expected){
+  if(v.jobId!==expected.jobId||v.bookmarkId!==expected.bookmarkId||v.operation!==operation||typeof v.attemptCount!=='number'||!Number.isInteger(v.attemptCount)||v.attemptCount<0||v.attemptCount>3)return fail('unavailable');
+  return Object.freeze({jobId:v.jobId,status:v.status as SourceStatus,expiresAt:v.expiresAt,operation,attemptCount:v.attemptCount});
+ }
+ if(typeof v.created!=='boolean')return fail('unavailable');
+ return Object.freeze({jobId:v.jobId,status:v.status as SourceStatus,expiresAt:v.expiresAt,operation});
 }
 export function authOrigin(value:string,allowLoopback=false):string {
  let u:URL;
@@ -82,8 +113,51 @@ export function createAuthClient(baseUrl:string,{http=fetch,allowLoopback=false,
   }catch(e){if(e instanceof AuthClientError)throw e;return fail('unavailable');}
   finally{clearTimeout(timer);}
  }
+ async function sourceCall(path:string,p:TokenPair,body?:object,max=65536):Promise<Record<string,unknown>>{
+  if(!origin.startsWith('https://'))return fail('configuration');
+  const url=origin+'/api/v1/'+path,controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeoutMs);
+  try{
+   const res=await http(url,{method:body===undefined?'GET':'POST',headers:{Accept:'application/json',Authorization:'Bearer '+p.accessToken,...(body===undefined?{}:{'Content-Type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)}),credentials:'omit',redirect:'error',cache:'no-store',signal:controller.signal});
+   if(res.redirected||(res.url&&res.url!==url))return fail('unavailable');
+   if(res.status===401)return fail('signed_out');
+   if(res.status===404)return fail('not_found');
+   if(res.status!== (body===undefined?200:202))return fail('unavailable');
+   if(!/^application\/json(?:\s*;|$)/i.test(res.headers.get('content-type')??''))return fail('unavailable');
+   const length=res.headers.get('content-length');
+   if(length!==null&&(!/^\d+$/.test(length)||Number(length)>max))return fail('unavailable');
+   // RN fetch may buffer the response internally. Bound parsing, not native allocation.
+   const raw=await res.text();if(raw.length>max)return fail('unavailable');
+   return object(JSON.parse(raw));
+  }catch(e){if(e instanceof AuthClientError)throw e;return fail('unavailable');}
+  finally{clearTimeout(timer);}
+ }
  async function accepted(path:string,body:object){const v=object(await call(path,body));if(v.accepted!==true)return fail('unavailable');}
  return Object.freeze({origin,
+  createSourceTask:async(p:TokenPair,bookmarkId:string,requestId:string,operation:SourceOperation)=>{
+   sourceId(bookmarkId);sourceId(requestId);
+   if(operation!=='INITIAL_CAPTURE'&&operation!=='REFRESH_SOURCE')return fail('configuration');
+   return sourceTask(await sourceCall('source/tasks',p,{bookmarkId,requestId,operation,consent:operation==='INITIAL_CAPTURE'?'INITIAL_CAPTURE_PERMISSION':'EXPLICIT_REFRESH_PERMISSION'}),operation);
+  },
+  getSourceTask:async(p:TokenPair,bookmarkId:string,task:SourceTask)=>{
+   sourceId(bookmarkId);sourceId(task.jobId);
+   return sourceTask(await sourceCall('source/task?bookmarkId='+bookmarkId+'&jobId='+task.jobId,p),task.operation,{bookmarkId,jobId:task.jobId});
+  },
+  listSourceSnapshots:async(p:TokenPair,bookmarkId:string,after:string|null):Promise<SourcePage>=>{
+   sourceId(bookmarkId);if(after!==null)sourceId(after);
+   const v=await sourceCall('source/snapshots?bookmarkId='+bookmarkId+'&limit=20'+(after?'&after='+after:''),p);
+   sourcePrivacy(v);
+   if(v.bookmarkId!==bookmarkId||!Array.isArray(v.data)||v.data.length>20)return fail('unavailable');
+   const data=v.data.map(sourceVersion),ids=new Set(data.map(r=>r.snapshotId));
+   if(ids.size!==data.length||(after!==null&&ids.has(after))||(v.nextCursor!==null&&(!uuid(v.nextCursor)||data.length!==20||v.nextCursor!==data.at(-1)?.snapshotId)))return fail('unavailable');
+   return Object.freeze({data:Object.freeze(data),nextCursor:v.nextCursor as string|null});
+  },
+  readSourceSnapshot:async(p:TokenPair,bookmarkId:string,snapshotId:string):Promise<SourceArticle>=>{
+   sourceId(bookmarkId);sourceId(snapshotId);
+   const v=await sourceCall('source/snapshot?bookmarkId='+bookmarkId+'&snapshotId='+snapshotId,p,undefined,524288);
+   sourcePrivacy(v);const base=sourceVersion(v),m=object(v.metadata),articleText=sourceText(v.articleText,64000);
+   if(v.bookmarkId!==bookmarkId||base.snapshotId!==snapshotId||(base.coverage==='PARTIAL'&&(articleText===null||base.captureMethod==='METADATA_ONLY'))||(base.coverage==='NONE'&&(articleText!==null||base.captureMethod!=='METADATA_ONLY'||base.truncated)))return fail('unavailable');
+   return Object.freeze({...base,bookmarkId,metadata:Object.freeze({title:sourceText(m.title,512),description:sourceText(m.description,2048),author:sourceText(m.author,256),publishedAt:sourceText(m.publishedAt,64)}),articleText});
+  },
   googleBegin:async(clientBinding:string)=>{if(!opaque32(clientBinding))return fail('configuration');return googleAttempt(await call('auth/google/begin',{clientBinding}),origin);},
   googleComplete:async(state:string,clientBinding:string,invitationToken?:string)=>{if(!opaque32(state)||!opaque32(clientBinding)||(invitationToken!==undefined&&!opaque32(invitationToken)))return fail('configuration');return pair(await call('auth/google/complete',{state,clientBinding,...(invitationToken===undefined?{}:{invitationToken})},undefined,true));},
   googleLinkReauth:async(p:TokenPair,password:string)=>{
@@ -270,7 +344,23 @@ export function createSessionManager(client:AuthClient,store:CredentialStore,now
   if(!client.origin.startsWith('https://')||current.userId==='00000000-0000-4000-8000-000000000001')return fail('configuration');
   return view;
  }
+ // Source jobs belong to an exact session: do not rotate or replay automatically.
+ async function sourceForSession<T>(expected:AccountSessionKey,work:(p:TokenPair)=>Promise<T>):Promise<T>{
+  return serial(async()=>{
+   await accountActor(expected);
+   const p=current;if(!p||Date.parse(p.accessExpiresAt)<=now()+30000)return fail('invalid');
+   try{
+    const data=await work(p);
+    if(current!==p||Date.parse(p.accessExpiresAt)<=now()||Date.parse(p.expiresAt)<=now())return fail('invalid');
+    return data;
+   }catch(e){if(e instanceof AuthClientError&&e.kind==='signed_out')await clear();throw e;}
+  });
+ }
  return Object.freeze({
+  createSourceTask:(expected:AccountSessionKey,bookmarkId:string,requestId:string,operation:SourceOperation)=>sourceForSession(expected,p=>client.createSourceTask(p,bookmarkId,requestId,operation)),
+  getSourceTask:(expected:AccountSessionKey,bookmarkId:string,task:SourceTask)=>sourceForSession(expected,p=>client.getSourceTask(p,bookmarkId,task)),
+  listSourceSnapshots:(expected:AccountSessionKey,bookmarkId:string,after:string|null=null)=>sourceForSession(expected,p=>client.listSourceSnapshots(p,bookmarkId,after)),
+  readSourceSnapshot:(expected:AccountSessionKey,bookmarkId:string,snapshotId:string)=>sourceForSession(expected,p=>client.readSourceSnapshot(p,bookmarkId,snapshotId)),
   /** Local work is scoped to a previously confirmed session, including offline.
    * Never expose its result after a session switch. No network refresh here. */
   accountLocal:<T>(expected:AccountSessionKey,work:(origin:string,session:SessionView)=>Promise<T>)=>serial(async()=>{

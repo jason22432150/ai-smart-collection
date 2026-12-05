@@ -1,9 +1,11 @@
 import {useCallback,useRef,useState} from 'react';
 import {useFocusEffect} from 'expo-router';
-import {Linking,Pressable,StyleSheet,Text,TextInput,View} from 'react-native';
+import {Linking,Platform,Pressable,StyleSheet,Text,TextInput,View} from 'react-native';
 import type {SessionView,createSessionManager} from './auth-client';
 import type {AccountBookmark} from './account-store';
 import type {createNativeAccountCollection} from './account-collection';
+import AccountSourcePanel from './account-source-panel';
+import {nativeAuthConfig} from './auth-preview';
 import {normalizeSharedUrl} from './share-utils';
 import {bookmarkStatus,createCollectionReadGate,currentDownloadContinuation,downloadMessage,sameAccountSession} from './account-view';
 import type {DownloadContinuation} from './account-sync';
@@ -23,12 +25,14 @@ export default function AccountCollectionPanel({session,manager,collection,busy,
  const [url,setUrl]=useState(''),[items,setItems]=useState<AccountBookmark[]>([]);
  const [loading,setLoading]=useState(true),[loaded,setLoaded]=useState(false);
  const [limit,setLimit]=useState(20);
+ const [sourceId,setSourceId]=useState<string|null>(null);
+ const sourceEnabled=Platform.OS==='android'&&nativeAuthConfig.kind==='private';
  const [transfer,setTransfer]=useState<'upload'|'download'|null>(null);
  const gate=useRef(createCollectionReadGate()).current;
  const mounted=useRef(false);
  const active=()=>mounted.current&&sameAccountSession(session,manager.snapshot());
  async function reload(){
-  const ticket=gate.begin();setLoading(true);setLoaded(false);setItems([]);
+  const ticket=gate.begin();setSourceId(null);setLoading(true);setLoaded(false);setItems([]);
   try{
    const rows=await collection.list(session);
    if(mounted.current&&gate.accepts(ticket,session,manager.snapshot())){setItems(rows);setLoaded(true);}
@@ -39,12 +43,12 @@ export default function AccountCollectionPanel({session,manager,collection,busy,
   }finally{if(mounted.current&&gate.accepts(ticket,session,manager.snapshot()))setLoading(false);}
  }
  useFocusEffect(useCallback(()=>{
-  mounted.current=true;setTransfer(null);setUrl('');setItems([]);setLoaded(false);void reload();
+  mounted.current=true;setSourceId(null);setTransfer(null);setUrl('');setItems([]);setLoaded(false);void reload();
   return()=>{mounted.current=false;gate.cancel();};
  },[session.userId,session.sessionId,manager,collection]));
  function failed(){
   if(!mounted.current)return;
-  if(!active()){gate.cancel();setItems([]);setUrl('');onRecovery();}
+  if(!active()){gate.cancel();setSourceId(null);setItems([]);setUrl('');onRecovery();}
  }
  const save=()=>void run(async()=>{
   if(!active()){failed();return;}
@@ -121,6 +125,9 @@ export default function AccountCollectionPanel({session,manager,collection,busy,
    <Text numberOfLines={3} style={styles.link}>{item.originalUrl}</Text>
    <Text style={styles.caption}>{bookmarkStatus(item)}</Text>
    {button('開啟原始網址',()=>open(item),false,true)}
+   {sourceEnabled&&item.state==='SYNCED'&&item.remoteId!==null&&button('文章與版本',()=>setSourceId(item.remoteId),false,true)}
+   {sourceEnabled&&item.state==='QUEUED'&&<Text style={styles.caption}>上傳後即可查詢文章版本。</Text>}
+   {sourceEnabled&&item.remoteId!==null&&sourceId===item.remoteId&&<AccountSourcePanel key={item.remoteId+':'+session.sessionId} bookmarkId={item.remoteId} session={session} manager={manager} busy={busy} run={run} onRecovery={onRecovery} onClose={()=>setSourceId(null)}/>}
   </View>)}
   {loaded&&!loading&&items.length>limit&&button('顯示更多收藏',()=>setLimit(v=>v+20),false,true)}
  </View>;
