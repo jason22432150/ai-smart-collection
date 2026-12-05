@@ -519,10 +519,34 @@ SQL
 "${compose[@]}" exec -T -e CI_AI_DB_PASSWORD -e CI_AI_OWNER -e CI_AI_BOOKMARK -e CI_AI_SESSION api node - < tests/source-ai-grants.integration.cjs
 "${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection < apps/api/db/037_source_ai_grants.sql
 test "$("${compose[@]}" exec -T postgres psql -X -Atq -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection -c "SELECT count(*) FROM public.source_ai_grants WHERE completed_at IS NOT NULL")" = 1
+# SOURCE-04g: restricted operator issues persistent analysis grants.
+export CI_AI_OPERATOR_PASSWORD="$(openssl rand -hex 32)"
+"${compose[@]}" exec -T -e CI_AI_OPERATOR_PASSWORD postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection <<'SQL'
+\getenv operator_password CI_AI_OPERATOR_PASSWORD
+SET password_encryption='scram-sha-256';
+ALTER ROLE source_ai_operator LOGIN PASSWORD :'operator_password';
+SQL
+ai_fixture=( "${compose[@]}" exec -T -e CI_AI_DB_PASSWORD -e CI_AI_OPERATOR_PASSWORD -e CI_AI_OWNER -e CI_AI_BOOKMARK -e CI_AI_SESSION api node - )
+"${ai_fixture[@]}" < tests/source-ai-results.integration.cjs
+test "$("${compose[@]}" exec -T postgres psql -X -Atq -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection -c 'SELECT count(*) FROM public.source_ai_results')" = 2
+ai_path="$url/api/v1/source/analyses?bookmarkId=$source_bookmark&snapshotId=e7100000-0000-4000-8000-000000000011"
+test "$("${api[@]}" -o /dev/null -w '%{http_code}' "$ai_path")" = 401
+test "$("${api[@]}" -o "$d/ai-results.json" -D "$d/ai-result-headers" -w '%{http_code}' -H @"$d/auth-header" "$ai_path")" = 200
+grep -qi '^cache-control: no-store' "$d/ai-result-headers"
+node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.data.length!==2||v.data[0].result.summary!=="第二版摘要"||v.data[1].result.summary!=="第一版摘要"||v.accessScope!=="PRIVATE"||v.sharingAuthorized!==false||v.data.some(r=>r.analysisTrust!=="UNVERIFIED_AI_OUTPUT"||"grantId" in r||"ownerId" in r))process.exit(1)' "$d/ai-results.json"
+test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/source-other-header" "$ai_path")" = 404
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection < apps/api/db/038_source_ai_results.sql
+"${compose[@]}" exec -T -e CI_AI_DB_PASSWORD -e CI_AI_OPERATOR_PASSWORD -e CI_AI_OWNER -e CI_AI_BOOKMARK -e CI_AI_SESSION -e CI_AI_RESULT_REVOKE=1 api node - < tests/source-ai-results.integration.cjs
+test "$("${api[@]}" -o "$d/ai-after-revoke.json" -w '%{http_code}' -H @"$d/auth-header" "$ai_path")" = 200
+node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.data.length!==1||v.data[0].result.summary!=="第二版摘要")process.exit(1)' "$d/ai-after-revoke.json"
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection -c 'ALTER ROLE source_ai_operator NOLOGIN PASSWORD NULL'
+unset CI_AI_OPERATOR_PASSWORD
+
 "${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -v owner="$source_owner" -U smart_collection -d smart_collection <<'SQL'
 UPDATE public.source_storage_rights SET revoked_at=clock_timestamp() WHERE owner_id=:'owner'::uuid AND rights_reference='ci:web-source';
 SQL
 test "$("${web_source[@]}" -o /dev/null -w '%{http_code}' --data-binary "$web_detail_body" "$weburl/api/web/source/snapshot")" = 404
+test "$("${api[@]}" -o /dev/null -w '%{http_code}' -H @"$d/auth-header" "$ai_path")" = 404
 "${compose[@]}" exec -T -e CI_AI_DB_PASSWORD -e CI_AI_OWNER -e CI_AI_BOOKMARK -e CI_AI_SESSION -e CI_AI_REVOKED=1 api node - < tests/source-ai-grants.integration.cjs
 "${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection -c 'ALTER ROLE source_ai_worker NOLOGIN PASSWORD NULL'
 unset CI_AI_DB_PASSWORD CI_AI_OWNER CI_AI_BOOKMARK CI_AI_SESSION
@@ -530,6 +554,8 @@ unset CI_AI_DB_PASSWORD CI_AI_OWNER CI_AI_BOOKMARK CI_AI_SESSION
 DELETE FROM public.source_capture_jobs WHERE bookmark_id=:'bookmark'::uuid;
 DELETE FROM public.content_snapshots WHERE bookmark_id=:'bookmark'::uuid;
 SQL
+test "$("${compose[@]}" exec -T postgres psql -X -Atq -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection -c 'SELECT count(*) FROM public.source_ai_results')" = 0
+echo 'SOURCE-04g PASS: durable AI result ACL, native HTTPS read, revocation and cascade cleanup.'
 echo 'SOURCE-04d PASS: real Web BFF source tasks, CSRF, version read and revocation.'
 test "$("${web[@]}" "${browser[@]}" -b "$d/web-cookie" -H @"$d/web-csrf" -o /dev/null -w '%{http_code}' -d '{}' "$weburl/api/web/logout")" = 200
 test "$("${web[@]}" -b "$d/web-cookie" -H 'X-Smart-Collection-Web: 1' -o /dev/null -w '%{http_code}' "$weburl/api/web/session")" = 401

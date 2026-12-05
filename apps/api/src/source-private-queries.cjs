@@ -6,10 +6,10 @@ const unavailable=()=>{throw Error('source_query_unavailable');};
 function createSourceQueries({pool,accessTokens}={}){
  if(typeof pool?.connect!=='function'||typeof accessTokens?.verifyDetailed!=='function')throw TypeError('invalid_source_queries_configuration');
  async function query(input,mode){
-  const fields=mode==='task'?['accessToken','bookmarkId','jobId']:mode==='read'?['accessToken','bookmarkId','snapshotId']:['accessToken','bookmarkId','after','limit'];
+  const fields=mode==='task'?['accessToken','bookmarkId','jobId']:['read','analysis'].includes(mode)?['accessToken','bookmarkId','snapshotId']:['accessToken','bookmarkId','after','limit'];
   if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).length!==fields.length||!fields.every(k=>Object.hasOwn(input,k))||
    typeof input.accessToken!=='string'||!input.accessToken||input.accessToken.length>4096||!id(input.bookmarkId)||
-   (mode==='task'&&!id(input.jobId))||(mode==='read'&&!id(input.snapshotId))||
+   (mode==='task'&&!id(input.jobId))||(['read','analysis'].includes(mode)&&!id(input.snapshotId))||
    (mode==='list'&&((input.after!==null&&!id(input.after))||!Number.isInteger(input.limit)||input.limit<1||input.limit>50)))missing();
   let actor;
   try{actor=await accessTokens.verifyDetailed(input.accessToken);}catch(e){if(e?.name==='InvalidAccessTokenError')missing();unavailable();}
@@ -22,6 +22,7 @@ function createSourceQueries({pool,accessTokens}={}){
    await client.query("SET LOCAL statement_timeout='5s'");
    const args=[actor.userId,actor.sessionId,input.bookmarkId];
    const r=mode==='task'?await client.query('SELECT public.get_source_task($1,$2,$3,$4,$5) AS result',[...args,input.jobId,until]):
+    mode==='analysis'?await client.query('SELECT public.query_source_ai_results($1,$2,$3,$4,$5) AS result',[...args,input.snapshotId,until]):
     await client.query('SELECT public.query_source_snapshots($1,$2,$3,$4,$5,$6,$7) AS result',[...args,until,mode==='read'?input.snapshotId:null,mode==='list'?input.after:null,mode==='list'?input.limit:1]);
    if(r.rowCount!==1)unavailable();
    const value=r.rows[0]?.result;
@@ -38,6 +39,6 @@ function createSourceQueries({pool,accessTokens}={}){
    unavailable();
   }finally{client?.release();}
  }
- return Object.freeze({task:input=>query(input,'task'),list:input=>query(input,'list'),read:input=>query(input,'read')});
+ return Object.freeze({task:input=>query(input,'task'),list:input=>query(input,'list'),read:input=>query(input,'read'),analysis:input=>query(input,'analysis')});
 }
 module.exports={createSourceQueries};
