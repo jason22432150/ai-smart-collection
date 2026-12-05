@@ -270,6 +270,7 @@ export function createWebAuthService({publicOrigin,apiOrigin,http=fetch,now=Date
   createSourceTask:(headers,body)=>safe(()=>collection(headers,body,['bookmarkId','requestId','operation','consent'],pair=>upstream.createSourceTask(pair,body))),
   getSourceTask:(headers,body)=>safe(()=>collection(headers,body,['bookmarkId','jobId'],pair=>upstream.getSourceTask(pair,body))),
   listSourceSnapshots:(headers,body)=>safe(()=>collection(headers,body,['bookmarkId','after'],pair=>upstream.listSourceSnapshots(pair,body))),
+  listSourceAnalyses:(headers,body)=>safe(()=>collection(headers,body,['bookmarkId','snapshotId'],pair=>upstream.listSourceAnalyses(pair,body))),
   readSourceSnapshot:(headers,body)=>safe(()=>collection(headers,body,['bookmarkId','snapshotId'],pair=>upstream.readSourceSnapshot(pair,body))),
   listBookmarks:(headers,body)=>safe(()=>collection(headers,body,['after'],pair=>upstream.listBookmarks(pair,body.after===undefined?null:body.after))),
   createBookmark:(headers,body)=>safe(()=>collection(headers,body,['url','intent','clientRequestId'],pair=>upstream.createBookmark(pair,body))),
