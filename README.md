@@ -698,3 +698,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04r-001 GPU Docker 部署設定
 
 [明確啟用的 GPU Compose Overlay](docs/architecture/source-04r-gpu-compose-overlay.md)：唯讀憑證掛載與獨立通訊網路；正式防火牆、GPU Proxy 及真機驗收尚未完成。
+
+## SOURCE-04s-001 GPU Reverse Proxy
+
+[雙向 TLS 反向代理核心](docs/architecture/source-04s-gpu-reverse-proxy.md)：限制固定模型 API 與客戶端憑證；尚未安裝正式服務。
