@@ -505,9 +505,9 @@ export CI_AI_SESSION="$("${compose[@]}" exec -T postgres psql -X -Atq -v ON_ERRO
 BEGIN;
 SET LOCAL password_encryption='scram-sha-256';
 ALTER ROLE source_ai_worker LOGIN PASSWORD :'ai_password';
-INSERT INTO public.source_ai_grants(id,owner_id,session_id,bookmark_id,snapshot_id,provider_key,model_key,evidence_reference,consent,valid_until,revoked_at)
+INSERT INTO public.source_ai_grants(id,owner_id,session_id,bookmark_id,snapshot_id,provider_key,model_key,evidence_reference,consent,issued_at,valid_until,revoked_at)
 SELECT v.id::uuid,j.owner_id,j.session_id,j.bookmark_id,'e7100000-0000-4000-8000-000000000011',
- 'local-openai','ci-fixture','ci:ai-grant','EXPLICIT_AI_ANALYSIS_PERMISSION',clock_timestamp()+interval '3 minutes',
+ 'local-openai','ci-fixture','ci:ai-grant','EXPLICIT_AI_ANALYSIS_PERMISSION',clock_timestamp()-interval '1 second',clock_timestamp()+interval '3 minutes',
  CASE WHEN v.revoked THEN clock_timestamp() END
 FROM public.source_capture_jobs j CROSS JOIN (VALUES
  ('e7200000-0000-4000-8000-000000000001',false),
