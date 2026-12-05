@@ -9,6 +9,9 @@ const devices=ref([]),deviceCursor=ref(null),devicesLoaded=ref(false),currentPas
 function clearMailLink(){linkEmailTarget.value='';emailReturned.value=false;mailChallenge.value=null;mailProof.value='';mailPassword.value='';mailConfirm.value='';}
 function clearSecurity(){unlinkEmailReturned.value=false;clearMailLink();linkPassword.value='';linkReturned.value=false;unlinkPassword.value='';devices.value=[];deviceCursor.value=null;devicesLoaded.value=false;currentPassword.value='';newPassword.value='';confirmNewPassword.value='';}
 const sourceBookmark=ref(null),sourceVersions=ref([]),sourceCursor=ref(null),sourceArticle=ref(null),sourceTask=ref(null),sourceNotice=ref(''),sourceLoaded=ref(false);
+const aiJob=ref(null),aiModel=ref(''),aiConsent=ref(false),aiStorageConsent=ref(false),aiPending=ref(null);
+const aiJobLabels={AWAITING_APPROVAL:'等待授權',APPROVED:'已授權',RUNNING:'AI 分析中',COMPLETED:'分析完成',FAILED:'分析失敗',EXPIRED:'任務已過期',REVOKED:'授權已撤銷'};
+const aiJobActive=['AWAITING_APPROVAL','APPROVED','RUNNING'];
 const sourceAnalyses=ref([]),sourceAnalysisId=ref(null),sourceAnalysisLoaded=ref(false);
 const aiCategories={TECHNOLOGY:'科技',SCIENCE:'科學',BUSINESS:'商業',HEALTH:'健康',EDUCATION:'教育',CULTURE:'文化',LIFESTYLE:'生活',OTHER:'其他'};
 let sourceEpoch=0,pendingSource=null,sourceExpiryTimer=null,analysisExpiryTimer=null;
@@ -16,11 +19,13 @@ const sourceStatuses={AWAITING_POLICY:'等待授權',POLICY_REVIEW:'權限審查
 const activeSourceStatuses=['AWAITING_POLICY','POLICY_REVIEW','FETCH_LEASE','RETRY_WAIT'];
 function clearAnalyses(){clearTimeout(analysisExpiryTimer);analysisExpiryTimer=null;sourceAnalyses.value=[];sourceAnalysisId.value=null;sourceAnalysisLoaded.value=false;}
 function clearSource(){
+ aiJob.value=null;aiPending.value=null;aiModel.value='';aiConsent.value=false;aiStorageConsent.value=false;
  clearAnalyses();
  sourceEpoch++;clearTimeout(sourceExpiryTimer);sourceExpiryTimer=null;
  sourceBookmark.value=null;sourceVersions.value=[];sourceCursor.value=null;sourceArticle.value=null;sourceTask.value=null;sourceNotice.value='';sourceLoaded.value=false;pendingSource=null;
 }
 function clearArticle(){
+ aiConsent.value=false;aiStorageConsent.value=false;
  clearAnalyses();
  clearTimeout(sourceExpiryTimer);sourceExpiryTimer=null;sourceArticle.value=null;
 }
@@ -68,7 +73,7 @@ const readSource=item=>run(async()=>{
  sourceArticle.value=data;
  sourceExpiryTimer=setTimeout(()=>{clearArticle();sourceNotice.value='閱讀權限需重新確認，請再次開啟文章。';},Math.min(remaining,60000));
 });
-const loadSourceAnalyses=()=>run(async()=>{
+async function readSourceAnalyses(){
  const bookmarkId=sourceBookmark.value?.id,snapshotId=sourceArticle.value?.snapshotId;
  if(!bookmarkId||!snapshotId)return;
  clearAnalyses();sourceNotice.value='';
@@ -79,6 +84,32 @@ const loadSourceAnalyses=()=>run(async()=>{
  if(!Number.isFinite(remaining)||remaining<=0){sourceNotice.value='分析結果已過期，請重新讀取文章。';return;}
  sourceAnalyses.value=data.data;sourceAnalysisId.value=data.data[0]?.analysisId??null;sourceAnalysisLoaded.value=true;
  analysisExpiryTimer=setTimeout(()=>{clearAnalyses();sourceNotice.value='分析閱讀權限需重新確認。';},Math.min(remaining,60000));
+}
+const loadSourceAnalyses=()=>run(readSourceAnalyses);
+const submitAiJob=()=>run(async()=>{
+ const bookmarkId=sourceBookmark.value?.id,snapshotId=sourceArticle.value?.snapshotId,model=aiModel.value.trim();
+ if(!bookmarkId||!snapshotId||sourceArticle.value.coverage!=='PARTIAL'||!aiConsent.value||!aiStorageConsent.value||!(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/).test(model)||/[\r\n]/.test(model))return;
+ if(aiJob.value&&aiJobActive.includes(aiJob.value.status)&&Date.parse(aiJob.value.expiresAt)>Date.now())return;
+ if(aiPending.value&&(aiPending.value.snapshotId!==snapshotId||aiPending.value.model!==model)){sourceNotice.value='前次提交結果不明，請使用原文章版本及模型重試。';return;}
+ if(!aiPending.value)aiPending.value={bookmarkId,snapshotId,requestId:crypto.randomUUID(),provider:'local-openai',model,consent:'EXPLICIT_AI_ANALYSIS_PERMISSION',resultConsent:'EXPLICIT_AI_RESULT_STORAGE_PERMISSION'};
+ const input=aiPending.value;
+ const data=await sourceCall('analysis-jobs',input);
+ if(!data)return;
+ if(data.bookmarkId!==bookmarkId||data.snapshotId!==snapshotId||data.model!==model||data.provider!=='local-openai'||!Object.hasOwn(aiJobLabels,data.status))throw Error('invalid_ai_job');
+ aiPending.value=null;aiJob.value=data;aiConsent.value=false;aiStorageConsent.value=false;
+ sourceNotice.value='已提交 AI 分析任務，仍需獨立授權與模型服務。';
+ if(data.status==='COMPLETED'&&sourceArticle.value?.snapshotId===snapshotId)await readSourceAnalyses();
+});
+const refreshAiJob=()=>run(async()=>{
+ const job=aiJob.value;if(!job)return;
+ const data=await sourceCall('analysis-job',{bookmarkId:job.bookmarkId,snapshotId:job.snapshotId,jobId:job.jobId});
+ if(!data)return;
+ if(data.jobId!==job.jobId||data.bookmarkId!==job.bookmarkId||data.snapshotId!==job.snapshotId||data.model!==job.model||data.provider!==job.provider||!Object.hasOwn(aiJobLabels,data.status))throw Error('invalid_ai_job_status');
+ aiJob.value=data;
+ if(data.status==='COMPLETED'){
+  if(sourceArticle.value?.snapshotId===job.snapshotId)await readSourceAnalyses();
+  else sourceNotice.value='分析已完成，請重新閱讀原文章版本並載入 AI 分析。';
+ }
 });
 const requestSource=operation=>run(async()=>{
  const bookmarkId=sourceBookmark.value?.id;if(!bookmarkId)return;
@@ -556,7 +587,15 @@ onBeforeUnmount(()=>{mounted=false;coordinator?.close();window.removeEventListen
        <p class="article-text">{{ sourceArticle.articleText || '此版本沒有正文。' }}</p>
        <section class="source-analysis" aria-label="AI 分析">
         <h3>AI 分析</h3>
-        <p class="muted">僅顯示已授權保存的分析結果；目前尚未開放自行啟動模型分析。</p>
+        <p class="muted">分析任務須經獨立授權；目前僅接受本機 OpenAI-compatible 模型識別名稱，正式模型服務尚未啟用。</p>
+        <template v-if="sourceArticle.coverage==='PARTIAL'">
+         <label for="source-ai-model">模型識別名稱</label>
+         <input id="source-ai-model" v-model="aiModel" maxlength="128" placeholder="管理者提供的模型名稱" :disabled="busy"/>
+         <label class="ai-check"><input type="checkbox" v-model="aiConsent" :disabled="busy"/> 同意將此版本正文提供指定本機模型分析</label>
+         <label class="ai-check"><input type="checkbox" v-model="aiStorageConsent" :disabled="busy"/> 同意保存此次 AI 分析結果（受保存權與期限限制）</label>
+         <button :disabled="busy||!aiModel.trim()||!aiConsent||!aiStorageConsent||(aiJob&&aiJobActive.includes(aiJob.status)&&Date.parse(aiJob.expiresAt)>Date.now())" @click="submitAiJob">提交 AI 分析</button>
+        </template>
+        <p v-if="aiPending" class="muted">前次提交尚未確認；請使用相同文章及模型重新提交。</p>
         <button class="secondary" :disabled="busy" @click="loadSourceAnalyses">載入 AI 分析</button>
         <p v-if="sourceAnalysisLoaded && !sourceAnalyses.length" class="muted">此文章版本沒有可讀取的 AI 分析。</p>
         <template v-if="sourceAnalyses.length">
@@ -580,6 +619,11 @@ onBeforeUnmount(()=>{mounted=false;coordinator?.close();window.removeEventListen
        </section>
        <button class="secondary" :disabled="busy" @click="clearArticle">關閉正文</button>
       </article>
+      <section v-if="aiJob" class="bookmark" aria-label="AI 分析任務">
+       <strong>AI 任務：{{ aiJobLabels[aiJob.status] }}</strong>
+       <p class="muted">{{ aiJob.provider }} / {{ aiJob.model }} · 期限：{{ new Date(aiJob.expiresAt).toLocaleString('zh-TW') }}</p>
+       <button class="secondary" :disabled="busy" @click="refreshAiJob">查詢 AI 分析進度</button>
+      </section>
       <button class="secondary" :disabled="busy" @click="clearSource">關閉文章與版本</button>
      </section>
      <p class="muted">與手機共用伺服器收藏。暫不支援刪除、編輯、離線儲存或自動抓取內容。</p>
@@ -657,4 +701,5 @@ onBeforeUnmount(()=>{mounted=false;coordinator?.close();window.removeEventListen
 .collection{margin:24px 0;border-top:1px solid #cbd5e1;padding-top:12px}.bookmark{padding:12px 0;border-bottom:1px solid #e2e8f0;overflow-wrap:anywhere}.bookmark a{color:#1d4ed8}.bookmark p{white-space:pre-wrap}
 .source-panel{margin:18px 0;padding:16px;border:1px solid #cbd5e1;border-radius:12px;overflow-wrap:anywhere}.source-reader{margin-top:20px;border-top:1px solid #cbd5e1;padding-top:12px;line-height:1.8}.article-text{white-space:pre-wrap;overflow-wrap:anywhere}
 .source-analysis{border-top:1px solid #cbd5e1;margin-top:16px;padding-top:12px}.source-analysis select{max-width:100%;width:100%;padding:8px}.source-analysis blockquote{border-left:3px solid #cbd5e1;padding-left:12px;margin-left:0;color:#475569}
+.ai-check{display:flex;align-items:flex-start;gap:8px;margin:8px 0}.ai-check input{width:auto;flex:none}
 </style>
