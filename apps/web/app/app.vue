@@ -590,7 +590,7 @@ onBeforeUnmount(()=>{mounted=false;coordinator?.close();window.removeEventListen
         <p class="muted">分析任務須經獨立授權；目前僅接受本機 OpenAI-compatible 模型識別名稱，正式模型服務尚未啟用。</p>
         <template v-if="sourceArticle.coverage==='PARTIAL'">
          <label for="source-ai-model">模型識別名稱</label>
-         <input id="source-ai-model" v-model="aiModel" maxlength="128" placeholder="管理者提供的模型名稱" :disabled="busy"/>
+         <input id="source-ai-model" v-model="aiModel" @input="aiConsent=false;aiStorageConsent=false" maxlength="128" placeholder="管理者提供的模型名稱" :disabled="busy"/>
          <label class="ai-check"><input type="checkbox" v-model="aiConsent" :disabled="busy"/> 同意將此版本正文提供指定本機模型分析</label>
          <label class="ai-check"><input type="checkbox" v-model="aiStorageConsent" :disabled="busy"/> 同意保存此次 AI 分析結果（受保存權與期限限制）</label>
          <button :disabled="busy||!aiModel.trim()||!aiConsent||!aiStorageConsent||(aiJob&&aiJobActive.includes(aiJob.status)&&Date.parse(aiJob.expiresAt)>Date.now())" @click="submitAiJob">提交 AI 分析</button>
