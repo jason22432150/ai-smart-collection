@@ -88,6 +88,8 @@ jobs:
         run: node --test tests/source-ai-gpu-service.test.cjs
       - name: SOURCE-04w-001 offline GPU installation bundle and verification
         run: node --test tests/source-ai-gpu-install-bundle.test.cjs
+      - name: SOURCE-04x-001 GPU host read-only preflight
+        run: node --test tests/source-ai-gpu-host-preflight.test.cjs
       - name: SOURCE-04b2d3c isolated kernel firewall verification
         timeout-minutes: 3
         run: bash scripts/ci/verify-source-egress-firewall.sh
