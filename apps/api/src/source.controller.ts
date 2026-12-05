@@ -51,6 +51,12 @@ export class SourceController{
   const limit=q.limit===undefined?20:Number(q.limit);
   return this.safe(()=>this.source.listSnapshots({accessToken,bookmarkId,after,limit}));
  }
+ @Get('analyses')
+ @AuthHttpRoute('authenticated')
+ async analyses(@Req() req:AuthRequest,@Query() raw:unknown){
+  const accessToken=this.token(req),q=fields(raw,['bookmarkId','snapshotId']),bookmarkId=uuid(q.bookmarkId),snapshotId=uuid(q.snapshotId);
+  return this.safe(()=>this.source.readAnalyses({accessToken,bookmarkId,snapshotId}));
+ }
  @Get('snapshot')
  @AuthHttpRoute('authenticated')
  async snapshot(@Req() req:AuthRequest,@Query() raw:unknown){
