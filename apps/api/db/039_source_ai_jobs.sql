@@ -90,17 +90,17 @@ END $body$;
 -- Operator must independently validate the evidence before invoking this function.
 CREATE OR REPLACE FUNCTION public.approve_source_ai_job(p_owner uuid,p_job uuid,p_reference text,p_result_until timestamptz)
 RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $body$
-DECLARE j public.source_ai_jobs%ROWTYPE; grant uuid; outcome text;
+DECLARE j public.source_ai_jobs%ROWTYPE; new_grant uuid; outcome text;
 BEGIN
  IF session_user<>'source_ai_operator' THEN RAISE EXCEPTION 'AI approval denied' USING ERRCODE='42501'; END IF;
  IF p_result_until IS NULL OR NOT isfinite(p_result_until) THEN RETURN NULL; END IF;
  IF NOT EXISTS(SELECT 1 FROM public.auth_users WHERE id=p_owner FOR UPDATE) THEN RETURN NULL; END IF;
  SELECT * INTO j FROM public.source_ai_jobs WHERE id=p_job AND owner_id=p_owner FOR UPDATE;
  IF NOT FOUND OR j.grant_id IS NOT NULL OR j.expires_at<=clock_timestamp() THEN RETURN NULL; END IF;
- grant:=gen_random_uuid();
- outcome:=public.issue_source_ai_grant(grant,j.owner_id,j.session_id,j.bookmark_id,j.snapshot_id,j.provider_key,j.model_key,p_reference,j.consent,j.expires_at,p_result_until);
+ new_grant:=gen_random_uuid();
+ outcome:=public.issue_source_ai_grant(new_grant,j.owner_id,j.session_id,j.bookmark_id,j.snapshot_id,j.provider_key,j.model_key,p_reference,j.consent,j.expires_at,p_result_until);
  IF outcome IS DISTINCT FROM 'CREATED' THEN RETURN NULL; END IF;
- UPDATE public.source_ai_jobs SET grant_id=grant WHERE id=j.id;
+ UPDATE public.source_ai_jobs SET grant_id=new_grant WHERE id=j.id;
  RETURN 'APPROVED';
 END $body$;
 -- A single dispatch per job; no body or provider endpoint is returned.
