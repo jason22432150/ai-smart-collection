@@ -47,7 +47,11 @@ NODE
 sudo chown -R 1000:1000 "$d/client"
 sudo chmod 700 "$d/client"
 sudo chmod 600 "$d/client/client.key"
-"${gpu[@]}" up -d --build --wait --wait-timeout 120 postgres migrate source-ai-provision
+# Wait only for the persistent database; one-shot services must exit successfully.
+"${gpu[@]}" up -d --wait --wait-timeout 120 postgres
+"${gpu[@]}" run --rm --no-deps -T migrate
+"${gpu[@]}" run --rm --no-deps -T source-ai-provision
+"${gpu[@]}" build source-ai-worker
 "${gpu[@]}" run --rm --no-deps -T source-ai-worker node apps/api/dist/source-ai-job-runner.cjs --check
 # No model listener is started; verify safe refusal to consume a job.
 if "${gpu[@]}" run --rm --no-deps -T source-ai-worker node apps/api/dist/source-ai-job-runner.cjs --once > "$d/once.log"; then
