@@ -30,6 +30,11 @@ async function main(){
  await assert.rejects(operator.query('SELECT public.reserve_source_ai_job($1,$2)',['local-openai',model]),{code:'42501'});
  // Previous transient-only fixture consumed its grant but could not persist.
  await operator.query('SELECT public.revoke_source_ai_grant($1,$2)',[owner,'e7300000-0000-4000-8000-000000000004']);
+ await assert.rejects(worker.query('SELECT * FROM public.list_source_ai_pending(10)'),{code:'42501'});
+ const pending=await operator.query('SELECT * FROM public.list_source_ai_pending(10)');
+ assert.equal(pending.rows.length,1);assert.equal(pending.rows[0].job_id,job);
+ assert.equal(pending.rows[0].owner_id,owner);assert.equal(pending.rows[0].model_key,model);
+ assert.ok(!('article_text' in pending.rows[0])&&!('grant_id' in pending.rows[0]));
  assert.equal(await engine.runOnce(),'IDLE');assert.equal(calls,0);
  assert.equal((await operator.query(approve,args)).rows[0].result,'APPROVED');
  assert.equal((await operator.query(approve,args)).rows[0].result,null);
