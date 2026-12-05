@@ -58,6 +58,8 @@ jobs:
         with:
           node-version: '22'
       - run: npm run check
+      - name: SOURCE-04j-FIX1 Android Gradle retry policy
+        run: bash tests/android-gradle-build.test.sh
       - name: SOURCE-01c offline HTTPS transport safety tests
         run: node --test tests/source-https.test.cjs
       - name: SOURCE-04b2d3b isolated real TLS sockets
