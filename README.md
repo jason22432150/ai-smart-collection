@@ -718,3 +718,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04w-001 GPU 安裝組件獨立驗證
 
 [可信程式碼比對與唯讀驗證](docs/architecture/source-04w-gpu-install-verification.md)：正式安裝與主機衝突檢查尚未完成。
+
+## SOURCE-04x-001 GPU 主機唯讀部署前檢查
+
+[主機環境與衝突檢查](docs/architecture/source-04x-gpu-host-preflight.md)：不修改主機、不啟用服務；正式安裝與防火牆仍待驗證。
