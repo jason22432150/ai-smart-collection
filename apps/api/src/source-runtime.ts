@@ -13,7 +13,7 @@ const {createSourceRuntime}=require('./source-runtime.cjs') as {
 const {createSourceCaptureQueue}=require('./source-capture-queue.cjs') as {
  createSourceCaptureQueue:(options:{pool:DbService['pool'];accessTokens:{verifyDetailed:(token:string)=>Promise<{userId:string;sessionId:string;expiresAt:number}>}})=>{enqueue:(input:unknown)=>Promise<unknown>};
 };
-const {createSourceQueries}=require('./source-private-queries.cjs') as {createSourceQueries:(options:{pool:DbService['pool'];accessTokens:{verifyDetailed:(token:string)=>Promise<{userId:string;sessionId:string;expiresAt:number}>}})=>{task:(input:unknown)=>Promise<unknown>;list:(input:unknown)=>Promise<unknown>;read:(input:unknown)=>Promise<unknown>;analysis:(input:unknown)=>Promise<unknown>}};
+const {createSourceQueries}=require('./source-private-queries.cjs') as {createSourceQueries:(options:{pool:DbService['pool'];accessTokens:{verifyDetailed:(token:string)=>Promise<{userId:string;sessionId:string;expiresAt:number}>}})=>{task:(input:unknown)=>Promise<unknown>;list:(input:unknown)=>Promise<unknown>;read:(input:unknown)=>Promise<unknown>;analysis:(input:unknown)=>Promise<unknown>;requestAi:(input:unknown)=>Promise<unknown>;aiJob:(input:unknown)=>Promise<unknown>}};
 @Injectable()
 export class SourceRuntime {
  private readonly service;
@@ -47,6 +47,8 @@ export class SourceRuntime {
  async task(input:unknown){this.requirePrivateRuntime();return this.queries.task(input);}
  async listSnapshots(input:unknown){this.requirePrivateRuntime();return this.queries.list(input);}
  async readSnapshot(input:unknown){this.requirePrivateRuntime();return this.queries.read(input);}
+ async requestAi(input:unknown){this.requirePrivateRuntime();return this.queries.requestAi(input);}
+ async aiJob(input:unknown){this.requirePrivateRuntime();return this.queries.aiJob(input);}
  async readAnalyses(input:unknown){this.requirePrivateRuntime();return this.queries.analysis(input);}
  async captureArticle(input:unknown){
   this.requirePrivateRuntime();
