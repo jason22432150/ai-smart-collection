@@ -120,4 +120,77 @@ BEGIN
  OR (r.rolname<>'collection_api_runtime' AND has_function_privilege(r.oid,'public.query_source_ai_results(uuid,uuid,uuid,uuid,timestamptz)','EXECUTE'))))
  THEN RAISE EXCEPTION 'unexpected AI result privileges'; END IF;
 END $verify$;
+-- Trusted operator boundary; no login provisioned and no HTTP grant issuance.
+DO $operator$
+DECLARE r pg_catalog.pg_roles%ROWTYPE;
+BEGIN
+ IF NOT EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='source_ai_operator') THEN
+ CREATE ROLE source_ai_operator NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS;
+ END IF;
+ SELECT * INTO STRICT r FROM pg_catalog.pg_roles WHERE rolname='source_ai_operator';
+ IF r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolinherit OR r.rolreplication OR r.rolbypassrls
+ OR EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members WHERE member=r.oid OR roleid=r.oid)
+ OR has_schema_privilege(r.oid,'public','CREATE') OR EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+ WHERE n.nspname='public' AND c.relkind IN ('r','p','v','m','f') AND
+ (has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')))
+ THEN RAISE EXCEPTION 'unsafe AI operator role'; END IF;
+END $operator$;
+GRANT USAGE ON SCHEMA public TO source_ai_operator;
+CREATE OR REPLACE FUNCTION public.issue_source_ai_grant(p_grant uuid,p_owner uuid,p_session uuid,p_bookmark uuid,p_snapshot uuid,
+ p_provider text,p_model text,p_reference text,p_consent text,p_until timestamptz,p_result_until timestamptz)
+RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $body$
+DECLARE c public.content_snapshots%ROWTYPE; g public.source_ai_grants%ROWTYPE; t timestamptz; deadline timestamptz;
+BEGIN
+ IF session_user<>'source_ai_operator' THEN RAISE EXCEPTION 'AI issuance denied' USING ERRCODE='42501'; END IF;
+ IF p_grant IS NULL OR p_snapshot IS NULL OR p_provider IS NULL OR p_provider !~ '^[a-z0-9][a-z0-9._-]{0,63}$'
+ OR p_model IS NULL OR p_model !~ '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$'
+ OR p_reference IS NULL OR p_reference !~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$'
+ OR p_consent IS DISTINCT FROM 'EXPLICIT_AI_ANALYSIS_PERMISSION' OR p_until IS NULL OR NOT isfinite(p_until)
+ OR (p_result_until IS NOT NULL AND NOT isfinite(p_result_until)) THEN RETURN NULL; END IF;
+ deadline:=public.source_query_authority(p_owner,p_session,p_bookmark,p_until);
+ IF deadline IS NULL THEN RETURN NULL; END IF;
+ SELECT * INTO c FROM public.source_visible_snapshots(p_owner,p_bookmark,p_snapshot,NULL,NULL,1);
+ IF NOT FOUND OR c.coverage<>'PARTIAL' THEN RETURN NULL; END IF;
+ t:=clock_timestamp();
+ IF p_until<=t OR p_until>t+interval '5 minutes' OR p_until>LEAST(deadline,c.retention_until)
+ OR (p_result_until IS NOT NULL AND (p_result_until<=t OR p_result_until>LEAST(c.retention_until,t+interval '30 days')))
+ THEN RETURN NULL; END IF;
+ SELECT * INTO g FROM public.source_ai_grants WHERE id=p_grant FOR SHARE;
+ IF FOUND THEN
+  IF g.revoked_at IS NULL AND g.claimed_at IS NULL AND g.valid_until>t AND
+  ROW(g.owner_id,g.session_id,g.bookmark_id,g.snapshot_id,g.provider_key,g.model_key,g.evidence_reference,g.consent,g.valid_until,g.result_valid_until)
+  IS NOT DISTINCT FROM ROW(p_owner,p_session,p_bookmark,p_snapshot,p_provider,p_model,p_reference,p_consent,p_until,p_result_until)
+  THEN RETURN 'UNCHANGED'; END IF;
+  RETURN NULL;
+ END IF;
+ IF NOT pg_try_advisory_xact_lock(245819,409) THEN RETURN NULL; END IF;
+ -- Retain consumed and expired grant IDs until snapshot/session/account deletion; never recycle them.
+ IF (SELECT count(*) FROM public.source_ai_grants WHERE owner_id=p_owner)>=100
+ OR (SELECT count(*) FROM public.source_ai_grants)>=10000 THEN RETURN NULL; END IF;
+ INSERT INTO public.source_ai_grants(id,owner_id,session_id,bookmark_id,snapshot_id,provider_key,model_key,evidence_reference,consent,issued_at,valid_until,result_valid_until)
+ VALUES(p_grant,p_owner,p_session,p_bookmark,p_snapshot,p_provider,p_model,p_reference,p_consent,t,p_until,p_result_until)
+ ON CONFLICT(id) DO NOTHING;
+ IF FOUND THEN RETURN 'CREATED'; END IF;
+ RETURN NULL;
+END $body$;
+CREATE OR REPLACE FUNCTION public.revoke_source_ai_grant(p_owner uuid,p_grant uuid)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $body$
+BEGIN
+ IF session_user<>'source_ai_operator' THEN RAISE EXCEPTION 'AI revocation denied' USING ERRCODE='42501'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.auth_users WHERE id=p_owner FOR UPDATE) THEN RETURN false; END IF;
+ UPDATE public.source_ai_grants SET revoked_at=COALESCE(revoked_at,clock_timestamp()) WHERE id=p_grant AND owner_id=p_owner;
+ RETURN FOUND;
+END $body$;
+REVOKE ALL ON FUNCTION public.issue_source_ai_grant(uuid,uuid,uuid,uuid,uuid,text,text,text,text,timestamptz,timestamptz),public.revoke_source_ai_grant(uuid,uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.issue_source_ai_grant(uuid,uuid,uuid,uuid,uuid,text,text,text,text,timestamptz,timestamptz),public.revoke_source_ai_grant(uuid,uuid) TO source_ai_operator;
+DO $operator_acl$
+BEGIN
+ IF EXISTS(SELECT 1 FROM pg_catalog.pg_roles r WHERE r.rolname IN ('collection_api_runtime','source_ai_worker','source_fetch_worker','source_review_worker','snapshot_maintenance','source_rights_operator')
+ AND (has_function_privilege(r.oid,'public.issue_source_ai_grant(uuid,uuid,uuid,uuid,uuid,text,text,text,text,timestamptz,timestamptz)','EXECUTE')
+ OR has_function_privilege(r.oid,'public.revoke_source_ai_grant(uuid,uuid)','EXECUTE')))
+ OR has_function_privilege('source_ai_operator','public.source_ai_step(uuid,uuid,uuid,uuid,uuid,text,text,uuid,text)','EXECUTE')
+ OR has_function_privilege('source_ai_operator','public.store_source_ai_result(uuid,uuid,uuid,uuid,uuid,text,text,uuid,jsonb)','EXECUTE')
+ OR has_function_privilege('source_ai_operator','public.query_source_ai_results(uuid,uuid,uuid,uuid,timestamptz)','EXECUTE')
+ THEN RAISE EXCEPTION 'unexpected AI operator privileges'; END IF;
+END $operator_acl$;
 COMMIT;
