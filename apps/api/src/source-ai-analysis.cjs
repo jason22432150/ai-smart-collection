@@ -18,23 +18,26 @@ function validateOutput(raw,body){
  if(v.tags.some(t=>!text(t,40)||t!==t.trim())||new Set(v.tags.map(t=>t.toLowerCase())).size!==v.tags.length)denied();
  return Object.freeze({summary:v.summary,keyPoints:Object.freeze(points),category:v.category,tags:Object.freeze([...v.tags])});
 }
-function createSourceAiAnalysis({pool,provider}={}){
+function createSourceAiAnalysis({pool,provider,persist=false}={}){
+ if(typeof persist!=='boolean')throw TypeError('invalid_source_ai_configuration');
  if(typeof pool?.connect!=='function'||!provider||typeof provider.generate!=='function'||
  typeof provider.key!=='string'||!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(provider.key)||
  typeof provider.model!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(provider.model))throw TypeError('invalid_source_ai_configuration');
  const key=provider.key,model=provider.model,generate=provider.generate.bind(provider);
  let active=false;
- async function step(input,lease,action){
+ async function step(input,lease,action,result=null){
   let c,started=false,committing=false;
   try{
    c=await pool.connect();await c.query('BEGIN');started=true;
    await c.query("SET LOCAL lock_timeout='1s'");
    await c.query("SET LOCAL statement_timeout='5s'");
-   const r=await c.query('SELECT public.source_ai_step($1,$2,$3,$4,$5,$6,$7,$8,$9) AS result',
-   [input.grantId,input.ownerId,input.sessionId,input.bookmarkId,input.snapshotId,key,model,lease,action]);
+   const args=[input.grantId,input.ownerId,input.sessionId,input.bookmarkId,input.snapshotId,key,model,lease];
+   const r=action==='STORE'?await c.query('SELECT public.store_source_ai_result($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb) AS result',[...args,JSON.stringify(result)]):
+    await c.query('SELECT public.source_ai_step($1,$2,$3,$4,$5,$6,$7,$8,$9) AS result',[...args,action]);
    if(r.rowCount!==1)denied();
    const v=r.rows[0]?.result;
    if(!v||!id(v.leaseId)||(lease!==null&&v.leaseId!==lease)||!Number.isFinite(Date.parse(v.releaseUntil))||Date.parse(v.releaseUntil)<=Date.now())denied();
+   if(action==='STORE'&&(!id(v.analysisId)||!['CREATED','UNCHANGED'].includes(v.outcome)))denied();
    committing=true;await c.query('COMMIT');committing=false;started=false;
    if(Date.parse(v.releaseUntil)<=Date.now())denied();
    return v;
@@ -67,9 +70,9 @@ function createSourceAiAnalysis({pool,provider}={}){
    const raw=await Promise.race([work,cancellation]);
    if(controller.signal.aborted||Date.now()>=end)denied();
    const result=validateOutput(raw,claim.articleText);
-   const complete=await step(input,claim.leaseId,'COMPLETE');
+   const complete=await step(input,claim.leaseId,persist?'STORE':'COMPLETE',persist?result:null);
    if(controller.signal.aborted||Date.now()>=Math.min(end,Date.parse(complete.releaseUntil)))denied();
-   return Object.freeze({snapshotId:input.snapshotId,provider:key,model,analysisTrust:'UNVERIFIED_AI_OUTPUT',coverage:'PARTIAL',result,persistentStorageAuthorized:false,sharingAuthorized:false});
+   return Object.freeze({...(persist?{analysisId:complete.analysisId,storageOutcome:complete.outcome}:{}),snapshotId:input.snapshotId,provider:key,model,analysisTrust:'UNVERIFIED_AI_OUTPUT',coverage:'PARTIAL',result,persistentStorageAuthorized:false,sharingAuthorized:false});
   }catch{denied();}
   finally{clearTimeout(timer);if(abort)signal?.removeEventListener('abort',abort);if(!providerPending)active=false;}
  }});
