@@ -48,6 +48,14 @@ export type SourceTask=Readonly<{jobId:string;status:SourceStatus;expiresAt:stri
 export type SourceVersion=Readonly<{snapshotId:string;captureMethod:string;parserVersion:number;capturedAt:string;retentionUntil:string;coverage:'PARTIAL'|'NONE';contentTrust:'UNTRUSTED_SOURCE';truncated:boolean}>;
 export type SourcePage=Readonly<{data:readonly SourceVersion[];nextCursor:string|null}>;
 export type SourceArticle=SourceVersion&Readonly<{bookmarkId:string;metadata:Readonly<{title:string|null;description:string|null;author:string|null;publishedAt:string|null}>;articleText:string|null}>;
+export type SourceAiJobStatus='AWAITING_APPROVAL'|'APPROVED'|'RUNNING'|'COMPLETED'|'FAILED'|'EXPIRED'|'REVOKED';
+export type SourceAiJob=Readonly<{jobId:string;bookmarkId:string;snapshotId:string;provider:'local-openai';model:string;status:SourceAiJobStatus;createdAt:string;expiresAt:string;created?:boolean}>;
+export function validSourceAiModel(v:unknown):v is string{return typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(v)&&!/[\r\n]/.test(v);}
+function aiJobRow(raw:unknown,expected:{bookmarkId:string;snapshotId:string;model:string;jobId?:string},created:boolean):SourceAiJob{
+ const v=object(raw);
+ if(!uuid(v.jobId)||v.jobId!==v.jobId.toLowerCase()||v.bookmarkId!==expected.bookmarkId||v.snapshotId!==expected.snapshotId||v.provider!=='local-openai'||!validSourceAiModel(v.model)||v.model!==expected.model||typeof v.status!=='string'||!['AWAITING_APPROVAL','APPROVED','RUNNING','COMPLETED','FAILED','EXPIRED','REVOKED'].includes(v.status)||!date(v.createdAt)||!date(v.expiresAt)||Date.parse(v.expiresAt)<=Date.parse(v.createdAt)||Date.parse(v.expiresAt)-Date.parse(v.createdAt)>300000||(created?typeof v.created!=='boolean':v.jobId!==expected.jobId))return fail('unavailable');
+ return Object.freeze({jobId:v.jobId,bookmarkId:expected.bookmarkId,snapshotId:expected.snapshotId,provider:'local-openai',model:v.model,status:v.status as SourceAiJobStatus,createdAt:v.createdAt,expiresAt:v.expiresAt,...(created?{created:v.created as boolean}:{})});
+}
 export type SourceAnalysis=Readonly<{analysisId:string;provider:string;model:string;promptVersion:1;createdAt:string;retentionUntil:string;analysisTrust:'UNVERIFIED_AI_OUTPUT';coverage:'PARTIAL';result:Readonly<{summary:string;keyPoints:readonly Readonly<{text:string;evidence:string}>[];category:string;tags:readonly string[]}>}>;
 const AI_CATEGORIES=['TECHNOLOGY','SCIENCE','BUSINESS','HEALTH','EDUCATION','CULTURE','LIFESTYLE','OTHER'];
 function aiText(v:unknown,max:number):string{
@@ -164,6 +172,17 @@ export function createAuthClient(baseUrl:string,{http=fetch,allowLoopback=false,
    const data=v.data.map(sourceVersion),ids=new Set(data.map(r=>r.snapshotId));
    if(ids.size!==data.length||(after!==null&&ids.has(after))||(v.nextCursor!==null&&(!uuid(v.nextCursor)||data.length!==20||v.nextCursor!==data.at(-1)?.snapshotId)))return fail('unavailable');
    return Object.freeze({data:Object.freeze(data),nextCursor:v.nextCursor as string|null});
+  },
+  createSourceAiJob:async(p:TokenPair,bookmarkId:string,snapshotId:string,requestId:string,model:string,consent:boolean,resultConsent:boolean):Promise<SourceAiJob>=>{
+   sourceId(bookmarkId);sourceId(snapshotId);sourceId(requestId);
+   if(!validSourceAiModel(model)||consent!==true||resultConsent!==true)return fail('configuration');
+   const input={bookmarkId,snapshotId,requestId,provider:'local-openai',model,consent:'EXPLICIT_AI_ANALYSIS_PERMISSION',resultConsent:'EXPLICIT_AI_RESULT_STORAGE_PERMISSION'};
+   return aiJobRow(await sourceCall('source/analysis-jobs',p,input),input,true);
+  },
+  getSourceAiJob:async(p:TokenPair,job:SourceAiJob):Promise<SourceAiJob>=>{
+   sourceId(job.bookmarkId);sourceId(job.snapshotId);sourceId(job.jobId);
+   if(job.provider!=='local-openai'||!validSourceAiModel(job.model))return fail('configuration');
+   return aiJobRow(await sourceCall('source/analysis-job?bookmarkId='+job.bookmarkId+'&snapshotId='+job.snapshotId+'&jobId='+job.jobId,p),job,false);
   },
   listSourceAnalyses:async(p:TokenPair,bookmarkId:string,snapshotId:string):Promise<readonly SourceAnalysis[]>=>{
    sourceId(bookmarkId);sourceId(snapshotId);
@@ -381,6 +400,8 @@ export function createSessionManager(client:AuthClient,store:CredentialStore,now
   createSourceTask:(expected:AccountSessionKey,bookmarkId:string,requestId:string,operation:SourceOperation)=>sourceForSession(expected,p=>client.createSourceTask(p,bookmarkId,requestId,operation)),
   getSourceTask:(expected:AccountSessionKey,bookmarkId:string,task:SourceTask)=>sourceForSession(expected,p=>client.getSourceTask(p,bookmarkId,task)),
   listSourceSnapshots:(expected:AccountSessionKey,bookmarkId:string,after:string|null=null)=>sourceForSession(expected,p=>client.listSourceSnapshots(p,bookmarkId,after)),
+  createSourceAiJob:(expected:AccountSessionKey,bookmarkId:string,snapshotId:string,requestId:string,model:string,consent:boolean,resultConsent:boolean)=>sourceForSession(expected,p=>client.createSourceAiJob(p,bookmarkId,snapshotId,requestId,model,consent,resultConsent)),
+  getSourceAiJob:(expected:AccountSessionKey,job:SourceAiJob)=>sourceForSession(expected,p=>client.getSourceAiJob(p,job)),
   listSourceAnalyses:(expected:AccountSessionKey,bookmarkId:string,snapshotId:string)=>sourceForSession(expected,p=>client.listSourceAnalyses(p,bookmarkId,snapshotId)),
   readSourceSnapshot:(expected:AccountSessionKey,bookmarkId:string,snapshotId:string)=>sourceForSession(expected,p=>client.readSourceSnapshot(p,bookmarkId,snapshotId)),
   /** Local work is scoped to a previously confirmed session, including offline.
