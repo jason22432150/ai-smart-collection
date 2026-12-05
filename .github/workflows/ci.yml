@@ -86,7 +86,7 @@ jobs:
         run: node --test tests/source-ai-gpu-pki.test.cjs
       - name: SOURCE-04u-001 GPU service configuration and unit checks
         run: node --test tests/source-ai-gpu-service.test.cjs
-      - name: SOURCE-04v-001 offline GPU installation bundle
+      - name: SOURCE-04w-001 offline GPU installation bundle and verification
         run: node --test tests/source-ai-gpu-install-bundle.test.cjs
       - name: SOURCE-04b2d3c isolated kernel firewall verification
         timeout-minutes: 3

@@ -4,6 +4,7 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {execFileSync}=require('node:child_process');
 const {createHash}=require('node:crypto');
 const {stage}=require('../infra/gpu/source-ai-install-bundle.cjs');
+const {verify}=require('../infra/gpu/source-ai-verify-bundle.cjs');
 test('stage validates configuration and creates exclusive offline bundle',()=>{
  assert.notEqual(process.getuid(),0,'run as unprivileged CI user');
  const d=fs.mkdtempSync(path.join(os.tmpdir(),'gpu-stage-'));
@@ -21,6 +22,19 @@ test('stage validates configuration and creates exclusive offline bundle',()=>{
   assert.deepEqual(fs.readdirSync(p('bundle/tls')).sort(),['ca.crt','server.crt','server.key']);
   assert.equal(fs.statSync(p('bundle/tls/server.key')).mode&0o777,0o600);
   assert.match(fs.readFileSync(p('bundle/proxy.env'),'utf8'),/SOURCE_AI_GPU_CERT_DIR=\/etc\/source-ai-gpu\/tls/);
+  assert.deepEqual(verify(p('bundle')),{verified:true,activated:false,files:6});
+  const manifestPath=p('bundle/manifest.json'),codePath=p('bundle/source-ai-reverse-proxy.cjs');
+  const original=fs.readFileSync(codePath),manifestOriginal=fs.readFileSync(manifestPath);
+  fs.appendFileSync(codePath,'\n// tamper\n');assert.throws(()=>verify(p('bundle')));
+  const changed=JSON.parse(manifestOriginal),entry=changed.files.find(f=>f.path==='source-ai-reverse-proxy.cjs');
+  const modified=fs.readFileSync(codePath);entry.bytes=modified.length;entry.sha256=createHash('sha256').update(modified).digest('hex');
+  fs.writeFileSync(manifestPath,JSON.stringify(changed));assert.throws(()=>verify(p('bundle')));
+  fs.writeFileSync(codePath,original);fs.writeFileSync(manifestPath,manifestOriginal);
+  fs.writeFileSync(p('bundle/extra'),'unexpected');assert.throws(()=>verify(p('bundle')));fs.unlinkSync(p('bundle/extra'));
+  const malformed=JSON.parse(manifestOriginal);malformed.files[0].path='../escape';fs.writeFileSync(manifestPath,JSON.stringify(malformed));assert.throws(()=>verify(p('bundle')));fs.writeFileSync(manifestPath,manifestOriginal);
+  fs.renameSync(codePath,p('saved'));fs.symlinkSync(p('saved'),codePath);assert.throws(()=>verify(p('bundle')));fs.unlinkSync(codePath);fs.renameSync(p('saved'),codePath);
+  fs.chmodSync(codePath,0o644);assert.throws(()=>verify(p('bundle')));fs.chmodSync(codePath,0o600);
+  assert.deepEqual(verify(p('bundle')),{verified:true,activated:false,files:6});
   assert.throws(()=>stage(args));
   fs.symlinkSync(p('bundle'),p('link'));assert.throws(()=>stage({...args,target:p('link')}));
   for(const bad of ['EXTRA=1\n','SOURCE_AI_GPU_MODEL=duplicate\n','SOURCE_AI_GPU_MODEL=$(id)\n']){
