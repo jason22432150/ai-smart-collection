@@ -43,4 +43,4 @@ if(require.main===module){
   console.log(JSON.stringify(report));if(!report.ready)process.exitCode=1;
  }catch{console.error('gpu_host_preflight_failed');process.exitCode=1;}
 }
-module.exports={inspect};
+module.exports={inspect,command,exists};
