@@ -43,3 +43,22 @@ export function snapshotDetail(v,bookmarkId,snapshotId,now){
  if((base.coverage==='PARTIAL'&&(articleText===null||base.captureMethod==='METADATA_ONLY'))||(base.coverage==='NONE'&&(articleText!==null||base.captureMethod!=='METADATA_ONLY'||base.truncated)))fail();
  return {...base,bookmarkId,metadata:{title:text(v.metadata.title,512),description:text(v.metadata.description,2048),author:text(v.metadata.author,256),publishedAt:text(v.metadata.publishedAt,64)},articleText,accessScope:'PRIVATE',sharingAuthorized:false,aiProcessingAuthorized:false};
 }
+
+const aiCategories=['TECHNOLOGY','SCIENCE','BUSINESS','HEALTH','EDUCATION','CULTURE','LIFESTYLE','OTHER'];
+function aiText(v,max){if(typeof v!=='string'||!v.trim()||[...v].length>max||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(v))fail();return v;}
+export function analysisPage(v,bookmarkId,snapshotId,now){
+ if(v?.accessScope!=='PRIVATE'||v.sharingAuthorized!==false||v.bookmarkId!==bookmarkId||v.snapshotId!==snapshotId||!Array.isArray(v.data)||v.data.length>20)fail();
+ const ids=new Set();
+ const data=v.data.map(a=>{
+  if(!uuid(a?.analysisId)||ids.has(a.analysisId)||typeof a.provider!=='string'||!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(a.provider)||typeof a.model!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(a.model)||a.promptVersion!==1||a.analysisTrust!=='UNVERIFIED_AI_OUTPUT'||a.coverage!=='PARTIAL')fail();
+  ids.add(a.analysisId);
+  const createdAt=time(a.createdAt),retentionUntil=time(a.retentionUntil);
+  if(Date.parse(retentionUntil)<=now||Date.parse(createdAt)>=Date.parse(retentionUntil))fail();
+  const r=a.result;
+  if(!r||!aiCategories.includes(r.category)||!Array.isArray(r.keyPoints)||r.keyPoints.length<1||r.keyPoints.length>5||!Array.isArray(r.tags)||r.tags.length>8)fail();
+  const tags=r.tags.map(t=>aiText(t,40));
+  if(tags.some(t=>t!==t.trim())||new Set(tags.map(t=>t.toLowerCase())).size!==tags.length)fail();
+  return {analysisId:a.analysisId,provider:a.provider,model:a.model,promptVersion:1,createdAt,retentionUntil,analysisTrust:'UNVERIFIED_AI_OUTPUT',coverage:'PARTIAL',result:{summary:aiText(r.summary,1200),keyPoints:r.keyPoints.map(p=>({text:aiText(p?.text,300),evidence:aiText(p?.evidence,500)})),category:r.category,tags}};
+ });
+ return {bookmarkId,snapshotId,data,accessScope:'PRIVATE',sharingAuthorized:false};
+}
