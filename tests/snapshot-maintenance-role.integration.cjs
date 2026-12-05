@@ -11,6 +11,8 @@ const pool=new Pool({host:process.env.SNAPSHOT_DB_HOST,user:process.env.SNAPSHOT
    'SELECT article_text FROM public.content_snapshots',
    'SELECT id FROM public.auth_users',
    'SELECT * FROM public.auth_sessions',
+   'SELECT * FROM public.source_ai_jobs',
+   'DELETE FROM public.source_ai_jobs WHERE false',
    'SELECT * FROM public.source_storage_rights',
    'SELECT * FROM public.source_storage_restore_guard',
    'DELETE FROM public.content_snapshots WHERE false',
@@ -23,7 +25,10 @@ const pool=new Pool({host:process.env.SNAPSHOT_DB_HOST,user:process.env.SNAPSHOT
    "SELECT * FROM public.run_snapshot_maintenance('revoked',1001)",
    "SELECT * FROM public.run_snapshot_maintenance('unknown',1)",
    "SELECT * FROM public.run_snapshot_maintenance(NULL,1)",
-   "SELECT * FROM public.run_snapshot_maintenance('expired',NULL)"
+   "SELECT * FROM public.run_snapshot_maintenance('expired',NULL)",
+   'SELECT * FROM public.run_source_ai_job_maintenance(0)',
+   'SELECT * FROM public.run_source_ai_job_maintenance(1001)',
+   'SELECT * FROM public.run_source_ai_job_maintenance(NULL)'
   ]) await assert.rejects(pool.query(sql),e=>e.code==='42501');
   console.log('SOURCE-04a1 PASS: restricted login and denied direct operations');
  }finally{await pool.end();}

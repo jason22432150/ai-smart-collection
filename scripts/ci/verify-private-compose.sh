@@ -594,6 +594,42 @@ node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));if(v.da
 unset CI_AI_JOB
 echo 'SOURCE-04j PASS: Web consent, CSRF, session isolation, worker completion and shared analysis result.'
 
+# SOURCE-04k-001: expired AI receipts free quota; retain recent receipts and
+# durable results. All edits are to the disposable CI database only.
+export CI_AI_MAINTENANCE_PASSWORD="$(openssl rand -hex 32)"
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection <<'SQL'
+INSERT INTO public.source_ai_jobs(id,owner_id,session_id,bookmark_id,snapshot_id,request_id,provider_key,model_key,consent,result_consent,created_at,expires_at)
+SELECT v.id::uuid,j.owner_id,j.session_id,j.bookmark_id,j.snapshot_id,gen_random_uuid(),j.provider_key,j.model_key,j.consent,j.result_consent,
+ clock_timestamp()-v.age*interval '1 minute',clock_timestamp()-v.expiry*interval '1 minute'
+FROM (SELECT * FROM public.source_ai_jobs LIMIT 1) j
+CROSS JOIN (VALUES
+ ('e7600000-0000-4000-8000-000000000001',124,120),
+ ('e7600000-0000-4000-8000-000000000002',3,1)
+) v(id,age,expiry);
+SQL
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection < apps/api/db/040_source_ai_job_maintenance.sql
+"${compose[@]}" exec -T -e CI_AI_MAINTENANCE_PASSWORD postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection <<'SQL'
+\getenv maintenance_password CI_AI_MAINTENANCE_PASSWORD
+BEGIN;
+SET LOCAL password_encryption='scram-sha-256';
+ALTER ROLE snapshot_maintenance LOGIN PASSWORD :'maintenance_password';
+COMMIT;
+SQL
+"${compose[@]}" exec -T -e CI_AI_MAINTENANCE_PASSWORD api node - < tests/source-ai-job-maintenance.integration.cjs
+"${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection <<'SQL'
+DO $verify$
+BEGIN
+ IF EXISTS(SELECT 1 FROM public.source_ai_jobs WHERE id='e7600000-0000-4000-8000-000000000001')
+ OR NOT EXISTS(SELECT 1 FROM public.source_ai_jobs WHERE id='e7600000-0000-4000-8000-000000000002')
+ OR (SELECT count(*) FROM public.source_ai_results)<2
+ THEN RAISE EXCEPTION 'AI job cleanup changed retained receipts or analysis results'; END IF;
+END $verify$;
+ALTER ROLE snapshot_maintenance NOLOGIN PASSWORD NULL;
+SQL
+unset CI_AI_MAINTENANCE_PASSWORD
+echo 'SOURCE-04k-001 PASS: bounded expired AI receipts, restricted role and retained results.'
+
+
 
 
 "${compose[@]}" exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U smart_collection -d smart_collection -c 'ALTER ROLE source_ai_operator NOLOGIN PASSWORD NULL'
