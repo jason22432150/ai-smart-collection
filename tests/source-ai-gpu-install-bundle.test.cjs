@@ -1,0 +1,32 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {execFileSync}=require('node:child_process');
+const {createHash}=require('node:crypto');
+const {stage}=require('../infra/gpu/source-ai-install-bundle.cjs');
+test('stage validates configuration and creates exclusive offline bundle',()=>{
+ assert.notEqual(process.getuid(),0,'run as unprivileged CI user');
+ const d=fs.mkdtempSync(path.join(os.tmpdir(),'gpu-stage-'));
+ try{
+  const p=n=>path.join(d,n),pki=path.resolve(__dirname,'../infra/gpu/source-ai-pki.cjs');
+  const run=(...a)=>execFileSync(process.execPath,[pki,...a],{stdio:'ignore'});
+  run('init-ca',p('ca'),'365');run('issue',p('ca'),p('cert'),'server','gpu.internal','30');
+  const config=['SOURCE_AI_GPU_BIND_ADDRESS=192.168.10.10','SOURCE_AI_GPU_TLS_PORT=18443','SOURCE_AI_GPU_UPSTREAM_PORT=8080','SOURCE_AI_GPU_MODEL=ci-model','SOURCE_AI_GPU_CLIENT_SHA256='+'a'.repeat(64)].join('\n')+'\n';
+  fs.writeFileSync(p('config'),config,{mode:0o600});
+  const args={config:p('config'),certDir:p('cert'),target:p('bundle')};
+  assert.deepEqual(stage(args),{staged:true,activated:false,files:6});
+  const m=JSON.parse(fs.readFileSync(p('bundle/manifest.json')));
+  assert.equal(m.activation,false);assert.equal(m.files.length,6);
+  for(const f of m.files){const b=fs.readFileSync(p('bundle/'+f.path));assert.equal(b.length,f.bytes);assert.equal(createHash('sha256').update(b).digest('hex'),f.sha256);}
+  assert.deepEqual(fs.readdirSync(p('bundle/tls')).sort(),['ca.crt','server.crt','server.key']);
+  assert.equal(fs.statSync(p('bundle/tls/server.key')).mode&0o777,0o600);
+  assert.match(fs.readFileSync(p('bundle/proxy.env'),'utf8'),/SOURCE_AI_GPU_CERT_DIR=\/etc\/source-ai-gpu\/tls/);
+  assert.throws(()=>stage(args));
+  fs.symlinkSync(p('bundle'),p('link'));assert.throws(()=>stage({...args,target:p('link')}));
+  for(const bad of ['EXTRA=1\n','SOURCE_AI_GPU_MODEL=duplicate\n','SOURCE_AI_GPU_MODEL=$(id)\n']){
+   fs.writeFileSync(p('config'),config+bad);assert.throws(()=>stage({...args,target:p('rejected')}));assert.ok(!fs.existsSync(p('rejected')));
+  }
+  fs.writeFileSync(p('config'),config);fs.chmodSync(p('config'),0o644);
+  assert.throws(()=>stage({...args,target:p('rejected')}));
+ }finally{fs.rmSync(d,{recursive:true,force:true});}
+});
