@@ -710,3 +710,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04u-001 GPU systemd 服務配置
 
 [低權限服務與啟動檢查](docs/architecture/source-04u-gpu-systemd.md)：尚未安裝或啟用正式服務。
+
+## SOURCE-04v-001 GPU 離線安裝組件
+
+[安全預備安裝組件](docs/architecture/source-04v-gpu-install-bundle.md)：不修改系統、不啟用服務；正式安裝與防火牆仍待驗證。
