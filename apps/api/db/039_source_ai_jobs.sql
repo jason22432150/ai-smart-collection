@@ -87,6 +87,19 @@ BEGIN
  RETURN jsonb_build_object('releaseUntil',deadline,'data',jsonb_build_object('jobId',j.id,'snapshotId',j.snapshot_id,'bookmarkId',j.bookmark_id,
  'provider',j.provider_key,'model',j.model_key,'status',public.source_ai_job_status(j),'createdAt',j.created_at,'expiresAt',j.expires_at));
 END $body$;
+-- Restricted metadata inbox for a trusted reviewer; no source content or credentials.
+CREATE OR REPLACE FUNCTION public.list_source_ai_pending(p_limit integer)
+RETURNS TABLE(job_id uuid,owner_id uuid,session_id uuid,bookmark_id uuid,snapshot_id uuid,provider_key text,model_key text,created_at timestamptz,expires_at timestamptz)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $body$
+BEGIN
+ IF session_user<>'source_ai_operator' THEN RAISE EXCEPTION 'AI review denied' USING ERRCODE='42501'; END IF;
+ IF p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 50 THEN RETURN; END IF;
+ RETURN QUERY SELECT j.id,j.owner_id,j.session_id,j.bookmark_id,j.snapshot_id,j.provider_key,j.model_key,j.created_at,j.expires_at
+ FROM public.source_ai_jobs j WHERE j.grant_id IS NULL AND j.expires_at>clock_timestamp()
+ ORDER BY j.created_at,j.id LIMIT p_limit;
+END $body$;
+REVOKE ALL ON FUNCTION public.list_source_ai_pending(integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.list_source_ai_pending(integer) TO source_ai_operator;
 -- Operator must independently validate the evidence before invoking this function.
 CREATE OR REPLACE FUNCTION public.approve_source_ai_job(p_owner uuid,p_job uuid,p_reference text,p_result_until timestamptz)
 RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $body$
@@ -187,6 +200,7 @@ BEGIN
  OR has_function_privilege(r.oid,'public.source_ai_job_status(public.source_ai_jobs)','EXECUTE')
  OR (r.rolname<>'collection_api_runtime' AND (has_function_privilege(r.oid,'public.request_source_ai_job(uuid,uuid,uuid,uuid,uuid,text,text,text,text,timestamptz)','EXECUTE') OR has_function_privilege(r.oid,'public.get_source_ai_job(uuid,uuid,uuid,uuid,uuid,timestamptz)','EXECUTE')))
  OR (r.rolname<>'source_ai_operator' AND has_function_privilege(r.oid,'public.approve_source_ai_job(uuid,uuid,text,timestamptz)','EXECUTE'))
+ OR (r.rolname<>'source_ai_operator' AND has_function_privilege(r.oid,'public.list_source_ai_pending(integer)','EXECUTE'))
  OR (r.rolname<>'source_ai_worker' AND (has_function_privilege(r.oid,'public.reserve_source_ai_job(text,text)','EXECUTE') OR has_function_privilege(r.oid,'public.source_ai_job_step(uuid,uuid,uuid,uuid,uuid,text,text,uuid,text,uuid)','EXECUTE') OR has_function_privilege(r.oid,'public.store_source_ai_job_result(uuid,uuid,uuid,uuid,uuid,text,text,uuid,jsonb,uuid)','EXECUTE') OR has_function_privilege(r.oid,'public.fail_source_ai_job(uuid,uuid,uuid)','EXECUTE')))))
  THEN RAISE EXCEPTION 'unexpected AI job privileges'; END IF;
 END $verify$;
