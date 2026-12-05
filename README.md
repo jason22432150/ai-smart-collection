@@ -694,3 +694,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04q-001 AI Worker mTLS 啟動設定
 
 [雙模式與憑證檔案檢查](docs/architecture/source-04q-worker-mtls-config.md)：新增明確的 private-mtls 啟動模式；正式 Compose 網路及 GPU Proxy 尚未啟用。
+
+## SOURCE-04r-001 GPU Docker 部署設定
+
+[明確啟用的 GPU Compose Overlay](docs/architecture/source-04r-gpu-compose-overlay.md)：唯讀憑證掛載與獨立通訊網路；正式防火牆、GPU Proxy 及真機驗收尚未完成。

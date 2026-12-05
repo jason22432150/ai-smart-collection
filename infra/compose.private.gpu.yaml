@@ -1,0 +1,26 @@
+# Explicit overlay; never included by default.
+services:
+  source-ai-provision:
+    environment:
+      SOURCE_AI_WORKER_MODE: private-mtls
+  source-ai-worker:
+    environment:
+      SOURCE_AI_WORKER_MODE: private-mtls
+      SOURCE_AI_WORKER_ORIGIN: ""
+      SOURCE_AI_WORKER_TLS_ADDRESS: ${SOURCE_AI_WORKER_TLS_ADDRESS:?Set GPU private IPv4}
+      SOURCE_AI_WORKER_TLS_PORT: ${SOURCE_AI_WORKER_TLS_PORT:?Set GPU TLS port}
+      SOURCE_AI_WORKER_TLS_SERVER_NAME: ${SOURCE_AI_WORKER_TLS_SERVER_NAME:?Set GPU TLS certificate name}
+      SOURCE_AI_WORKER_TLS_CERT_DIR: /run/source-ai-tls
+    volumes:
+      - type: bind
+        source: ${SOURCE_AI_WORKER_TLS_CERT_DIR:?Set absolute host credential directory}
+        target: /run/source-ai-tls
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      source-ai-db: {}
+      source-ai-egress: {}
+networks:
+  source-ai-egress:
+    driver: bridge

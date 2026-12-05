@@ -1,0 +1,7 @@
+# SOURCE-04r-001 — Explicit GPU Compose overlay
+
+The optional infra/compose.private.gpu.yaml overlay requires the base private Compose file and source-ai profile. It overrides the worker and provisioner modes to private-mtls; the existing default stack is unchanged. Operator must run host preflight with matching explicit mode, model, database credential, private IPv4, TLS port/name, and absolute host certificate directory. Mount that directory read-only at /run/source-ai-tls, with no auto-creation, only in worker. Container UID 1000 must be able to traverse directory and read key; key must not be accessible to group/other. No CA private key or server credentials in mounted directory.
+
+Worker joins an additional ordinary bridge for outbound connectivity, while DB/API/provisioner do not join it. Important: ordinary bridge is NOT a destination firewall; only the application transport pins IP/port. Host firewall/DOCKER-USER equivalent egress controls are required before production use. No published ports, no host networking, no auto restart. Do not deploy concurrently with base worker. Explicit overlay required; no production activation.
+
+Disposable CI renders base and overlay, checks network and volume isolation, generates ephemeral credentials, runs actual restricted database startup check and offline refusal. No GPU listener, no real inference or production certificates. Existing TLS tests exercise real encrypted traffic separately. Real GPU proxy, firewall, certificate issuance/rotation and live acceptance are next. iOS paused.
