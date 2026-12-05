@@ -714,3 +714,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04v-001 GPU 離線安裝組件
 
 [安全預備安裝組件](docs/architecture/source-04v-gpu-install-bundle.md)：不修改系統、不啟用服務；正式安裝與防火牆仍待驗證。
+
+## SOURCE-04w-001 GPU 安裝組件獨立驗證
+
+[可信程式碼比對與唯讀驗證](docs/architecture/source-04w-gpu-install-verification.md)：正式安裝與主機衝突檢查尚未完成。
