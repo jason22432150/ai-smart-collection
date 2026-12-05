@@ -29,7 +29,7 @@ test('one-shot idle uses exact configured model; denied role never reserves',asy
 test('unavailable model never reserves a job',async()=>{
  const base=readConfig(env),config={...base,provider:{...base.provider,ready:async()=>false}};
  let calls=0;const logs=[];
- const pool={query:async()=>{calls++;return {rowCount:1,rows:[row]};}};
+ const pool={connect:async()=>assert.fail('offline model must not read article'),query:async()=>{calls++;return {rowCount:1,rows:[row]};}};
  assert.equal(await run({pool,config,mode:'--once',log:r=>logs.push(r)}),1);
  assert.equal(calls,1);
  assert.equal(logs.at(-1).outcome,'PROVIDER_UNAVAILABLE');
