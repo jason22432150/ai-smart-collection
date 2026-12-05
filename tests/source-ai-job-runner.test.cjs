@@ -20,8 +20,17 @@ test('check only reads role metadata without reserving or invoking provider',asy
  assert.equal(calls,1);assert.deepEqual(logs,[{event:'source_ai_runner_ready',mode:'--check'}]);
 });
 test('one-shot idle uses exact configured model; denied role never reserves',async()=>{
- const config=readConfig(env);let calls=0;
+ const base=readConfig(env),config={...base,provider:{...base.provider,ready:async()=>true}};let calls=0;
  const pool={connect:async()=>assert.fail('idle must not read article'),query:async(sql,args)=>{calls++;if(calls===1)return {rowCount:1,rows:[row]};assert.equal(sql,'SELECT public.reserve_source_ai_job($1,$2) AS result');assert.deepEqual(args,['local-openai','test-model']);return {rowCount:1,rows:[{result:null}]};}};
  assert.equal(await run({pool,config,mode:'--once'}),0);assert.equal(calls,2);
  await assert.rejects(run({pool:{query:async()=>({rowCount:1,rows:[{...row,forbidden:true}]})},config,mode:'--once'}),/invalid_ai_runner_role/);
+});
+
+test('unavailable model never reserves a job',async()=>{
+ const base=readConfig(env),config={...base,provider:{...base.provider,ready:async()=>false}};
+ let calls=0;const logs=[];
+ const pool={connect:async()=>assert.fail('offline model must not read article'),query:async()=>{calls++;return {rowCount:1,rows:[row]};}};
+ assert.equal(await run({pool,config,mode:'--once',log:r=>logs.push(r)}),1);
+ assert.equal(calls,1);
+ assert.equal(logs.at(-1).outcome,'PROVIDER_UNAVAILABLE');
 });

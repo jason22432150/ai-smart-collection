@@ -635,16 +635,16 @@ const {spawnSync}=require('node:child_process');
 const env={SOURCE_AI_WORKER_MODE:'loopback-only',SOURCE_AI_WORKER_DB_PASSWORD:process.env.CI_AI_DB_PASSWORD,SOURCE_AI_WORKER_ORIGIN:'http://127.0.0.1:18888',SOURCE_AI_WORKER_MODEL:'ci-no-matching-job'};
 for(const mode of ['--check','--once']){
  const r=spawnSync(process.execPath,['apps/api/dist/source-ai-job-runner.cjs',mode],{env,encoding:'utf8',timeout:15000});
- assert.equal(r.status,0,r.stdout);
+ assert.equal(r.status,mode==='--check'?0:1,r.stdout);
  assert.ok(r.stdout.includes('"event":"source_ai_runner_ready"'));
  assert.ok(r.stdout.includes('"event":"source_ai_runner_stopped"'));
- if(mode==='--once')assert.ok(r.stdout.includes('"outcome":"IDLE"'));
+ if(mode==='--once')assert.ok(r.stdout.includes('"outcome":"PROVIDER_UNAVAILABLE"'));
  assert.ok(!r.stdout.includes(env.SOURCE_AI_WORKER_DB_PASSWORD));
 }
 const bad=spawnSync(process.execPath,['apps/api/dist/source-ai-job-runner.cjs','--check'],{env:{...env,DATABASE_URL:'forbidden'},encoding:'utf8',timeout:15000});
 assert.equal(bad.status,1);assert.ok(!bad.stdout.includes('source_ai_runner_ready'));
 NODE
-echo 'SOURCE-04m-001 PASS: actual restricted role CLI check and idle one-shot.'
+echo 'SOURCE-04m-001 PASS: actual restricted role CLI check and offline one-shot rejection.'
 # SOURCE-04n-001: independent isolated Compose service, no model listener.
 export SOURCE_AI_WORKER_MODE=loopback-only SOURCE_AI_WORKER_DB_PASSWORD="$(openssl rand -hex 32)"
 export SOURCE_AI_WORKER_ORIGIN=http://127.0.0.1:18888 SOURCE_AI_WORKER_MODEL=ci-no-matching-job
@@ -670,7 +670,7 @@ test "$(docker network inspect --format '{{.Internal}}' "${project}_source-ai-db
 test "$(docker inspect --format '{{len .HostConfig.PortBindings}}' "$ai_id")" = 0
 ready=0
 for i in $(seq 1 30); do
- if "${ai_service[@]}" logs --no-color source-ai-worker | grep -Fq '"outcome":"IDLE"'; then ready=1; break; fi
+ if "${ai_service[@]}" logs --no-color source-ai-worker | grep -Fq '"outcome":"PROVIDER_UNAVAILABLE"'; then ready=1; break; fi
  sleep 1
 done
 test "$ready" = 1
@@ -684,7 +684,7 @@ SET password_encryption='scram-sha-256';
 ALTER ROLE source_ai_worker LOGIN PASSWORD :'ai_password';
 SQL
 unset SOURCE_AI_WORKER_MODE SOURCE_AI_WORKER_DB_PASSWORD SOURCE_AI_WORKER_ORIGIN SOURCE_AI_WORKER_MODEL SOURCE_AI_WORKER_INTERVAL_SECONDS
-echo 'SOURCE-04n-001 PASS: isolated Compose AI worker provisioning, idle loop and graceful stop.'
+echo 'SOURCE-04n-001 PASS: isolated Compose AI worker provisioning, offline loop and graceful stop.'
 
 
 

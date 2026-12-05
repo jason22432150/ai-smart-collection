@@ -41,7 +41,11 @@ async function run({pool,config,mode,signal,log=()=>{}}){
  log({event:'source_ai_runner_ready',mode});
  if(mode==='--check')return 0;
  const worker=createSourceAiJobWorker({pool,provider:config.provider});
- return createSourceAiJobScheduler({worker,intervalMs:config.intervalMs,maxBackoffMs:config.maxBackoffMs}).run({signal,once:mode==='--once',log});
+ const guarded={async runOnce({signal}={}){
+  if(signal?.aborted||!await config.provider.ready({signal})||signal?.aborted)return 'PROVIDER_UNAVAILABLE';
+  return worker.runOnce({signal});
+ }};
+ return createSourceAiJobScheduler({worker:guarded,intervalMs:config.intervalMs,maxBackoffMs:config.maxBackoffMs}).run({signal,once:mode==='--once',log});
 }
 async function main(){
  const stop=new AbortController(),shutdown=()=>stop.abort(),log=r=>process.stdout.write(JSON.stringify(r)+'\n');

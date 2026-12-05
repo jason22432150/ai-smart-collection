@@ -76,6 +76,8 @@ jobs:
         run: node --test tests/source-ai-job-scheduler.test.cjs
       - name: SOURCE-04m-001 isolated AI runner startup checks
         run: node --test tests/source-ai-job-runner.test.cjs
+      - name: SOURCE-04o-001 AI provider readiness gate
+        run: node --test tests/source-ai-model-readiness.test.cjs
       - name: SOURCE-04b2d3c isolated kernel firewall verification
         timeout-minutes: 3
         run: bash scripts/ci/verify-source-egress-firewall.sh
