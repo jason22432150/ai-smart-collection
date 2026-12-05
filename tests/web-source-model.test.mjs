@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {captureInput,taskCreated,taskStatus,snapshotPage,snapshotDetail} from '../apps/web/server/lib/web-source-model.mjs';
+import {captureInput,taskCreated,taskStatus,snapshotPage,snapshotDetail,analysisPage} from '../apps/web/server/lib/web-source-model.mjs';
 const bookmarkId=randomUUID(),snapshotId=randomUUID(),jobId=randomUUID(),now=Date.now();
 const createdAt=new Date(now-1000).toISOString(),expiresAt=new Date(now+60000).toISOString();
 const row={snapshotId,captureMethod:'PLAIN_TEXT',parserVersion:1,capturedAt:createdAt,retentionUntil:expiresAt,coverage:'PARTIAL',contentTrust:'UNTRUSTED_SOURCE',truncated:false};
@@ -28,4 +28,14 @@ test('explicit capture consent and task identity are validated',()=>{
  const status={jobId,bookmarkId,operation:input.operation,status:'CAPTURED',attemptCount:1,nextAttemptAt:null,resultCode:'SNAPSHOT_STORED',createdAt,expiresAt,networkEnabled:false,leaseId:randomUUID()};
  assert.ok(!('leaseId' in taskStatus(status,bookmarkId,jobId)));
  assert.throws(()=>taskStatus({...status,jobId:randomUUID()},bookmarkId,jobId),e=>e.status===503);
+});
+
+test('AI analyses are private bounded text and exact-version DTOs',()=>{
+ const entry={analysisId:randomUUID(),provider:'local-openai',model:'fixture',promptVersion:1,createdAt,retentionUntil:expiresAt,analysisTrust:'UNVERIFIED_AI_OUTPUT',coverage:'PARTIAL',result:{summary:'<script>fixture</script>',keyPoints:[{text:'重點',evidence:'原文'}],category:'TECHNOLOGY',tags:['AI']},grantId:randomUUID()};
+ const page={bookmarkId,snapshotId,data:[entry],accessScope:'PRIVATE',sharingAuthorized:false};
+ const result=analysisPage(page,bookmarkId,snapshotId,now);
+ assert.equal(result.data[0].result.summary,entry.result.summary);assert.ok(!('grantId' in result.data[0]));
+ for(const v of [{...page,sharingAuthorized:true},{...page,snapshotId:randomUUID()},{...page,data:[entry,entry]},{...page,data:[{...entry,retentionUntil:createdAt}]},{...page,data:[{...entry,analysisTrust:'VERIFIED'}]},{...page,data:[{...entry,result:{...entry.result,tags:['AI','ai']}}]},{...page,data:[{...entry,result:{...entry.result,summary:'x'.repeat(1201)}}]}])
+  assert.throws(()=>analysisPage(v,bookmarkId,snapshotId,now),e=>e.status===503);
+ assert.deepEqual(analysisPage({...page,data:[]},bookmarkId,snapshotId,now).data,[]);
 });
