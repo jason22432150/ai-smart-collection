@@ -130,6 +130,25 @@ BEGIN
  RETURN jsonb_build_object('jobId',j.id,'dispatchId',j.dispatch_id,'grantId',j.grant_id,'ownerId',j.owner_id,'sessionId',j.session_id,
  'bookmarkId',j.bookmark_id,'snapshotId',j.snapshot_id,'releaseUntil',deadline);
 END $body$;
+-- Bind release of article text to the specific dispatch, not merely the grant.
+CREATE OR REPLACE FUNCTION public.source_ai_job_step(p_grant uuid,p_owner uuid,p_session uuid,p_bookmark uuid,p_snapshot uuid,
+ p_provider text,p_model text,p_lease uuid,p_action text,p_dispatch uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $body$
+DECLARE j public.source_ai_jobs%ROWTYPE; receipt jsonb;
+BEGIN
+ IF session_user<>'source_ai_worker' THEN RAISE EXCEPTION 'AI job step denied' USING ERRCODE='42501'; END IF;
+ IF p_action IS NULL OR p_action NOT IN ('CLAIM','CHECK') THEN RETURN NULL; END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.auth_users WHERE id=p_owner FOR UPDATE) THEN RETURN NULL; END IF;
+ SELECT * INTO j FROM public.source_ai_jobs WHERE grant_id=p_grant AND owner_id=p_owner AND session_id=p_session AND bookmark_id=p_bookmark
+ AND snapshot_id=p_snapshot AND provider_key=p_provider AND model_key=p_model AND dispatch_id=p_dispatch AND finished_at IS NULL
+ AND dispatch_until>clock_timestamp() FOR UPDATE;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ receipt:=public.source_ai_step(p_grant,p_owner,p_session,p_bookmark,p_snapshot,p_provider,p_model,p_lease,p_action);
+ IF receipt IS NULL OR j.dispatch_until<=clock_timestamp() THEN RETURN NULL; END IF;
+ RETURN receipt||jsonb_build_object('releaseUntil',LEAST(j.dispatch_until,(receipt->>'releaseUntil')::timestamptz));
+END $body$;
+REVOKE ALL ON FUNCTION public.source_ai_job_step(uuid,uuid,uuid,uuid,uuid,text,text,uuid,text,uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.source_ai_job_step(uuid,uuid,uuid,uuid,uuid,text,text,uuid,text,uuid) TO source_ai_worker;
 CREATE OR REPLACE FUNCTION public.store_source_ai_job_result(p_grant uuid,p_owner uuid,p_session uuid,p_bookmark uuid,p_snapshot uuid,
  p_provider text,p_model text,p_lease uuid,p_result jsonb,p_dispatch uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $body$
@@ -168,7 +187,7 @@ BEGIN
  OR has_function_privilege(r.oid,'public.source_ai_job_status(public.source_ai_jobs)','EXECUTE')
  OR (r.rolname<>'collection_api_runtime' AND (has_function_privilege(r.oid,'public.request_source_ai_job(uuid,uuid,uuid,uuid,uuid,text,text,text,text,timestamptz)','EXECUTE') OR has_function_privilege(r.oid,'public.get_source_ai_job(uuid,uuid,uuid,uuid,uuid,timestamptz)','EXECUTE')))
  OR (r.rolname<>'source_ai_operator' AND has_function_privilege(r.oid,'public.approve_source_ai_job(uuid,uuid,text,timestamptz)','EXECUTE'))
- OR (r.rolname<>'source_ai_worker' AND (has_function_privilege(r.oid,'public.reserve_source_ai_job(text,text)','EXECUTE') OR has_function_privilege(r.oid,'public.store_source_ai_job_result(uuid,uuid,uuid,uuid,uuid,text,text,uuid,jsonb,uuid)','EXECUTE') OR has_function_privilege(r.oid,'public.fail_source_ai_job(uuid,uuid,uuid)','EXECUTE')))))
+ OR (r.rolname<>'source_ai_worker' AND (has_function_privilege(r.oid,'public.reserve_source_ai_job(text,text)','EXECUTE') OR has_function_privilege(r.oid,'public.source_ai_job_step(uuid,uuid,uuid,uuid,uuid,text,text,uuid,text,uuid)','EXECUTE') OR has_function_privilege(r.oid,'public.store_source_ai_job_result(uuid,uuid,uuid,uuid,uuid,text,text,uuid,jsonb,uuid)','EXECUTE') OR has_function_privilege(r.oid,'public.fail_source_ai_job(uuid,uuid,uuid)','EXECUTE')))))
  THEN RAISE EXCEPTION 'unexpected AI job privileges'; END IF;
 END $verify$;
 COMMIT;
