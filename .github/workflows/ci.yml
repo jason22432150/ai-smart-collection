@@ -82,6 +82,8 @@ jobs:
         run: node --test tests/source-ai-tls-transport.test.cjs
       - name: SOURCE-04s-001 GPU reverse proxy mutual TLS
         run: node --test tests/source-ai-gpu-proxy.test.cjs
+      - name: SOURCE-04t-001 offline GPU certificate issuance
+        run: node --test tests/source-ai-gpu-pki.test.cjs
       - name: SOURCE-04b2d3c isolated kernel firewall verification
         timeout-minutes: 3
         run: bash scripts/ci/verify-source-egress-firewall.sh

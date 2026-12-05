@@ -702,3 +702,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04s-001 GPU Reverse Proxy
 
 [雙向 TLS 反向代理核心](docs/architecture/source-04s-gpu-reverse-proxy.md)：限制固定模型 API 與客戶端憑證；尚未安裝正式服務。
+
+## SOURCE-04t-001 GPU 離線憑證簽發
+
+[離線 CA 與分離憑證工具](docs/architecture/source-04t-gpu-pki.md)：專屬用途、SAN、期限與指紋；不會自動部署正式憑證。
