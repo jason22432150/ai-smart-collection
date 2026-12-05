@@ -10,16 +10,16 @@ function secureDir(dir){
  if(!path.isAbsolute(dir)||path.resolve(dir)!==dir||fs.realpathSync(dir)!==dir)throw fail();
  const s=fs.statSync(dir);if(!s.isDirectory()||(s.mode&0o077)!==0||s.uid!==process.getuid())throw fail();
 }
-function read(dir,name){
+function read(dir,name,consume=b=>b){
  secureDir(dir);
  const fd=fs.openSync(path.join(dir,name),fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
  try{
   const s=fs.fstatSync(fd);
   if(!s.isFile()||s.size<1||s.size>32768||s.uid!==process.getuid()||(s.mode&0o077)!==0)throw fail();
   const b=Buffer.alloc(32769);let n=0;
-  while(n<b.length){const c=fs.readSync(fd,b,n,b.length-n,null);if(!c)break;n+=c;}
+  while(n<b.length){const c=fs.readSync(fd,b,n,b.length-n,n);if(!c)break;n+=c;}
   if(n!==s.size||n>32768)throw fail();
-  return b.subarray(0,n);
+  return consume(b.subarray(0,n),fd);
  }finally{fs.closeSync(fd);}
 }
 function openssl(dir,...args){execFileSync('openssl',args,{cwd:dir,stdio:'ignore',timeout:30000,env:{PATH:process.env.PATH??'/usr/bin:/bin',LANG:'C'}});}
@@ -49,11 +49,14 @@ function issue(caDir,target,role,name,validity){
  return fresh(target,d=>{
   const write=(n,v)=>fs.writeFileSync(path.join(d,n),v,{mode:0o600,flag:'wx'});
   write('ca.crt',caBytes);
-  // CA private key is passed by stdin; never copied into a runtime bundle.
+  // Pass a validated regular file descriptor, not a socket-backed stdin.
   const ext='basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage='+ (role==='server'?'serverAuth':'clientAuth')+'\nsubjectAltName=DNS:'+name+'\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\n';
   write('leaf.ext',ext);
   openssl(d,'req','-new','-newkey','rsa:3072','-nodes','-sha256','-subj','/CN='+name,'-keyout',role+'.key','-out','leaf.csr');
-  execFileSync('openssl',['x509','-req','-in','leaf.csr','-CA','ca.crt','-CAkey','/dev/stdin','-set_serial','0x'+randomBytes(19).toString('hex'),'-days',duration,'-sha256','-extfile','leaf.ext','-out',role+'.crt'],{cwd:d,input:caKey,stdio:['pipe','ignore','ignore'],timeout:30000,env:{PATH:process.env.PATH??'/usr/bin:/bin',LANG:'C'}});
+  read(caDir,'ca.key',(current,fd)=>{
+   if(!current.equals(caKey))throw fail();
+   execFileSync('openssl',['x509','-req','-in','leaf.csr','-CA','ca.crt','-CAkey','/dev/fd/3','-set_serial','0x'+randomBytes(19).toString('hex'),'-days',duration,'-sha256','-extfile','leaf.ext','-out',role+'.crt'],{cwd:d,stdio:['ignore','ignore','ignore',fd],timeout:30000,env:{PATH:process.env.PATH??'/usr/bin:/bin',LANG:'C'}});
+  });
   fs.unlinkSync(path.join(d,'leaf.csr'));fs.unlinkSync(path.join(d,'leaf.ext'));
   for(const n of [role+'.key',role+'.crt'])fs.chmodSync(path.join(d,n),0o600);
   const leaf=new X509Certificate(read(d,role+'.crt'));
