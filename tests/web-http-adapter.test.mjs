@@ -159,7 +159,7 @@ test('concurrent BFF requests keep validated client IP separate and never forwar
 });
 
 test('source routes require private gateway and exact POST method',async()=>{
- const actions=['createSourceTask','getSourceTask','listSourceSnapshots','readSourceSnapshot','listSourceAnalyses'];
+ const actions=['createSourceTask','getSourceTask','listSourceSnapshots','readSourceSnapshot','listSourceAnalyses','createSourceAiJob','getSourceAiJob'];
  const off=createWebHttpAdapter({env:{WEB_AUTH_PREVIEW:'true'},makeService:()=>assert.fail()});
  const on=createWebHttpAdapter({env:privateEnv,makeService:()=>Object.fromEntries(actions.map(a=>[a,async()=>({status:200})]))});
  for(const action of actions){
