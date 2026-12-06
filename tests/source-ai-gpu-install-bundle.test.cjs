@@ -15,7 +15,7 @@ test('stage validates configuration and creates exclusive offline bundle',()=>{
   const config=['SOURCE_AI_GPU_BIND_ADDRESS=192.168.10.10','SOURCE_AI_GPU_TLS_PORT=18443','SOURCE_AI_GPU_UPSTREAM_PORT=8080','SOURCE_AI_GPU_MODEL=ci-model','SOURCE_AI_GPU_CLIENT_SHA256='+'a'.repeat(64)].join('\n')+'\n';
   fs.writeFileSync(p('config'),config,{mode:0o600});
   const args={config:p('config'),certDir:p('cert'),target:p('bundle')};
-  assert.deepEqual(stage(args),{staged:true,activated:false,files:6});
+  const staged=stage(args);assert.deepEqual(staged,{staged:true,activated:false,files:6,manifestSha256:createHash('sha256').update(fs.readFileSync(p('bundle/manifest.json'))).digest('hex')});
   const m=JSON.parse(fs.readFileSync(p('bundle/manifest.json')));
   assert.equal(m.activation,false);assert.equal(m.files.length,6);
   for(const f of m.files){const b=fs.readFileSync(p('bundle/'+f.path));assert.equal(b.length,f.bytes);assert.equal(createHash('sha256').update(b).digest('hex'),f.sha256);}

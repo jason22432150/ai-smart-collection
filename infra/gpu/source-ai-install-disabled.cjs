@@ -3,6 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {capture}=require('./source-ai-verify-bundle.cjs');
 const {inspect,command,exists}=require('./source-ai-host-preflight.cjs');
+const {assertTrustedRuntime}=require('./source-ai-root-snapshot.cjs');
 const fail=()=>Error('gpu_install_rejected');
 const fixed={program:'/opt/source-ai-gpu',config:'/etc/source-ai-gpu',unit:'/etc/systemd/system/source-ai-gpu-proxy.service'};
 function protectedAncestors(p){
@@ -52,6 +53,7 @@ function account(){
 }
 function install(snapshot,approvedHash){
  if(process.platform!=='linux'||process.getuid?.()!==0||!/^[0-9a-f]{64}$/.test(approvedHash))throw fail();
+ assertTrustedRuntime(0);
  protectedAncestors(__dirname);
  protectedAncestors(snapshot);
  protectedAncestors(path.join(snapshot,'tls'));

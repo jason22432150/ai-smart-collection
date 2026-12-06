@@ -59,8 +59,9 @@ function stage({config,certDir,target}){
    fs.writeFileSync(path.join(target,name),b,{mode:0o600,flag:'wx'});
    manifest.push({path:name,sha256:sha(b),bytes:b.length});
   }
-  fs.writeFileSync(path.join(target,'manifest.json'),JSON.stringify({version:1,activation:false,files:manifest},null,2)+'\n',{mode:0o600,flag:'wx'});
-  return {staged:true,activated:false,files:manifest.length};
+  const manifestBytes=Buffer.from(JSON.stringify({version:1,activation:false,files:manifest},null,2)+'\n');
+  fs.writeFileSync(path.join(target,'manifest.json'),manifestBytes,{mode:0o600,flag:'wx'});
+  return {staged:true,activated:false,files:manifest.length,manifestSha256:sha(manifestBytes)};
  }catch(e){fs.rmSync(target,{recursive:true,force:true});throw e;}
 }
 if(require.main===module){

@@ -92,6 +92,8 @@ jobs:
         run: node --test tests/source-ai-gpu-host-preflight.test.cjs
       - name: SOURCE-04y-001 GPU disabled installation publication
         run: node --test tests/source-ai-gpu-install-disabled.test.cjs
+      - name: SOURCE-04z-001 GPU root-owned snapshot handoff
+        run: node --test tests/source-ai-gpu-root-snapshot.test.cjs
       - name: SOURCE-04b2d3c isolated kernel firewall verification
         timeout-minutes: 3
         run: bash scripts/ci/verify-source-egress-firewall.sh

@@ -726,3 +726,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04y-001 GPU 未啟用安裝程序
 
 [首次安裝與檔案復原](docs/architecture/source-04y-gpu-install-disabled.md)：待可信快照交接、主機實測及防火牆驗收，不得提前正式啟用。
+
+## SOURCE-04z-001 GPU Root Snapshot 安全交接
+
+[使用者安裝組件至 root-owned snapshot](docs/architecture/source-04z-gpu-root-snapshot.md)：需人工核對 manifest SHA-256；不執行正式安裝或啟用服務。
