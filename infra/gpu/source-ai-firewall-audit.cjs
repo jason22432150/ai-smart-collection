@@ -232,6 +232,27 @@ function auditV2Identity(config,probe={command,platform:process.platform}){
  }
  return {policyVersion:2,proxyUid:uid,checks,findings,applyAllowed:false};
 }
+// Quiescence-only inspection is used before deleting an approved table.
+function auditV2Idle(config,probe={command,platform:process.platform}){
+ require('./source-ai-firewall-policy.cjs').renderV2(config);
+ const uid=config.proxyUid,checks={},findings=[];
+ const set=(key,state,code,detail)=>{checks[key]=state;if(state!=='pass')findings.push({code,severity:state==='blocked'?'blocker':'unknown',detail});};
+ const run=(name,args)=>{try{return probe.command(name,args);}catch{return {status:126,stdout:''};}};
+ if(probe.platform!=='linux')set('proxy_uid_idle','unknown','unsupported_platform','Linux is required');
+ else{
+ try{
+  const r=run('ps',['-eo','ruid=,euid=,suid=,fuid=,pid=']);
+  if(r?.status!==0||typeof r.stdout!=='string')throw Error();
+  const data=r.stdout.trim().split('\n').map(x=>x.trim().split(/\s+/));
+  if(!data.length||data.some(x=>x.length!==5||x.some(v=>!/^\d+$/.test(v))))throw Error();
+  const busy=data.some(x=>x.slice(0,4).includes(uid));
+  set('proxy_uid_idle',busy?'blocked':'pass','proxy_uid_in_use','At least one visible process already uses the dedicated UID; stop and review before first-install');
+ }catch{
+  set('proxy_uid_idle','unknown','proxy_process_inspection_unavailable','Could not inspect visible process UID identities');
+ }
+ }
+ return {policyVersion:2,proxyUid:uid,checks,findings,applyAllowed:false};
+}
 function auditV2(config,probe={command,platform:process.platform}){
  require('./source-ai-firewall-policy.cjs').renderV2(config);
  const uid=config.proxyUid;
@@ -250,16 +271,9 @@ function auditV2(config,probe={command,platform:process.platform}){
  const identity=auditV2Identity(config,probe);
  Object.assign(checks,identity.checks);
  findings.push(...identity.findings);
- try{
-  const r=run('ps',['-eo','ruid=,euid=,suid=,fuid=,pid=']);
-  if(r?.status!==0||typeof r.stdout!=='string')throw Error();
-  const data=r.stdout.trim().split('\n').map(x=>x.trim().split(/\s+/));
-  if(!data.length||data.some(x=>x.length!==5||x.some(v=>!/^\d+$/.test(v))))throw Error();
-  const busy=data.some(x=>x.slice(0,4).includes(uid));
-  set('proxy_uid_idle',busy?'blocked':'pass','proxy_uid_in_use','At least one visible process already uses the dedicated UID; stop and review before first-install');
- }catch{
-  set('proxy_uid_idle','unknown','proxy_process_inspection_unavailable','Could not inspect visible process UID identities');
- }
+ const idle=auditV2Idle(config,probe);
+ Object.assign(checks,idle.checks);
+ findings.push(...idle.findings);
  try{
   const routes=parseJson(run('ip',['-j','route','get',config.workerAddress,'from',config.address,'uid',uid]));
   const route=routes[0];
@@ -298,4 +312,4 @@ function main(){
  if(!report.readyForOperatorReview)process.exitCode=2;
 }
 if(require.main===module){try{main();}catch{console.error('gpu_firewall_audit_failed');process.exitCode=2;}}
-module.exports={audit,auditV2,auditV2Identity,endpointPort,targetDport};
+module.exports={audit,auditV2,auditV2Identity,auditV2Idle,endpointPort,targetDport};
