@@ -195,15 +195,18 @@ jobs:
         run: node --test tests/source-ai-gpu-firewall-policy.test.cjs
       - name: SOURCE-04AC-002-R05 read-only host firewall conflict audit tests
         run: node --test tests/source-ai-gpu-firewall-audit.test.cjs
+      - name: SOURCE-04AC-003-R01 firewall transaction unit tests
+        run: node --test tests/source-ai-gpu-firewall-transaction.test.cjs
       - name: Install nftables test dependency
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends nftables iproute2
-      - name: SOURCE-04AC-001 real isolated nftables ingress acceptance
+      - name: SOURCE-04AC-001/003 real isolated nftables ingress, transaction and rollback acceptance
         run: |
           set -o pipefail
           sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="${{ runner.environment }}" bash scripts/ci/verify-source-gpu-firewall.sh "$PWD" "$(command -v node)" | tee "$RUNNER_TEMP/gpu-firewall-acceptance.log"
           grep -Fxq 'SOURCE-04AC-001 isolated nftables ingress acceptance: PASS' "$RUNNER_TEMP/gpu-firewall-acceptance.log"
+          grep -Fxq 'SOURCE-04AC-003 isolated nftables transaction and rollback acceptance: PASS' "$RUNNER_TEMP/gpu-firewall-acceptance.log"
   gpu-systemd:
     name: GPU / native Ubuntu systemd lifecycle
     runs-on: ubuntu-24.04

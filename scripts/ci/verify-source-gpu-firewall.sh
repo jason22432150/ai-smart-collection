@@ -13,10 +13,12 @@ server="sagpu-s-$$"
 client="sagpu-c-$$"
 other="sagpu-o-$$"
 server_pid=''
+tls_pid=''
 created=()
 cleanup() {
   rc=$?
   trap - EXIT
+  if [ -n "$tls_pid" ]; then kill "$tls_pid" 2>/dev/null || true; wait "$tls_pid" 2>/dev/null || true; fi
   if [ -n "$server_pid" ]; then kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true; fi
   for ns in "$server" "$client" "$other"; do
     if printf '%s\n' "${created[@]}" | grep -Fxq "$ns"; then ip netns del "$ns" || true; fi
@@ -123,4 +125,84 @@ probe "$other" 192.168.251.1 18081 - allow
 ip netns exec "$server" nft delete table inet source_ai_gpu
 probe "$client" 192.168.250.1 18080 - allow
 probe "$client" 192.168.250.1 18443 192.168.250.3 allow
+
+# SOURCE-04AC-003 transaction acceptance remains inside this disposable namespace.
+kill "$server_pid" 2>/dev/null || true
+wait "$server_pid" 2>/dev/null || true
+server_pid=''
+cat > "$tmp/loopback-listen.py" <<'PY'
+import socket, selectors, sys
+sel = selectors.DefaultSelector()
+listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+listener.bind(('127.0.0.1', 18080))
+listener.listen(16)
+sel.register(listener, selectors.EVENT_READ)
+with open(sys.argv[1], 'x') as f:
+    f.write('ready\n')
+while True:
+    for key, _ in sel.select():
+        conn, _ = key.fileobj.accept()
+        with conn:
+            conn.sendall(b'OK')
+PY
+ip netns exec "$server" python3 "$tmp/loopback-listen.py" "$tmp/loopback-ready" &
+server_pid=$!
+for i in $(seq 1 50); do
+  if [ -f "$tmp/loopback-ready" ]; then break; fi
+  kill -0 "$server_pid"
+  sleep 0.1
+done
+test -f "$tmp/loopback-ready"
+policy_sha="$(sha256sum "$tmp/policy.nft" | awk '{print $1}')"
+ip netns exec "$server" "$nodebin" "$root/infra/gpu/source-ai-firewall-transaction.cjs" \
+  --apply 192.168.250.1 192.168.250.2 gpuin0 18443 18080 \
+  "$policy_sha" APPLY-SOURCE-AI-GPU-FIREWALL "$tmp/state-drift"
+ip netns exec "$server" nft add rule inet source_ai_gpu gpu_input tcp dport 18081 counter drop
+if ip netns exec "$server" "$nodebin" "$root/infra/gpu/source-ai-firewall-transaction.cjs" --rollback "$tmp/state-drift"; then
+  echo "drifted firewall rollback unexpectedly succeeded" >&2
+  exit 1
+fi
+ip netns exec "$server" nft list table inet source_ai_gpu | grep -F 'tcp dport 18081'
+ip netns exec "$server" nft delete table inet source_ai_gpu
+rm -rf -- "$tmp/state-drift"
+ip netns exec "$server" "$nodebin" "$root/infra/gpu/source-ai-firewall-transaction.cjs" \
+  --apply 192.168.250.1 192.168.250.2 gpuin0 18443 18080 \
+  "$policy_sha" APPLY-SOURCE-AI-GPU-FIREWALL "$tmp/state-clean"
+ip netns exec "$server" "$nodebin" "$root/infra/gpu/source-ai-firewall-transaction.cjs" --status "$tmp/state-clean" | grep -F '"status":"active"'
+cat > "$tmp/tls-listen.py" <<'PY'
+import socket, selectors, sys
+sel = selectors.DefaultSelector()
+listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+listener.bind(('0.0.0.0', 18443))
+listener.listen(16)
+sel.register(listener, selectors.EVENT_READ)
+with open(sys.argv[1], 'x') as f:
+    f.write('ready\n')
+while True:
+    for key, _ in sel.select():
+        conn, _ = key.fileobj.accept()
+        with conn:
+            conn.sendall(b'OK')
+PY
+ip netns exec "$server" python3 "$tmp/tls-listen.py" "$tmp/tls-ready" &
+tls_pid=$!
+for i in $(seq 1 50); do
+  if [ -f "$tmp/tls-ready" ]; then break; fi
+  kill -0 "$tls_pid"
+  sleep 0.1
+done
+test -f "$tmp/tls-ready"
+probe "$client" 192.168.250.1 18443 192.168.250.2 allow
+probe "$client" 192.168.250.1 18443 192.168.250.3 drop
+ip netns exec "$server" "$nodebin" "$root/infra/gpu/source-ai-firewall-transaction.cjs" --rollback "$tmp/state-clean"
+ip netns exec "$server" "$nodebin" "$root/infra/gpu/source-ai-firewall-transaction.cjs" --status "$tmp/state-clean" | grep -F '"status":"rolled_back"'
+if ip netns exec "$server" nft list ruleset | grep -Fq 'source_ai_gpu'; then exit 1; fi
+probe "$client" 192.168.250.1 18443 192.168.250.3 allow
+kill "$tls_pid" 2>/dev/null || true
+wait "$tls_pid" 2>/dev/null || true
+tls_pid=''
+printf 'SOURCE-04AC-003 isolated nftables transaction and rollback acceptance: PASS\n'
+
 printf 'SOURCE-04AC-001 isolated nftables ingress acceptance: PASS\n'
