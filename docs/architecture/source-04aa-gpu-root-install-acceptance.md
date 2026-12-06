@@ -15,3 +15,6 @@ Acceptance checks:
 The test deliberately replaces `/usr/bin/systemctl` inside the disposable container with a read-only probe shim. Therefore no systemd manager is started, no daemon-reload/enable/start/stop is issued, no firewall is changed, and no proxy listener is opened. The dummy upstream listener is loopback-only and exists only inside the container.
 
 This is genuine UID 0 filesystem/account installation testing, not simulated ownership. It is not proof of a live systemd lifecycle, host firewall enforcement, GPU model connectivity, or production Ubuntu host compatibility. The user's GPU server remains untouched. Next acceptance stage must use a dedicated disposable Ubuntu VM with a real systemd PID 1, then separately validate firewall rules and llama.cpp mTLS connectivity before production deployment. iOS development remains paused.
+
+
+R02 correction: CI #418 did not print the expected PASS marker; Docker stdin was not attached, so its successful exit was not evidence of the root install. Attach stdin, remove stale outer-shell quote escapes, and require the final PASS marker. Actual acceptance remains pending the corrected run.

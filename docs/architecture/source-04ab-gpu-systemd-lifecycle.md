@@ -1,6 +1,6 @@
 # SOURCE-04AB-001 — Ubuntu 24.04 systemd lifecycle and live mTLS acceptance
 
-The CI API-container job builds an Ubuntu 24.04 image with Node 22 and starts a disposable systemd PID 1 container. The container has its own network namespace and is destroyed after the test. The test uses the real Ubuntu systemd manager, not the 04AA systemctl shim.
+A dedicated GitHub-hosted ubuntu-24.04 VM runs the native systemd PID 1 manager with Node 22. The former nested systemd container timed out at manager readiness in CI #420; exact boot cause was not logged. No privileged Docker container or host cgroup mount is needed. The script checks the disposable runner environment, checks fixed paths/accounts/ports, copies trusted test files, and uses an isolated veth pair with private test address.
 
 Acceptance coverage:
 
@@ -13,6 +13,6 @@ Acceptance coverage:
 - Verify a valid client certificate and pinned fingerprint, reject a different client certificate, reject a missing client certificate, accept a valid chat-completion request, and reject an invalid model request.
 - Confirm the listener closes after systemd stops the service.
 
-The container is launched privileged only so systemd can manage its own service cgroups and mount namespaces. The container has a separate network namespace, is ephemeral, and does not mount or modify the user's GPU host. No host firewall rules are changed, no production credentials are used, and no real GPU/llama.cpp process is contacted.
+The dedicated runner performs root-only test installation with disposable credentials, uses a private test-only interface, and stops services/removes the interface/restores any replaced Node executable on exit. Other fixture accounts/files are destroyed with the VM. No production credentials, firewall changes or physical GPU are involved. Do not run this script on a self-hosted or production host. CI requires the final PASS marker.
 
-This proves a real systemd lifecycle and live mTLS path inside Ubuntu 24.04 container isolation. It does not prove behavior on the physical GPU host, its firewall/NAT/WireGuard configuration, GPU inference availability, or hardware-specific kernel policy. Production deployment remains blocked until the actual target host is independently inspected and approved. iOS development remains paused.
+A successful test proves a real systemd lifecycle and live mTLS path on the disposable Ubuntu 24.04 VM. It does not prove behavior on the physical GPU host, its firewall/NAT/WireGuard configuration, GPU inference availability, or hardware-specific kernel policy. Production deployment remains blocked until the actual target host is independently inspected and approved. iOS development remains paused.

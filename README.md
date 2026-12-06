@@ -737,4 +737,4 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 
 ## SOURCE-04AB-001 GPU systemd 實際生命週期與 mTLS 驗收
 
-[Ubuntu 24.04 systemd PID 1、服務啟停與雙向 TLS 實測](docs/architecture/source-04ab-gpu-systemd-lifecycle.md)：僅在一次性隔離容器執行，不部署到正式 GPU 主機。
+[Ubuntu 24.04 原生 systemd PID 1、服務啟停與雙向 TLS 實測](docs/architecture/source-04ab-gpu-systemd-lifecycle.md)：僅在一次性 GitHub-hosted VM 執行，不部署到正式 GPU 主機。

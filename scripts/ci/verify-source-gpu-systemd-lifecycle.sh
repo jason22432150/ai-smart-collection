@@ -1,56 +1,60 @@
 #!/usr/bin/env bash
 set -euo pipefail
-
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-IMAGE="source-ai-gpu-systemd-ci"
-CID="source-ai-gpu-systemd-${GITHUB_RUN_ID:-local}-$$"
-
+# Only the dedicated, disposable GitHub-hosted Ubuntu VM may run this test.
+test "$EUID" -eq 0
+test "$#" -eq 2
+test "$GITHUB_ACTIONS" = true
+test "$RUNNER_ENVIRONMENT" = github-hosted
+test "$(cat /proc/1/comm)" = systemd
+. /etc/os-release
+test "$ID" = ubuntu
+test "$VERSION_ID" = 24.04
+root="$(realpath "$1")"
+nodebin="$(realpath "$2")"
+test "$("$nodebin" -p 'process.versions.node.split(".")[0]')" = 22
+# Fail before modifying anything if fixed resources already exist.
+for p in /opt/source-ai-bootstrap /opt/source-ai-gpu /etc/source-ai-gpu /var/lib/source-ai-gpu /home/gpu-stage /etc/systemd/system/source-ai-gpu-proxy.service /run/source-ai-test-upstream.cjs /run/source-ai-test-client.cjs /usr/bin/node.source-ai-ci-backup; do
+  test ! -e "$p" && test ! -L "$p"
+done
+for u in gpu-stage source-ai-gpu; do
+  ! getent passwd "$u"
+  ! getent group "$u"
+done
+! ip link show sourceaici0 >/dev/null 2>&1
+! ip link show sourceaici1 >/dev/null 2>&1
+! ip -4 addr show | grep -Fq '192.168.254.253/'
+! ss -H -ltn | grep -Eq ':(18080|18443)([[:space:]]|$)'
+node_changed=0
+node_saved=0
 cleanup() {
-  docker rm -f "$CID" >/dev/null 2>&1 || true
+  rc=$?
+  trap - EXIT
+  if [ "$rc" -ne 0 ]; then
+    systemctl status --no-pager source-ai-gpu-proxy.service source-ai-test-upstream.service || true
+    journalctl -u source-ai-gpu-proxy.service -u source-ai-test-upstream.service --no-pager -n 100 || true
+  fi
+  systemctl stop source-ai-gpu-proxy.service source-ai-test-upstream.service >/dev/null 2>&1 || true
+  ip link del sourceaici0 >/dev/null 2>&1 || true
+  if [ "$node_changed" = 1 ]; then rm -f /usr/bin/node; fi
+  if [ "$node_saved" = 1 ]; then mv /usr/bin/node.source-ai-ci-backup /usr/bin/node; fi
+  # Remaining fixture files/accounts are destroyed with this dedicated VM.
+  exit "$rc"
 }
 trap cleanup EXIT
-
-# Ubuntu 24.04 with the Node 22 runtime copied from the official Node image.
-docker build --tag "$IMAGE" --file - "$ROOT" <<'DOCKERFILE'
-FROM node:22-bookworm AS node_runtime
-FROM ubuntu:24.04
-COPY --from=node_runtime /usr/local/bin/node /usr/local/bin/node
-RUN apt-get update -qq \
- && apt-get install -y --no-install-recommends systemd systemd-sysv openssl iproute2 passwd util-linux ca-certificates libstdc++6 \
- && ln -sf /usr/local/bin/node /usr/bin/node \
- && apt-get clean \
- && rm -rf /var/lib/apt/lists/*
-STOPSIGNAL SIGRTMIN+3
-CMD ["/sbin/init"]
-DOCKERFILE
-
-# This is an ephemeral, privileged container with its own network namespace.
-# The GitHub-hosted runner is disposable; no user GPU host is touched.
-docker run --detach \
-  --name "$CID" \
-  --privileged \
-  --cgroupns=private \
-  --tmpfs /run \
-  --tmpfs /run/lock \
-  --tmpfs /tmp \
-  --volume /sys/fs/cgroup:/sys/fs/cgroup:rw \
-  --volume "$ROOT:/workspace:ro" \
-  "$IMAGE" >/dev/null
-
-ready=0
-for i in $(seq 1 45); do
-  if docker exec "$CID" systemctl show --property=Version --value >/dev/null 2>&1; then
-    ready=1
-    break
+if [ "$(readlink -f /usr/bin/node || true)" != "$nodebin" ]; then
+  if [ -e /usr/bin/node ] || [ -L /usr/bin/node ]; then
+    mv /usr/bin/node /usr/bin/node.source-ai-ci-backup
+    node_saved=1
   fi
-  sleep 2
-done
-if [ "$ready" -ne 1 ]; then
-  docker logs "$CID" || true
-  exit 1
+  node_changed=1
+  install -o root -g root -m 0755 "$nodebin" /usr/bin/node
 fi
+test "$(/usr/bin/node -p 'process.versions.node.split(".")[0]')" = 22
+install -d -o root -g root -m 0755 /opt/source-ai-bootstrap
+for name in source-ai-root-snapshot.cjs source-ai-verify-bundle.cjs source-ai-host-preflight.cjs source-ai-reverse-proxy.cjs source-ai-install-disabled.cjs source-ai-gpu-proxy.service source-ai-pki.cjs source-ai-install-bundle.cjs; do
+  install -o root -g root -m 0644 "$root/infra/gpu/$name" "/opt/source-ai-bootstrap/$name"
+done
 
-docker exec -i "$CID" bash -euo pipefail -s <<'CONTAINER'
 test "$(cat /proc/1/comm)" = systemd
 systemd_version="$(systemctl show --property=Version --value)"
 printf "Ubuntu systemd version: %s\n" "$systemd_version"
@@ -59,15 +63,19 @@ useradd --create-home --home-dir /home/gpu-stage --shell /bin/bash gpu-stage
 chmod 0700 /home/gpu-stage
 stage_uid="$(id -u gpu-stage)"
 
-bind_address="$(/usr/bin/node -e 'const os=require("node:os");const xs=Object.values(os.networkInterfaces()).flat().filter(x=>x&&x.family==="IPv4"&&!x.internal&&/^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(x.address));if(!xs.length)process.exit(1);process.stdout.write(xs[0].address)')"
-test -n "$bind_address"
+bind_address=192.168.254.253
+ip link add sourceaici0 type veth peer name sourceaici1
+ip addr add "$bind_address/32" dev sourceaici0
+ip link set sourceaici0 up
+ip link set sourceaici1 up
+printf 'CI-only private interface ready\n'
 
 # Create independent server and client credentials. The configured pin is
 # the actual fingerprint of the authorized client certificate.
-runuser -u gpu-stage -- /usr/bin/node /workspace/infra/gpu/source-ai-pki.cjs init-ca /home/gpu-stage/ca 365 >/dev/null
-runuser -u gpu-stage -- /usr/bin/node /workspace/infra/gpu/source-ai-pki.cjs issue /home/gpu-stage/ca /home/gpu-stage/server server gpu.internal 30 >/dev/null
-client_json="$(runuser -u gpu-stage -- /usr/bin/node /workspace/infra/gpu/source-ai-pki.cjs issue /home/gpu-stage/ca /home/gpu-stage/client-good client gpu-client.internal 30)"
-runuser -u gpu-stage -- /usr/bin/node /workspace/infra/gpu/source-ai-pki.cjs issue /home/gpu-stage/ca /home/gpu-stage/client-wrong client gpu-wrong.internal 30 >/dev/null
+runuser -u gpu-stage -- /usr/bin/node /opt/source-ai-bootstrap/source-ai-pki.cjs init-ca /home/gpu-stage/ca 365 >/dev/null
+runuser -u gpu-stage -- /usr/bin/node /opt/source-ai-bootstrap/source-ai-pki.cjs issue /home/gpu-stage/ca /home/gpu-stage/server server gpu.internal 30 >/dev/null
+client_json="$(runuser -u gpu-stage -- /usr/bin/node /opt/source-ai-bootstrap/source-ai-pki.cjs issue /home/gpu-stage/ca /home/gpu-stage/client-good client gpu-client.internal 30)"
+runuser -u gpu-stage -- /usr/bin/node /opt/source-ai-bootstrap/source-ai-pki.cjs issue /home/gpu-stage/ca /home/gpu-stage/client-wrong client gpu-wrong.internal 30 >/dev/null
 client_fingerprint="$(/usr/bin/node -e 'process.stdout.write(JSON.parse(process.argv[1]).fingerprint256)' "$client_json")"
 test "${#client_fingerprint}" -eq 64
 
@@ -81,22 +89,10 @@ EOF
 chown gpu-stage:gpu-stage /home/gpu-stage/gpu.env
 chmod 0600 /home/gpu-stage/gpu.env
 
-stage_output="$(runuser -u gpu-stage -- /usr/bin/node /workspace/infra/gpu/source-ai-install-bundle.cjs --stage /home/gpu-stage/gpu.env /home/gpu-stage/server /home/gpu-stage/bundle)"
+stage_output="$(runuser -u gpu-stage -- /usr/bin/node /opt/source-ai-bootstrap/source-ai-install-bundle.cjs --stage /home/gpu-stage/gpu.env /home/gpu-stage/server /home/gpu-stage/bundle)"
 manifest_hash="$(/usr/bin/node -e 'process.stdout.write(JSON.parse(process.argv[1]).manifestSha256)' "$stage_output")"
 test "${#manifest_hash}" -eq 64
 
-# Copy the exact trusted runtime into a root-owned, non-writable bootstrap.
-install -d -o root -g root -m 0755 /opt/source-ai-bootstrap
-for name in \
-  source-ai-root-snapshot.cjs \
-  source-ai-verify-bundle.cjs \
-  source-ai-host-preflight.cjs \
-  source-ai-reverse-proxy.cjs \
-  source-ai-install-disabled.cjs \
-  source-ai-gpu-proxy.service
-do
-  install -o root -g root -m 0644 "/workspace/infra/gpu/$name" "/opt/source-ai-bootstrap/$name"
-done
 install -d -o root -g root -m 0700 /var/lib/source-ai-gpu
 install -d -o root -g root -m 0700 /var/lib/source-ai-gpu/snapshots
 snapshot_output="$(/usr/bin/node /opt/source-ai-bootstrap/source-ai-root-snapshot.cjs --capture /home/gpu-stage/bundle "$stage_uid" /var/lib/source-ai-gpu/snapshots approved-gpu-ci "$manifest_hash")"
@@ -136,7 +132,11 @@ systemctl daemon-reload
 systemd-analyze verify /etc/systemd/system/source-ai-gpu-proxy.service
 enabled="$(systemctl is-enabled source-ai-gpu-proxy.service 2>/dev/null || true)"
 test "$enabled" = disabled
+! systemctl is-active --quiet source-ai-gpu-proxy.service
+! ss -H -ltn | grep -Eq "(:18443)([[:space:]]|$)"
+printf "Disabled installation verified\n"
 
+printf "Starting systemd-managed proxy\n"
 systemctl start source-ai-gpu-proxy.service
 ready=0
 for i in $(seq 1 30); do
@@ -180,7 +180,7 @@ function request({identity='good',method='GET',path='/v1/models',payload}={}){
   headers['Content-Length']=String(body.length);
  }
  const options={
-  hostname:'gpu.internal',port:18443,path,method,headers,ca,
+  agent:false,hostname:'gpu.internal',port:18443,path,method,headers,ca,
   lookup:(hostname,opts,callback)=>{
    if(opts.all)return callback(null,[{address:bind,family:4}]);
    callback(null,bind,4);
@@ -195,7 +195,7 @@ function request({identity='good',method='GET',path='/v1/models',payload}={}){
  }
  return new Promise((resolve,reject)=>{
   const req=https.request(options,res=>{
-   const chunks=[];res.on('data',c=>chunks.push(c));res.on('end',()=>resolve({status:res.statusCode,body:Buffer.concat(chunks).toString('utf8')}));
+   const chunks=[];res.on('error',reject);res.on('data',c=>chunks.push(c));res.on('end',()=>resolve({status:res.statusCode,body:Buffer.concat(chunks).toString('utf8')}));
   });
   req.setTimeout(5000,()=>req.destroy(new Error('client_timeout')));
   req.on('error',reject);
@@ -231,6 +231,7 @@ function request({identity='good',method='GET',path='/v1/models',payload}={}){
 CLIENT
 
 BIND_ADDRESS="$bind_address" /usr/bin/node /run/source-ai-test-client.cjs
+old_pid="$pid"
 systemctl restart source-ai-gpu-proxy.service
 ready=0
 for i in $(seq 1 30); do
@@ -238,6 +239,9 @@ for i in $(seq 1 30); do
   sleep 1
 done
 test "$ready" -eq 1
+new_pid="$(systemctl show --property=MainPID --value source-ai-gpu-proxy.service)"
+test "$new_pid" -gt 1
+test "$new_pid" != "$old_pid"
 BIND_ADDRESS="$bind_address" /usr/bin/node /run/source-ai-test-client.cjs
 
 systemctl stop source-ai-gpu-proxy.service
@@ -257,4 +261,3 @@ printf "systemd_start_restart_stop=verified\n"
 printf "mTLS_client_pin_and_proxy_routes=verified\n"
 printf "service_enablement=disabled\n"
 printf "firewall_changes=not_performed\n"
-CONTAINER
