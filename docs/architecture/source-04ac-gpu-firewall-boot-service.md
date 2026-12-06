@@ -27,13 +27,26 @@ sudo systemctl status source-ai-gpu-firewall-restore.service
 
 The installer never runs these commands. Enabling the unit is an explicit operator decision and causes the oneshot to run on subsequent boots. Starting the proxy also pulls the restore unit as a required dependency when a transaction journal exists; a failed restore blocks proxy startup.
 
-To stop future automatic restoration:
+To disable boot-time activation of both the proxy and restore units:
 
 ```sh
-sudo systemctl disable --now source-ai-gpu-firewall-restore.service
+sudo systemctl disable --now source-ai-gpu-proxy.service source-ai-gpu-firewall-restore.service
 ```
 
-Stopping or disabling the oneshot does not remove rules already applied to the running kernel. If rollback is required, inspect the dedicated table and then use the transaction's explicit `--rollback` operation. Never flush the host ruleset.
+This stops both units and removes their boot-time activation links. It does **not** remove firewall rules already applied to the running kernel. The proxy's `Requires=source-ai-gpu-firewall-restore.service` dependency is independent of whether the restore unit is enabled: manually starting the proxy while a transaction journal exists still pulls in the restore unit. Do not use `disable` as a way to run the proxy without its approved firewall policy.
+
+### Retiring an approved firewall transaction
+
+If the firewall transaction must be retired, stop both services first, inspect the transaction, then perform the explicit rollback:
+
+```sh
+sudo systemctl disable --now source-ai-gpu-proxy.service source-ai-gpu-firewall-restore.service
+sudo /usr/bin/node /opt/source-ai-gpu/source-ai-firewall-transaction.cjs --status
+sudo /usr/bin/node /opt/source-ai-gpu/source-ai-firewall-transaction.cjs --rollback
+sudo /usr/bin/node /opt/source-ai-gpu/source-ai-firewall-transaction.cjs --status
+```
+
+Only proceed with rollback after confirming the dedicated table and journal are in an expected state; drifted or unmanaged tables require manual review. Rollback removes only the dedicated `inet source_ai_gpu` table and retains the root-only journal with status `rolled_back`. Because the proxy requires the restore unit, a later attempt to start the proxy with this terminal journal fails closed until a new transaction is explicitly approved and installed. This is intentional: do not delete the journal to bypass the dependency. Never flush the host ruleset.
 
 ## CI acceptance boundary
 
