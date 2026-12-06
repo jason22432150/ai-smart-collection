@@ -210,16 +210,19 @@ V2 Apply/Restore/Rollback/Status/Activate flags are rejected, no transaction
 state is created, service ordering stays V1-only, and staging/install cannot
 activate V2.
 
-This is an explicit deployment hold, not an assertion that the V2 APIs are
-a security boundary against arbitrary root code. The V2 candidate functions
-remain exported for injected CI tests in the transaction module copied by
-the offline bundle. Root can execute arbitrary code; the protection here is
-that no V2 production CLI, service command, or installer activation path is
-wired. If a stronger module-level separation is required before production,
-move V2 candidate implementation into a CI-only module that is not shipped.
-Do not activate V2 until target-host manager visibility, service lifecycle,
-controlled V1-to-V2 migration, operator approval, and recovery procedures
-are implemented and independently accepted.
+This is an explicit deployment hold, not an assertion that test-only APIs
+are a security boundary against arbitrary root code. R28 moved the V2
+controller and V2 journal validator into
+`tests/source-ai-gpu-firewall-v2-transaction.support.cjs`. The production
+transaction module no longer contains or exports V2 lifecycle methods.
+Shared V1 primitives are exposed to the test adapter only when CI explicitly
+sets `SOURCE_AI_GPU_TEST_SUPPORT=1`. This reduces accidental activation
+surface but is not a defense against arbitrary root code. No V2 production
+CLI, service command, or installer activation path is wired.
+Do not activate V2 until target-host manager visibility, controlled
+V1-to-V2 migration, operator approval, production proxy-quiescence
+orchestration, and recovery procedures are implemented and independently
+accepted.
 
 ## CI-only V2 controller separation (R28)
 
@@ -232,16 +235,44 @@ constants and V2 snapshot validation are absent from the production module,
 and that the offline installer/bundle never references the test adapter.
 This is code-path separation, not a defense against arbitrary root code.
 
-CI #469 is the last accepted validation of the pre-separation revision.
-R28 requires a new CI run before this refactor can be considered verified.
+R29 updated the egress acceptance harness to load the V2 snapshot helper
+from the test-only module. CI #471 passed all eight jobs against R29 commit
+`0586fcb16d0659b8e5dad1784cd56a64f8a2727f`. CI #470 had exposed that stale
+harness import; its V2 egress step was skipped and that run is not accepted.
+
+## Proxy/restore dependency lifecycle acceptance (SOURCE-04AC-010 R01/R02)
+
+The native Ubuntu 24.04 systemd acceptance now exercises the actual proxy
+service and restore dependency together, not just the two unit files in
+isolation:
+
+- With no journal, `ConditionPathExists` skips the restore oneshot and the
+  existing proxy can still start.
+- With an approved V1 journal and missing table, starting the proxy pulls in
+  the required restore unit. The test compares systemd monotonic activation
+  timestamps, verifies the table before proxy availability, and sends live
+  mTLS requests across an isolated veth.
+- With deliberate table drift, the restore command refuses the existing
+  table, the proxy remains stopped with no listener, and a before/after
+  nftables snapshot proves the drift was not changed automatically.
+- The test-only namespace, credentials, drop-ins, state and listeners are
+  removed with the disposable GitHub-hosted Ubuntu VM. No physical GPU host
+  or host firewall is modified.
+
+CI #472 exposed a fixture protocol mismatch: the isolated upstream initially
+served raw TCP rather than the HTTP JSON API expected by the proxy. R02
+replaced it with a matching HTTP fixture and added a direct endpoint preflight.
+CI #473 passed all eight jobs against
+`3d7c7536c557ea6ab8bb34bc9c0f7fa7e961c6b0`, including the new
+SOURCE-04AC-010 acceptance. The systemd integration is verified in the
+disposable VM; it does not authorize target-host activation.
 
 ## Remaining implementation and acceptance
 
-- Keep the CI-only V2 controller and production V1 controller separated; validate the refactor with the next complete CI run.
-- Explicit first-install approval and controlled V1 migration, not automatic.
-- Verify candidate restore/status/rollback, identity revalidation and crash/recovery behavior against real Linux fixtures; production orchestration must enforce proxy quiescence.
-- Complete target-host manager visibility, actual host audit and old-journal regression before production activation.
-- Separate SOURCE-04AC-010 service startup and boot lifecycle integration.
+- Define an explicit first-install approval and controlled V1-to-V2 migration; never migrate or replace a terminal/old journal automatically.
+- Design and approve production orchestration that serializes service transitions, stops the proxy, verifies process/socket quiescence, performs the V2 transaction, and starts the proxy only after a verified restore. The test-only UID scan is point-in-time evidence and cannot prevent concurrent service starts or unrelated root writers.
+- Complete target-host firewall-manager visibility, actual read-only host audit, old-journal regression and llama.cpp connectivity validation before production activation.
+- Define operator recovery procedures for prepared, failed, recovery_required, drifted and uncertain transaction states.
 
 This slice deliberately leaves the V2 transaction unavailable. Do not use
 the V2 renderer output on the production GPU host. No user host audit has
