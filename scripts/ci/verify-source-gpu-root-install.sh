@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "\${BASH_SOURCE[0]}")/../.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 # Run the privileged acceptance inside an ephemeral Debian/Ubuntu-compatible
 # container. No host /etc, /opt, users, services, firewall or GPU are modified.
@@ -66,7 +66,7 @@ chmod 0600 /home/gpu-stage/gpu.env
 
 stage_output="$(runuser -u gpu-stage -- /usr/bin/node /workspace/infra/gpu/source-ai-install-bundle.cjs --stage /home/gpu-stage/gpu.env /home/gpu-stage/cert /home/gpu-stage/bundle)"
 manifest_hash="$(node -e '"'"'process.stdout.write(JSON.parse(process.argv[1]).manifestSha256)'"'"' "$stage_output")"
-test "\${#manifest_hash}" -eq 64
+test "${#manifest_hash}" -eq 64
 
 # Provision a pinned, root-owned copy of the trusted runtime. Never execute
 # privileged helpers directly from the writable checkout or user bundle.
@@ -114,7 +114,7 @@ test "$(stat -c "%u:%g:%a" /etc/systemd/system/source-ai-gpu-proxy.service)" = "
 # Check that the service identity can read its credentials and validate the
 # real TLS chain/config without opening a listening socket.
 mapfile -t proxy_env < <(grep "^SOURCE_AI_GPU_" /etc/source-ai-gpu/proxy.env)
-runuser -u source-ai-gpu -- env "\${proxy_env[@]}" /usr/bin/node /opt/source-ai-gpu/source-ai-reverse-proxy.cjs --check
+runuser -u source-ai-gpu -- env "${proxy_env[@]}" /usr/bin/node /opt/source-ai-gpu/source-ai-reverse-proxy.cjs --check
 
 # Static systemd validation only: the systemd manager is intentionally not
 # running, and the shim records that no reload/enable/start was attempted.
