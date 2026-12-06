@@ -122,12 +122,47 @@ named-account checks, identity revalidation for active restore, versioned
 status and rollback, and operator-approved migration. No production
 activation is authorized.
 
+## V2 lifecycle candidates (R14–R18)
+
+CI #455 passed the previous apply candidate tests. Identity and quiescence
+inspection are now separate read-only helpers shared with first-install
+audit. Identity-only checks intentionally do not certify routes, firewall
+manager state, or whether a live process owns a particular socket.
+
+Restore, rollback and status candidate APIs use the shared transaction
+lock and require explicit injected test dependencies. They accept only a
+validated version 2 journal. Already-active restore verifies identity and
+the exact table, but is not a full live service health check. Missing-table
+restore requires an active journal, fresh identity and two first-install
+preflights, an exclusive creation batch and exact post-apply snapshot.
+Before mutation it durably marks recovery_required, so uncertain outcomes
+are not automatically retried. Identity is checked again after restore.
+
+Rollback requires a separate V2 confirmation, active journal, verified
+identity, and an exact live table. Before deleting an existing table it
+also requires the UID quiescence check and repeats identity/snapshot
+verification. A previously absent table can be recorded as rolled back
+without a delete. An ambiguous, prepared, failed or recovery-required
+journal is not sufficient authority to delete a live table. Any unexpected
+table after rollback is refused. The recovery marker is durable before
+deletion and remains if the outcome cannot be verified. Status never
+reports active for an invalid identity or uncertain journal; it does not
+modify the journal or kernel rules. These are conservative policies;
+operators must reconcile uncertain transactions rather than retry blindly.
+
+The shared lock does not serialize unrelated root writers or service
+starts. Identity and process scans are point-in-time observations, and
+a race between the final snapshot and delete remains possible with
+external nft writers. Quiesce management and proxy processes for future
+production operation. No V2 CLI or service entry point is exposed.
+Production activation, migration and actual isolated kernel lifecycle
+acceptance remain pending.
+
 ## Remaining implementation and acceptance
 
 - Validate V2 candidate atomic batch in real Linux, including exclusive-create collision and named-account kernel output; keep production CLI unavailable until all gates pass.
 - Explicit first-install approval and controlled V1 migration, not automatic.
-- Extend the shared lock to V2 restore, status and rollback; verify crash/recovery journal behavior and drift refusal after mutation.
-- Restore/status/rollback identity checks, including already-active restore.
+- Verify candidate restore/status/rollback, identity revalidation and crash/recovery behavior against real Linux fixtures; production orchestration must enforce proxy quiescence.
 - Real Ubuntu isolated V2 apply/restore/rollback and old journal regression.
 - Separate SOURCE-04AC-010 service startup and boot lifecycle integration.
 
