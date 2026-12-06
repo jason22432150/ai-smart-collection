@@ -24,9 +24,8 @@ function read(p,uid,max){
  }finally{fs.closeSync(fd);}
 }
 const decode=b=>new TextDecoder('utf-8',{fatal:true}).decode(b);
-function capture(target){
- if(typeof process.getuid!=='function')throw fail();
- const uid=process.getuid();
+function capture(target,{uid=process.getuid()}={}){
+ if(typeof process.getuid!=='function'||!Number.isSafeInteger(uid)||uid<0)throw fail();
  dir(target,uid,['source-ai-reverse-proxy.cjs','source-ai-gpu-proxy.service','proxy.env','manifest.json','tls']);
  dir(path.join(target,'tls'),uid,['ca.crt','server.crt','server.key']);
  const manifestBytes=read(path.join(target,'manifest.json'),uid,8192);
@@ -55,7 +54,7 @@ function capture(target){
  const tlsPort=port(keys[1]),upstreamPort=port(keys[2]);
  if(tlsPort<1024||tlsPort===upstreamPort)throw fail();
  createProxy({address:env[keys[0]],port:tlsPort,upstreamPort,model:env[keys[3]],clientFingerprint:env[keys[4]],ca:decode(assets['tls/ca.crt']),cert:decode(assets['tls/server.crt']),key:decode(assets['tls/server.key'])});
- return {assets,env,manifestHash:sha(manifestBytes)};
+ return {assets,env,manifestBytes,manifestHash:sha(manifestBytes)};
 }
 function verify(target){
  if(process.getuid?.()===0)throw fail();
