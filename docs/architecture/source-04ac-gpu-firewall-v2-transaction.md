@@ -158,6 +158,35 @@ production operation. No V2 CLI or service entry point is exposed.
 Production activation, migration and actual isolated kernel lifecycle
 acceptance remain pending.
 
+## Real isolated lifecycle acceptance (R20–R23)
+
+CI #461 exposed a test fixture mismatch: a V1 apply was seeded with the
+V2 snapshot. R20 corrected the fixture, preserved the V1 integrity checks
+and added evidence that V2 rejection leaves V1 state intact. CI #462
+passed all eight jobs.
+
+The new mandatory Ubuntu hosted-runner step creates two isolated network
+namespaces with no default route, a loopback listener, and a private
+mount namespace containing named passwd/group/NSS fixtures. It uses the
+actual audit functions with real ip, nft, ss, getent and ps commands,
+and the candidate controller with real nft in the isolated namespace.
+The runner host manager and Docker daemon probes are intentionally
+substituted with not-installed fixture results; this is not a full
+production host audit. The fixture tests named-UID canonical output,
+identity drift, a real UID process blocking rollback, actual rule drift,
+missing-table restore, rollback and terminal journal retention. It also
+injects a real table collision immediately before atomic commit and
+checks that exclusive creation preserves the existing table. A simulated
+post-commit inspection failure must retain recovery_required while
+leaving the real table intact. Foreign-table and host ruleset, default
+route and identity-file comparisons are mandatory. Only the isolated
+fixture is explicitly cleaned up.
+
+These tests await their own CI result. The test adapter is not a
+production CLI and does not authorize V2 deployment. External manager
+integration, actual target host audit, full service start ordering,
+controlled migration and operator recovery remain separate gates.
+
 ## Remaining implementation and acceptance
 
 - Validate V2 candidate atomic batch in real Linux, including exclusive-create collision and named-account kernel output; keep production CLI unavailable until all gates pass.
