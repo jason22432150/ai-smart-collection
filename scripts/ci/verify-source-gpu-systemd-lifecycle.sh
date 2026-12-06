@@ -14,16 +14,25 @@ nodebin="$(realpath "$2")"
 test "$("$nodebin" -p 'process.versions.node.split(".")[0]')" = 22
 # Fail before modifying anything if fixed resources already exist.
 for p in /opt/source-ai-bootstrap /opt/source-ai-gpu /etc/source-ai-gpu /var/lib/source-ai-gpu /home/gpu-stage /etc/systemd/system/source-ai-gpu-proxy.service /run/source-ai-test-upstream.cjs /run/source-ai-test-client.cjs /usr/bin/node.source-ai-ci-backup; do
-  test ! -e "$p" && test ! -L "$p"
+  if [ -e "$p" ] || [ -L "$p" ]; then echo "fixture_path_conflict" >&2; exit 1; fi
 done
 for u in gpu-stage source-ai-gpu; do
-  ! getent passwd "$u"
-  ! getent group "$u"
+  for database in passwd group; do
+    if getent "$database" "$u" >/dev/null; then echo "fixture_identity_conflict" >&2; exit 1; else test "$?" -eq 2; fi
+  done
 done
-! ip link show sourceaici0 >/dev/null 2>&1
-! ip link show sourceaici1 >/dev/null 2>&1
-! ip -4 addr show | grep -Fq '192.168.254.253/'
-! ss -H -ltn | grep -Eq ':(18080|18443)([[:space:]]|$)'
+for unit in source-ai-test-upstream.service source-ai-gpu-proxy.service; do
+  state="$(systemctl show --property=LoadState --value "$unit")"
+  test "$state" = not-found
+done
+for link in sourceaici0 sourceaici1; do
+  if ip link show "$link" >/dev/null 2>&1; then echo "fixture_link_conflict" >&2; exit 1; fi
+done
+addresses="$(ip -4 addr show)"
+listeners="$(ss -H -ltn)"
+if grep -Fq '192.168.254.253/' <<< "$addresses" || grep -Eq ':(18080|18443)([[:space:]]|$)' <<< "$listeners"; then
+  echo "fixture_address_or_port_conflict" >&2; exit 1
+fi
 node_changed=0
 node_saved=0
 cleanup() {
@@ -132,8 +141,9 @@ systemctl daemon-reload
 systemd-analyze verify /etc/systemd/system/source-ai-gpu-proxy.service
 enabled="$(systemctl is-enabled source-ai-gpu-proxy.service 2>/dev/null || true)"
 test "$enabled" = disabled
-! systemctl is-active --quiet source-ai-gpu-proxy.service
-! ss -H -ltn | grep -Eq "(:18443)([[:space:]]|$)"
+if systemctl is-active --quiet source-ai-gpu-proxy.service; then echo "unexpected_active_service" >&2; exit 1; fi
+listeners="$(ss -H -ltn)"
+if grep -Eq "(:18443)([[:space:]]|$)" <<< "$listeners"; then echo "unexpected_proxy_listener" >&2; exit 1; fi
 printf "Disabled installation verified\n"
 
 printf "Starting systemd-managed proxy\n"
@@ -154,6 +164,8 @@ fi
 service_uid="$(id -u source-ai-gpu)"
 pid="$(systemctl show --property=MainPID --value source-ai-gpu-proxy.service)"
 test "$pid" -gt 1
+listeners="$(ss -H -ltn | awk '$4 ~ /:18443$/ {print $4}')"
+test "$listeners" = "$bind_address:18443"
 process_uid="$(awk '/^Uid:/ {print $2}' "/proc/$pid/status")"
 no_new_privs="$(awk '/^NoNewPrivs:/ {print $2}' "/proc/$pid/status")"
 cap_bnd="$(awk '/^CapBnd:/ {print $2}' "/proc/$pid/status")"
@@ -251,7 +263,7 @@ for i in $(seq 1 20); do
   sleep 1
 done
 test "$ready" -eq 1
-! systemctl is-active --quiet source-ai-gpu-proxy.service
+test "$(systemctl show --property=ActiveState --value source-ai-gpu-proxy.service)" = inactive
 systemctl stop source-ai-test-upstream.service
 
 printf "SOURCE-04AB-001 Ubuntu 24.04 systemd lifecycle and live mTLS acceptance: PASS\n"
