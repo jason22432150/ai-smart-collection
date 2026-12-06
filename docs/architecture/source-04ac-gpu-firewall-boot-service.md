@@ -1,0 +1,42 @@
+# SOURCE-04AC-005 — Optional systemd GPU firewall boot restore
+
+## Purpose
+
+Provide an opt-in systemd oneshot that restores the previously approved `inet source_ai_gpu` transaction after reboot. It reuses the same `--restore` implementation; it does not introduce a second policy renderer or a separate ruleset.
+
+## Default safety behavior
+
+- The offline install bundle includes the unit and the exact transaction/policy/audit modules it needs.
+- The root installer publishes the unit at `/etc/systemd/system/source-ai-gpu-firewall-restore.service`.
+- Installation does not call `systemctl daemon-reload`, `enable` or `start`. The unit remains disabled and inactive.
+- The unit runs only when the root-owned transaction journal exists. The journal must still describe an active, previously approved policy.
+- It does not create a transaction, infer addresses, change ports, flush rules, or touch unrelated nftables tables.
+- A failed host audit, changed interface/source route, occupied port, missing upstream, Docker port conflict, malformed journal or drifted table causes a nonzero service result. No automatic retry is configured.
+- It is ordered after `network-online.target` and before `source-ai-gpu-proxy.service` when both units are started in the same boot transaction. It is also ordered after the common Docker/UFW/firewalld units when present.
+- The service runs as root with `CAP_NET_ADMIN` only, `NoNewPrivileges=yes`, restricted address families including `AF_NETLINK`, strict filesystem protection and write access limited to `/run` and `/var/lib/source-ai-gpu-firewall`.
+
+## Operator-controlled enablement
+
+Do not run these commands until the actual GPU host's interface, worker source IP as observed by the GPU, bind address, TLS/upstream ports, current firewall managers and active transaction journal have been independently reviewed.
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now source-ai-gpu-firewall-restore.service
+sudo systemctl status source-ai-gpu-firewall-restore.service
+```
+
+The installer never runs these commands. Enabling the unit is an explicit operator decision and causes the oneshot to run on subsequent boots.
+
+To stop future automatic restoration:
+
+```sh
+sudo systemctl disable --now source-ai-gpu-firewall-restore.service
+```
+
+Stopping or disabling the oneshot does not remove rules already applied to the running kernel. If rollback is required, inspect the dedicated table and then use the transaction's explicit `--rollback` operation. Never flush the host ruleset.
+
+## CI acceptance boundary
+
+The dedicated Ubuntu 24.04 systemd CI job installs the unit in a disposable VM, verifies it is disabled/inactive after installation, and starts it only with a runtime systemd drop-in that places the process in a disposable network namespace. The test creates an approved transaction, deletes its dedicated table, starts the real systemd unit, verifies the table was restored, then stops the unit and performs explicit rollback. The runtime drop-in, namespace, state and listener are removed by the test cleanup. The host runner's default firewall rules and the user's physical GPU host are not changed.
+
+This proves the unit wiring and oneshot execution in the CI fixture. It does not approve enabling the service on the user's GPU host. iOS development remains paused.

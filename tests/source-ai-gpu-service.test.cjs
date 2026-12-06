@@ -21,3 +21,11 @@ test('unit runs as dedicated identity with restricted capabilities',()=>{
  for(const value of ['User=source-ai-gpu','Group=source-ai-gpu','NoNewPrivileges=yes','ProtectSystem=strict','ProtectHome=yes','CapabilityBoundingSet=','PrivateDevices=yes','--check','--serve'])assert.ok(unit.includes(value));
  assert.ok(!unit.includes('ExecStart=+'));
 });
+
+test('optional firewall restore unit is a hardened disabled-by-default oneshot',()=>{
+ const unit=fs.readFileSync(path.resolve(__dirname,'../infra/gpu/source-ai-gpu-firewall-restore.service'),'utf8');
+ for(const value of ['Type=oneshot','User=root','Group=root','--restore','RemainAfterExit=yes','ConditionPathExists=/var/lib/source-ai-gpu-firewall/transaction.json','After=network-online.target','Before=source-ai-gpu-proxy.service','CapabilityBoundingSet=CAP_NET_ADMIN','AmbientCapabilities=CAP_NET_ADMIN','NoNewPrivileges=yes','ProtectSystem=strict','ProtectHome=yes','RestrictNamespaces=yes','AF_NETLINK','ReadWritePaths=/run /var/lib/source-ai-gpu-firewall','WantedBy=multi-user.target'])assert.ok(unit.includes(value),value);
+ assert.ok(!unit.includes('ExecStart=+'));
+ const installer=fs.readFileSync(path.resolve(__dirname,'../infra/gpu/source-ai-install-disabled.cjs'),'utf8');
+ assert.ok(!installer.includes('systemctl'));
+});

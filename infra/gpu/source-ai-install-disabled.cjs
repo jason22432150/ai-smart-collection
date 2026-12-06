@@ -5,7 +5,7 @@ const {capture}=require('./source-ai-verify-bundle.cjs');
 const {inspect,command,exists}=require('./source-ai-host-preflight.cjs');
 const {assertTrustedRuntime}=require('./source-ai-root-snapshot.cjs');
 const fail=()=>Error('gpu_install_rejected');
-const fixed={program:'/opt/source-ai-gpu',config:'/etc/source-ai-gpu',unit:'/etc/systemd/system/source-ai-gpu-proxy.service'};
+const fixed={program:'/opt/source-ai-gpu',config:'/etc/source-ai-gpu',firewallRestoreUnit:'/etc/systemd/system/source-ai-gpu-firewall-restore.service',unit:'/etc/systemd/system/source-ai-gpu-proxy.service'};
 function protectedAncestors(p){
  if(!path.isAbsolute(p)||path.resolve(p)!==p||fs.realpathSync(p)!==p)throw fail();
  for(let d=p;;d=path.dirname(d)){
@@ -32,10 +32,12 @@ function publish({assets,uid,gid,dest,owner=0,ownerGroup=0,io=fs}){
   dir(dest.config,0o750,owner,gid);
   dir(path.join(dest.config,'tls'),0o750,owner,gid);
   file(path.join(dest.program,'source-ai-reverse-proxy.cjs'),assets['source-ai-reverse-proxy.cjs'],0o644,owner,ownerGroup);
+  for(const n of ['source-ai-firewall-transaction.cjs','source-ai-firewall-policy.cjs','source-ai-firewall-audit.cjs'])file(path.join(dest.program,n),assets[n],0o644,owner,ownerGroup);
   file(path.join(dest.config,'proxy.env'),assets['proxy.env'],0o600,owner,ownerGroup);
   for(const n of ['ca.crt','server.crt'])file(path.join(dest.config,'tls',n),assets['tls/'+n],0o640,owner,gid);
   file(path.join(dest.config,'tls','server.key'),assets['tls/server.key'],0o600,uid,gid);
-  // Publish unit last. No daemon-reload, start or enable.
+  // Publish units last. No daemon-reload, start or enable.
+  file(dest.firewallRestoreUnit,assets['source-ai-gpu-firewall-restore.service'],0o644,owner,ownerGroup);
   file(dest.unit,assets['source-ai-gpu-proxy.service'],0o644,owner,ownerGroup);
  }catch{
   let incomplete=false;

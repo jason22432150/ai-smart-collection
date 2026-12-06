@@ -754,3 +754,8 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04AC-004 GPU 防火牆手動還原
 
 已核准的防火牆交易可在重開機後透過 `--restore` 手動重建專用規則；不安裝或啟用開機自動套用服務。詳見 `docs/architecture/source-04ac-gpu-firewall-transaction.md`。
+
+ 
+## SOURCE-04AC-005 GPU 防火牆開機還原服務（預設停用）
+
+[選用 systemd oneshot 還原服務](docs/architecture/source-04ac-gpu-firewall-boot-service.md)：安裝程序只發布 unit，不執行 daemon-reload、enable 或 start；必須由操作者完成主機網路與防火牆審核後自行啟用。

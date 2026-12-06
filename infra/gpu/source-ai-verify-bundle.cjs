@@ -4,7 +4,7 @@ const fs=require('node:fs'),path=require('node:path');
 const {createHash}=require('node:crypto');
 const {createProxy}=require('./source-ai-reverse-proxy.cjs');
 const fail=()=>Error('gpu_bundle_verification_failed');
-const names=['source-ai-reverse-proxy.cjs','source-ai-gpu-proxy.service','proxy.env','tls/ca.crt','tls/server.crt','tls/server.key'];
+const names=['source-ai-reverse-proxy.cjs','source-ai-gpu-proxy.service','source-ai-firewall-transaction.cjs','source-ai-firewall-policy.cjs','source-ai-firewall-audit.cjs','source-ai-gpu-firewall-restore.service','proxy.env','tls/ca.crt','tls/server.crt','tls/server.key'];
 const sha=b=>createHash('sha256').update(b).digest('hex');
 function dir(p,uid,entries){
  if(!path.isAbsolute(p)||path.resolve(p)!==p||fs.realpathSync(p)!==p)throw fail();
@@ -26,7 +26,7 @@ function read(p,uid,max){
 const decode=b=>new TextDecoder('utf-8',{fatal:true}).decode(b);
 function capture(target,{uid=process.getuid()}={}){
  if(typeof process.getuid!=='function'||!Number.isSafeInteger(uid)||uid<0)throw fail();
- dir(target,uid,['source-ai-reverse-proxy.cjs','source-ai-gpu-proxy.service','proxy.env','manifest.json','tls']);
+ dir(target,uid,[...names.filter(n=>!n.startsWith('tls/')),'manifest.json','tls']);
  dir(path.join(target,'tls'),uid,['ca.crt','server.crt','server.key']);
  const manifestBytes=read(path.join(target,'manifest.json'),uid,8192);
  const manifest=JSON.parse(decode(manifestBytes));
@@ -38,7 +38,8 @@ function capture(target,{uid=process.getuid()}={}){
   if(b.length!==row.bytes||sha(b)!==row.sha256)throw fail();
   assets[row.path]=b;
  }
- for(const n of names.slice(0,2)){
+ const trustedNames=['source-ai-reverse-proxy.cjs','source-ai-gpu-proxy.service','source-ai-firewall-transaction.cjs','source-ai-firewall-policy.cjs','source-ai-firewall-audit.cjs','source-ai-gpu-firewall-restore.service'];
+ for(const n of trustedNames){
   if(!assets[n].equals(fs.readFileSync(path.join(__dirname,n))))throw fail();
  }
  const keys=['SOURCE_AI_GPU_BIND_ADDRESS','SOURCE_AI_GPU_TLS_PORT','SOURCE_AI_GPU_UPSTREAM_PORT','SOURCE_AI_GPU_MODEL','SOURCE_AI_GPU_CLIENT_SHA256','SOURCE_AI_GPU_CERT_DIR'];

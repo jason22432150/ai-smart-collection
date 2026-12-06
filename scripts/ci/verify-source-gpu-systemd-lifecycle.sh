@@ -11,9 +11,15 @@ test "$ID" = ubuntu
 test "$VERSION_ID" = 24.04
 root="$(realpath "$1")"
 nodebin="$(realpath "$2")"
+fw_ns=sourceaifw
+fw_host=sourceaifw0
+fw_peer=sourceaifw1
+fw_listener_pid=''
+fw_state_created=0
+fw_override_dir=/run/systemd/system/source-ai-gpu-firewall-restore.service.d
 test "$("$nodebin" -p 'process.versions.node.split(".")[0]')" = 22
 # Fail before modifying anything if fixed resources already exist.
-for p in /opt/source-ai-bootstrap /opt/source-ai-gpu /etc/source-ai-gpu /var/lib/source-ai-gpu /var/lib/source-ai-gpu-ci-stage /etc/systemd/system/source-ai-gpu-proxy.service /run/source-ai-test-upstream.cjs /run/source-ai-test-client.cjs /usr/bin/node.source-ai-ci-backup; do
+for p in /opt/source-ai-bootstrap /opt/source-ai-gpu /etc/source-ai-gpu /var/lib/source-ai-gpu /var/lib/source-ai-gpu-ci-stage /etc/systemd/system/source-ai-gpu-proxy.service /etc/systemd/system/source-ai-gpu-firewall-restore.service /var/lib/source-ai-gpu-firewall /run/source-ai-test-upstream.cjs /run/source-ai-firewall-test-upstream.cjs /run/source-ai-firewall-test-upstream.ready /run/source-ai-firewall-test-policy.nft /run/systemd/system/source-ai-gpu-firewall-restore.service.d /run/source-ai-test-client.cjs /usr/bin/node.source-ai-ci-backup; do
   if [ -e "$p" ] || [ -L "$p" ]; then echo "fixture_path_conflict" >&2; exit 1; fi
 done
 for u in gpu-stage source-ai-gpu; do
@@ -21,13 +27,14 @@ for u in gpu-stage source-ai-gpu; do
     if getent "$database" "$u" >/dev/null; then echo "fixture_identity_conflict" >&2; exit 1; else test "$?" -eq 2; fi
   done
 done
-for unit in source-ai-test-upstream.service source-ai-gpu-proxy.service; do
+for unit in source-ai-test-upstream.service source-ai-gpu-proxy.service source-ai-gpu-firewall-restore.service; do
   state="$(systemctl show --property=LoadState --value "$unit")"
   test "$state" = not-found
 done
-for link in sourceaici0 sourceaici1; do
+for link in sourceaici0 sourceaici1 "$fw_host" "$fw_peer"; do
   if ip link show "$link" >/dev/null 2>&1; then echo "fixture_link_conflict" >&2; exit 1; fi
 done
+if ip netns list | awk '{print $1}' | grep -Fxq "$fw_ns"; then echo "fixture_namespace_conflict" >&2; exit 1; fi
 addresses="$(ip -4 addr show)"
 listeners="$(ss -H -ltn)"
 if grep -Fq '192.168.254.253/' <<< "$addresses" || grep -Eq ':(18080|18443)([[:space:]]|$)' <<< "$listeners"; then
@@ -45,7 +52,14 @@ cleanup() {
     systemctl status --no-pager source-ai-gpu-proxy.service source-ai-test-upstream.service || true
     journalctl -u source-ai-gpu-proxy.service -u source-ai-test-upstream.service --no-pager -n 100 || true
   fi
-  systemctl stop source-ai-gpu-proxy.service source-ai-test-upstream.service >/dev/null 2>&1 || true
+  systemctl stop source-ai-gpu-firewall-restore.service source-ai-gpu-proxy.service source-ai-test-upstream.service >/dev/null 2>&1 || true
+  if [ -n "$fw_listener_pid" ]; then kill "$fw_listener_pid" 2>/dev/null || true; wait "$fw_listener_pid" 2>/dev/null || true; fi
+  rm -rf -- "$fw_override_dir"
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  ip netns del "$fw_ns" >/dev/null 2>&1 || true
+  ip link del "$fw_peer" >/dev/null 2>&1 || true
+  if [ "$fw_state_created" = 1 ]; then rm -rf -- /var/lib/source-ai-gpu-firewall; fi
+  rm -f /run/source-ai-firewall-test-upstream.cjs /run/source-ai-firewall-test-upstream.ready /run/source-ai-firewall-test-policy.nft
   ip link del sourceaici0 >/dev/null 2>&1 || true
   if [ "$node_changed" = 1 ]; then rm -f /usr/bin/node; fi
   if [ "$node_saved" = 1 ]; then mv /usr/bin/node.source-ai-ci-backup /usr/bin/node; fi
@@ -87,7 +101,7 @@ if [ "$(readlink -f /usr/bin/node || true)" != "$nodebin" ]; then
 fi
 test "$(/usr/bin/node -p 'process.versions.node.split(".")[0]')" = 22
 install -d -o root -g root -m 0755 /opt/source-ai-bootstrap
-for name in source-ai-root-snapshot.cjs source-ai-verify-bundle.cjs source-ai-host-preflight.cjs source-ai-reverse-proxy.cjs source-ai-install-disabled.cjs source-ai-gpu-proxy.service source-ai-pki.cjs source-ai-install-bundle.cjs; do
+for name in source-ai-root-snapshot.cjs source-ai-verify-bundle.cjs source-ai-host-preflight.cjs source-ai-reverse-proxy.cjs source-ai-install-disabled.cjs source-ai-gpu-proxy.service source-ai-firewall-transaction.cjs source-ai-firewall-policy.cjs source-ai-firewall-audit.cjs source-ai-gpu-firewall-restore.service source-ai-pki.cjs source-ai-install-bundle.cjs; do
   install -o root -g root -m 0644 "$root/infra/gpu/$name" "/opt/source-ai-bootstrap/$name"
 done
 
@@ -168,7 +182,10 @@ test "$ready" -eq 1
 /usr/bin/node /opt/source-ai-bootstrap/source-ai-install-disabled.cjs --install-disabled "$snapshot" "$manifest_hash"
 
 systemctl daemon-reload
-systemd-analyze verify /etc/systemd/system/source-ai-gpu-proxy.service
+systemd-analyze verify /etc/systemd/system/source-ai-gpu-proxy.service /etc/systemd/system/source-ai-gpu-firewall-restore.service
+fw_enabled="$(systemctl is-enabled source-ai-gpu-firewall-restore.service 2>/dev/null || true)"
+test "$fw_enabled" = disabled
+if systemctl is-active --quiet source-ai-gpu-firewall-restore.service; then echo "unexpected_active_firewall_restore" >&2; exit 1; fi
 enabled="$(systemctl is-enabled source-ai-gpu-proxy.service 2>/dev/null || true)"
 test "$enabled" = disabled
 if systemctl is-active --quiet source-ai-gpu-proxy.service; then echo "unexpected_active_service" >&2; exit 1; fi
@@ -295,6 +312,54 @@ done
 test "$ready" -eq 1
 test "$(systemctl show --property=ActiveState --value source-ai-gpu-proxy.service)" = inactive
 systemctl stop source-ai-test-upstream.service
+
+# SOURCE-04AC-005: exercise the installed oneshot through systemd while its
+# process is placed in a disposable network namespace. The host ruleset is untouched.
+ip netns add "$fw_ns"
+ip link add "$fw_host" type veth peer name "$fw_peer"
+ip link set "$fw_host" netns "$fw_ns"
+ip -n "$fw_ns" link set lo up
+ip -n "$fw_ns" addr add 192.168.252.1/24 dev "$fw_host"
+ip addr add 192.168.252.2/24 dev "$fw_peer"
+ip -n "$fw_ns" link set "$fw_host" up
+ip link set "$fw_peer" up
+cat > /run/source-ai-firewall-test-upstream.cjs <<'UPSTREAM'
+'use strict';
+const fs=require('node:fs'),net=require('node:net');
+net.createServer(c=>c.end('OK')).listen(18080,'127.0.0.1',()=>fs.writeFileSync('/run/source-ai-firewall-test-upstream.ready','ready'));
+UPSTREAM
+ip netns exec "$fw_ns" /usr/bin/node /run/source-ai-firewall-test-upstream.cjs &
+fw_listener_pid=$!
+ready=0
+for i in $(seq 1 30); do
+  if [ -f /run/source-ai-firewall-test-upstream.ready ]; then ready=1; break; fi
+  kill -0 "$fw_listener_pid"
+  sleep 0.1
+done
+test "$ready" -eq 1
+install -d -o root -g root -m 0700 /var/lib/source-ai-gpu-firewall
+fw_state_created=1
+/usr/bin/node "$root/infra/gpu/source-ai-firewall-policy.cjs" --render 192.168.252.1 192.168.252.2 "$fw_host" 18443 18080 > /run/source-ai-firewall-test-policy.nft
+fw_policy_sha="$(sha256sum /run/source-ai-firewall-test-policy.nft | awk '{print $1}')"
+ip netns exec "$fw_ns" /usr/bin/node /opt/source-ai-gpu/source-ai-firewall-transaction.cjs --apply 192.168.252.1 192.168.252.2 "$fw_host" 18443 18080 "$fw_policy_sha" APPLY-SOURCE-AI-GPU-FIREWALL
+ip netns exec "$fw_ns" nft delete table inet source_ai_gpu
+mkdir -p "$fw_override_dir"
+cat > "$fw_override_dir/ci.conf" <<EOF
+[Service]
+NetworkNamespacePath=/run/netns/$fw_ns
+EOF
+systemctl daemon-reload
+systemctl start source-ai-gpu-firewall-restore.service
+test "$(systemctl show --property=Result --value source-ai-gpu-firewall-restore.service)" = success
+systemctl is-active --quiet source-ai-gpu-firewall-restore.service
+test "$(systemctl is-enabled source-ai-gpu-firewall-restore.service 2>/dev/null || true)" = disabled
+ip netns exec "$fw_ns" nft list table inet source_ai_gpu | grep -F 'tcp dport 18443'
+systemctl stop source-ai-gpu-firewall-restore.service
+ip netns exec "$fw_ns" /usr/bin/node /opt/source-ai-gpu/source-ai-firewall-transaction.cjs --rollback
+if ip netns exec "$fw_ns" nft list ruleset | grep -Fq 'source_ai_gpu'; then echo "firewall_restore_rollback_failed" >&2; exit 1; fi
+rm -rf -- "$fw_override_dir"
+systemctl daemon-reload
+printf "SOURCE-04AC-005 disabled-by-default systemd firewall restore acceptance: PASS\n"
 
 printf "SOURCE-04AB-001 Ubuntu 24.04 systemd lifecycle and live mTLS acceptance: PASS\n"
 printf "systemd_pid1=verified\n"

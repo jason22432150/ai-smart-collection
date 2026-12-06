@@ -1,0 +1,37 @@
+[Unit]
+Description=Restore approved AI Smart Collection GPU firewall policy
+After=network-online.target docker.service ufw.service firewalld.service
+Wants=network-online.target
+Before=source-ai-gpu-proxy.service
+ConditionPathExists=/var/lib/source-ai-gpu-firewall/transaction.json
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+ExecStart=/usr/bin/node /opt/source-ai-gpu/source-ai-firewall-transaction.cjs --restore
+RemainAfterExit=yes
+TimeoutStartSec=45s
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_ADMIN
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+ReadWritePaths=/run /var/lib/source-ai-gpu-firewall
+TasksMax=16
+MemoryMax=128M
+LimitNOFILE=128
+
+[Install]
+WantedBy=multi-user.target
