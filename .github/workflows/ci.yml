@@ -180,6 +180,9 @@ jobs:
       - name: SOURCE-04AA-001 isolated Ubuntu root installation acceptance
         timeout-minutes: 12
         run: bash scripts/ci/verify-source-gpu-root-install.sh
+      - name: SOURCE-04AB-001 Ubuntu systemd lifecycle and live mTLS acceptance
+        timeout-minutes: 15
+        run: bash scripts/ci/verify-source-gpu-systemd-lifecycle.sh
   api-integration:
     name: NestJS + PostgreSQL E2E
     runs-on: ubuntu-latest

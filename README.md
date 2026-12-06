@@ -734,3 +734,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04AA-001 GPU Root 安裝隔離驗收
 
 [隔離容器內的真實 root 安裝、帳號與檔案權限驗收](docs/architecture/source-04aa-gpu-root-install-acceptance.md)：不啟動 systemd、不修改防火牆、不連接正式 GPU 主機。
+
+## SOURCE-04AB-001 GPU systemd 實際生命週期與 mTLS 驗收
+
+[Ubuntu 24.04 systemd PID 1、服務啟停與雙向 TLS 實測](docs/architecture/source-04ab-gpu-systemd-lifecycle.md)：僅在一次性隔離容器執行，不部署到正式 GPU 主機。
