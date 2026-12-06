@@ -1,7 +1,7 @@
 'use strict';
 // Read-only inspection; no network probes, bind, service changes or privilege escalation.
 const fs=require('node:fs'),os=require('node:os'),{spawnSync}=require('node:child_process'),{isIP}=require('node:net');
-const destinations=['/opt/source-ai-gpu','/etc/source-ai-gpu','/etc/systemd/system/source-ai-gpu-proxy.service','/etc/systemd/system/source-ai-gpu-proxy.service.d','/run/systemd/system/source-ai-gpu-proxy.service','/usr/lib/systemd/system/source-ai-gpu-proxy.service','/lib/systemd/system/source-ai-gpu-proxy.service'];
+const destinations=['/opt/source-ai-gpu','/etc/source-ai-gpu','/etc/systemd/system/source-ai-gpu-proxy.service','/etc/systemd/system/source-ai-gpu-proxy.service.d','/run/systemd/system/source-ai-gpu-proxy.service','/run/systemd/system/source-ai-gpu-proxy.service.d','/usr/lib/systemd/system/source-ai-gpu-proxy.service','/usr/lib/systemd/system/source-ai-gpu-proxy.service.d','/lib/systemd/system/source-ai-gpu-proxy.service','/lib/systemd/system/source-ai-gpu-proxy.service.d','/etc/systemd/system/source-ai-gpu-firewall-restore.service','/etc/systemd/system/source-ai-gpu-firewall-restore.service.d','/run/systemd/system/source-ai-gpu-firewall-restore.service','/run/systemd/system/source-ai-gpu-firewall-restore.service.d','/usr/lib/systemd/system/source-ai-gpu-firewall-restore.service','/usr/lib/systemd/system/source-ai-gpu-firewall-restore.service.d','/lib/systemd/system/source-ai-gpu-firewall-restore.service','/lib/systemd/system/source-ai-gpu-firewall-restore.service.d'];
 const privateIP=v=>isIP(v)===4&&(/^(10\.|192\.168\.)/.test(v)||/^172\.(1[6-9]|2\d|3[01])\./.test(v));
 const port=v=>typeof v==='string'&&/^[0-9]{1,5}$/.test(v)&&Number(v)>0&&Number(v)<=65535;
 function command(file,args){
@@ -20,7 +20,7 @@ function inspect({address,tlsPort,upstreamPort},probe){
  check('user_available',()=>{const r=probe.command('/usr/bin/getent',['passwd','source-ai-gpu']);if(r.status===2)return true;if(r.status===0)return false;throw Error();});
  check('group_available',()=>{const r=probe.command('/usr/bin/getent',['group','source-ai-gpu']);if(r.status===2)return true;if(r.status===0)return false;throw Error();});
  check('destinations_available',()=>destinations.every(p=>!probe.exists(p)));
- check('unit_available',()=>{const r=probe.command('/usr/bin/systemctl',['show','--property=LoadState','--value','source-ai-gpu-proxy.service']);if(r.status!==0&&r.stdout.trim()!=='not-found')throw Error();return r.stdout.trim()==='not-found';});
+ check('unit_available',()=>['source-ai-gpu-proxy.service','source-ai-gpu-firewall-restore.service'].every(unit=>{const r=probe.command('/usr/bin/systemctl',['show','--property=LoadState','--value',unit]);if(r.status!==0&&r.stdout.trim()!=='not-found')throw Error();return r.stdout.trim()==='not-found';}));
  check('bind_address_present',()=>Object.values(probe.interfaces()).flat().some(n=>n?.family==='IPv4'&&!n.internal&&n.address===address));
  let sockets;
  try{
