@@ -199,3 +199,27 @@ test('v2 validates arguments before inspecting the host',()=>{
   const p=v2Probe();assert.throws(()=>auditV2({...v2,...patch},p),/invalid_gpu_firewall_policy/);assert.equal(p.calls.length,0);
  }
 });
+
+const {auditV2Identity,auditV2Idle}=require('../infra/gpu/source-ai-firewall-audit.cjs');
+test('V2 identity-only audit does not inspect the table or process-idle state',()=>{
+ const p=v2Probe(),r=auditV2Identity(v2,p);
+ assert.equal(r.checks.proxy_identity,'pass');assert.equal(r.proxyUid,v2.proxyUid);assert.equal(r.applyAllowed,false);
+ assert.ok(p.calls.length>0&&p.calls.every(([name])=>name==='getent'));
+ const drift=v2Probe({responses:{'getent passwd source-ai-gpu':{status:0,stdout:passwd.replace('61001','61003')}}});
+ assert.equal(auditV2Identity(v2,drift).checks.proxy_identity,'blocked');
+ const unavailable=v2Probe({responses:{'getent passwd 61001':{status:2,stdout:''}}});
+ assert.equal(auditV2Identity(v2,unavailable).checks.proxy_identity,'unknown');
+});
+test('V2 idle-only audit inspects process UIDs independently of existing table',()=>{
+ const p=v2Probe();
+ assert.equal(auditV2Idle(v2,p).checks.proxy_uid_idle,'pass');
+ assert.deepEqual(p.calls,[['ps',['-eo','ruid=,euid=,suid=,fuid=,pid=']]]);
+ const busy=v2Probe({responses:{'ps -eo ruid=,euid=,suid=,fuid=,pid=':{status:0,stdout:'0 0 61001 0 99\n'}}});
+ assert.equal(auditV2Idle(v2,busy).checks.proxy_uid_idle,'blocked');
+ const unknown=v2Probe({responses:{'ps -eo ruid=,euid=,suid=,fuid=,pid=':{status:1,stdout:''}}});
+ assert.equal(auditV2Idle(v2,unknown).checks.proxy_uid_idle,'unknown');
+ for(const fn of [auditV2Identity,auditV2Idle]){
+  const q=v2Probe();q.platform='darwin';
+  assert.equal(fn(v2,q).findings[0].severity,'unknown');assert.equal(q.calls.length,0);
+ }
+});
