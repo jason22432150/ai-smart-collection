@@ -210,3 +210,112 @@ test('legacy journal cannot hide a v2 config under a v1 digest',()=>{
  const state={version:1,status:'active',config:v2,policySha256:policyHash,tableSha256:sha(expectedSnapshot(config))};
  assert.throws(()=>validateJournal(state,1),/gpu_firewall_state_invalid/);
 });
+
+const {spawnSync}=require('node:child_process');
+const lockPath=f=>path.join(f.root,'source-ai-gpu-firewall.lock');
+function runCompetingController(f,operation,crash=false){
+ const modulePath=require.resolve('../infra/gpu/source-ai-firewall-transaction.cjs');
+ const code=String.raw`
+  const fs=require('node:fs'),path=require('node:path');
+  const [file,root,configJson,operation,crash]=process.argv.slice(1);
+  const m=require(file),config=JSON.parse(configJson);
+  const stateDir=path.join(root,'competing-state');
+  const deps={platform:'linux',uid:process.getuid(),rootRequired:false,tempRoot:root,
+   auditFn:()=>{if(crash==='yes')process.kill(process.pid,'SIGKILL');throw Error('unexpected_competing_audit');},
+   command:()=>{throw Error('unexpected_competing_nft');}};
+  try{
+   if(operation==='apply')m.apply({config,approvedPolicySha256:m.sha(require(path.join(path.dirname(file),'source-ai-firewall-policy.cjs')).render(config)),confirmation:m.CONFIRM,stateDir},deps);
+   else m[operation]({stateDir},deps);
+   process.exitCode=91;
+  }catch(e){console.error(e.message);process.exitCode=2;}
+ `;
+ return spawnSync(process.execPath,['-e',code,modulePath,f.root,JSON.stringify(config),operation,crash?'yes':'no'],{encoding:'utf8',timeout:10000});
+}
+test('all public operations reject a concurrent process even with a different journal directory',()=>{
+ const f=fixture();try{
+  f.deps.auditFn=()=>{
+   assert.equal(fs.statSync(lockPath(f)).mode&0o777,0o700);
+   for(const operation of ['apply','restore','rollback','status']){
+    const r=runCompetingController(f,operation);
+    assert.equal(r.status,2,r.stderr);assert.match(r.stderr,/^gpu_firewall_transaction_busy\s*$/);
+   }
+   assert.equal(fs.existsSync(path.join(f.root,'competing-state')),false);
+   return {status:'READY_FOR_OPERATOR_REVIEW'};
+  };
+  assert.equal(doApply(f).status,'active');
+  assert.equal(fs.existsSync(lockPath(f)),false);
+  assert.equal(status({stateDir:f.stateDir},f.deps).status,'active');
+  assert.equal(rollback({stateDir:f.stateDir},f.deps).status,'rolled_back');
+ }finally{f.cleanup();}
+});
+test('a killed controller leaves a stale lock; subsequent operations fail closed',()=>{
+ const f=fixture();try{
+  const child=runCompetingController(f,'apply',true);
+  assert.equal(child.signal,'SIGKILL');assert.equal(child.status,null);
+  assert.equal(fs.statSync(lockPath(f)).mode&0o777,0o700);
+  for(const op of [()=>doApply(f),()=>restore({stateDir:f.stateDir},f.deps),()=>rollback({stateDir:f.stateDir},f.deps),()=>status({stateDir:f.stateDir},f.deps)]){
+   assert.throws(op,/gpu_firewall_transaction_busy/);
+  }
+  assert.equal(f.calls.length,0);
+  assert.equal(fs.existsSync(f.stateDir),false);
+  assert.equal(fs.existsSync(lockPath(f)),true);
+ }finally{f.cleanup();}
+});
+test('lock is released on normal validation, audit and nft failures',()=>{
+ const f=fixture({applyStatus:1});try{
+  assert.throws(()=>doApply(f,{confirmation:'no'}),/gpu_firewall_explicit_confirmation_required/);
+  assert.equal(fs.existsSync(lockPath(f)),false);
+  f.deps.auditFn=()=>{throw Error('test_audit_failure');};
+  assert.throws(()=>doApply(f),/test_audit_failure/);
+  assert.equal(fs.existsSync(lockPath(f)),false);
+  f.deps.auditFn=()=>({status:'READY_FOR_OPERATOR_REVIEW'});
+  assert.throws(()=>doApply(f),/gpu_firewall_atomic_apply_failed/);
+  assert.equal(fs.existsSync(lockPath(f)),false);
+  assert.equal(status({stateDir:f.stateDir},f.deps).status,'missing');
+  assert.equal(fs.existsSync(lockPath(f)),false);
+ }finally{f.cleanup();}
+});
+test('lock refuses pre-existing files, symlinks and directories without modifying them',()=>{
+ for(const kind of ['file','symlink','directory']){
+  const f=fixture();try{
+   const target=path.join(f.root,'target');
+   fs.mkdirSync(target,{mode:0o700});
+   const p=lockPath(f);
+   if(kind==='file')fs.writeFileSync(p,'foreign',{mode:0o600});
+   else if(kind==='symlink')fs.symlinkSync(target,p);
+   else fs.mkdirSync(p,{mode:0o755});
+   const before=fs.lstatSync(p);
+   assert.throws(()=>doApply(f),/gpu_firewall_transaction_busy/);
+   const after=fs.lstatSync(p);
+   assert.equal(before.ino,after.ino);assert.equal(before.mode,after.mode);
+   assert.equal(f.calls.length,0);
+   assert.equal(fs.existsSync(f.stateDir),false);
+  }finally{f.cleanup();}
+ }
+});
+test('unsafe lock root fails before journal or nft access',()=>{
+ const f=fixture();try{
+  const unsafe=path.join(f.root,'unsafe');fs.mkdirSync(unsafe,{mode:0o777});fs.chmodSync(unsafe,0o777);
+  f.deps.tempRoot=unsafe;
+  assert.throws(()=>doApply(f),/gpu_firewall_lock_root_unsafe/);
+  assert.equal(f.calls.length,0);assert.equal(fs.existsSync(f.stateDir),false);
+  assert.equal(fs.readdirSync(unsafe).length,0);
+ }finally{f.cleanup();}
+});
+test('release refuses a non-empty or replaced lock instead of recursively deleting it',()=>{
+ for(const replaced of [false,true]){
+  const f=fixture();try{
+   f.deps.auditFn=()=>{
+    if(replaced){
+     fs.renameSync(lockPath(f),lockPath(f)+'.original');
+     fs.mkdirSync(lockPath(f),{mode:0o700});
+    }
+    fs.writeFileSync(path.join(lockPath(f),'unexpected'),'retain');
+    return {status:'REVIEW_REQUIRED'};
+   };
+   assert.throws(()=>doApply(f),/gpu_firewall_lock_release_failed/);
+   assert.equal(fs.readFileSync(path.join(lockPath(f),'unexpected'),'utf8'),'retain');
+   assert.equal(f.calls.length,0);
+  }finally{f.cleanup();}
+ }
+});
