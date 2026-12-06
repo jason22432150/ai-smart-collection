@@ -65,7 +65,7 @@ as_uid "$gpu" "$uid" python3 -c 'import os; assert os.getuid()==61001 and os.get
 "$nodebin" "$root/infra/gpu/source-ai-firewall-policy.cjs" --render-v2 192.168.250.1 192.168.250.2 gpuin0 18443 18080 "$uid" > "$tmp/policy.nft"
 ip netns exec "$gpu" nft --check --file "$tmp/policy.nft"
 cat > "$tmp/fixture.py" <<'PY'
-import socket, socketserver, sys, threading, time, os
+import socket, socketserver, sys, threading, time, os, struct
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 class Echo(socketserver.BaseRequestHandler):
@@ -140,6 +140,9 @@ def probe(proto, host, port, expected, source='-', sport='0'):
                 return
             raise
         assert expected == 'allow', 'unexpected allowed connection'
+        # Avoid TIME_WAIT for the explicit source-port baseline fixture.
+        if proto == 'tcp' and source != '-':
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii',1,0))
 
 def hold(flag):
     with socket.create_connection(('192.168.250.2',18082),timeout=2) as sock:
@@ -195,10 +198,14 @@ done
 install -m 0644 "$tmp/server.crt" "$tmp/server/server.crt"
 install -o "$uid" -g "$uid" -m 0600 "$tmp/server.key" "$tmp/server/server.key"
 chmod 0600 "$tmp/ca.key" "$tmp/worker.key" "$tmp/server.key"
+chmod 0644 "$tmp/server/ca.crt"
+install -m 0755 "$nodebin" "$tmp/node"
+install -m 0644 "$root/infra/gpu/source-ai-reverse-proxy.cjs" "$tmp/proxy.cjs"
 pin="$("$nodebin" -e 'const fs=require("node:fs"),{X509Certificate}=require("node:crypto");process.stdout.write(new X509Certificate(fs.readFileSync(process.argv[1])).fingerprint256.replace(/:/g,"").toLowerCase())' "$tmp/worker.crt")"
-as_uid "$gpu" "$uid" env SOURCE_AI_GPU_CERT_DIR="$tmp/server" SOURCE_AI_GPU_BIND_ADDRESS=192.168.250.1 \
+ip netns exec "$gpu" setpriv --reuid="$uid" --regid="$uid" --clear-groups \
+  --inh-caps=-all --ambient-caps=-all --bounding-set=-all --no-new-privs env SOURCE_AI_GPU_CERT_DIR="$tmp/server" SOURCE_AI_GPU_BIND_ADDRESS=192.168.250.1 \
   SOURCE_AI_GPU_TLS_PORT=18443 SOURCE_AI_GPU_UPSTREAM_PORT=18080 SOURCE_AI_GPU_MODEL=ci-model \
-  SOURCE_AI_GPU_CLIENT_SHA256="$pin" "$nodebin" "$root/infra/gpu/source-ai-reverse-proxy.cjs" --serve > "$tmp/proxy.log" 2>&1 &
+  SOURCE_AI_GPU_CLIENT_SHA256="$pin" "$tmp/node" "$tmp/proxy.cjs" --serve > "$tmp/proxy.log" 2>&1 &
 proxy_pid=$!
 pids+=("$proxy_pid")
 ready "$proxy_pid" "$tmp/proxy.log" gpu_proxy_ready
@@ -229,9 +236,11 @@ for entry in "${cases[@]}"; do
   probe "$uid" "$proto" "$addr" "$port" allow
 done
 probe "$uid" tcp 192.168.250.2 18082 allow 192.168.250.4 18443
+probe "$uid" tcp 192.168.251.2 18082 allow 192.168.251.1 18443
 probe "$uid" tcp 127.0.0.1 18080 allow
 mtls
-as_uid "$gpu" "$uid" timeout 100s python3 "$tmp/fixture.py" hold "$tmp/hold-go" > "$tmp/hold.log" 2>&1 &
+ip netns exec "$gpu" setpriv --reuid="$uid" --regid="$uid" --clear-groups \
+  --inh-caps=-all --ambient-caps=-all --bounding-set=-all --no-new-privs timeout 100s python3 "$tmp/fixture.py" hold "$tmp/hold-go" > "$tmp/hold.log" 2>&1 &
 hold_pid=$!
 pids+=("$hold_pid")
 ready "$hold_pid" "$tmp/hold.log" READY
@@ -258,8 +267,11 @@ for entry in "${cases[@]}"; do
 done
 # A matching source port must not grant outbound authorization.
 before="$(drop_count)"
-# Use a different remote port tuple from the baseline to avoid TCP TIME_WAIT.
+# Both exact source-port test tuples were reachable before applying the rules.
 probe "$uid" tcp 192.168.251.2 18082 drop 192.168.251.1 18443
+test "$(drop_count)" -gt "$before"
+before="$(drop_count)"
+probe "$uid" tcp 192.168.250.2 18082 drop 192.168.250.4 18443
 test "$(drop_count)" -gt "$before"
 before="$(drop_count)"
 touch "$tmp/hold-go"
