@@ -560,10 +560,17 @@ test('V2 absent rollback keeps terminal evidence, and V1 journals cannot enter V
   assert.equal(v2rollback(f).alreadyAbsent,true);assert.equal(journal(f).tableAlreadyAbsent,true);
   assert.equal(v2status(f).status,'rolled_back');assert.ok(!f.calls.some(a=>a[0]==='delete'));
  }finally{f.cleanup();}
- const g=lifecycleFixture();try{
-  doApply(g);g.calls.length=0;
+ // Seed an actual V1 transaction with a V1 kernel snapshot, while retaining
+ // V2 probe dependencies so the rejection specifically exercises journal version.
+ const g=lifecycleFixture({applyTable:expectedSnapshot(config)});try{
+  assert.equal(doApply(g).status,'active');
+  assert.equal(g.table,expectedSnapshot(config));
+  assert.equal(status({stateDir:g.stateDir},g.deps).active,true);
+  const before=fs.readFileSync(journalFile(g),'utf8');g.calls.length=0;
   for(const op of [v2restore,v2rollback,v2status])assert.throws(()=>op(g),/gpu_firewall_state_invalid/);
   assert.equal(g.calls.length,0);assert.equal(journal(g).version,1);
+  assert.equal(fs.readFileSync(journalFile(g),'utf8'),before);
+  assert.equal(g.table,expectedSnapshot(config));
  }finally{g.cleanup();}
 });
 test('V2 lifecycle shares lock with V1 and does not bypass a busy controller',()=>{
