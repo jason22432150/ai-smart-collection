@@ -16,7 +16,7 @@ function probe(patch={}){
   docker:{status:127,stdout:''}
  };
  Object.assign(responses,patch);
- return {platform:'linux',calls,command(name,args){calls.push([name,args]);return responses[name];}};
+ return {platform:'linux',calls,command(name,args){calls.push([name,args]);return name==='ip'&&args[1]==='route'?responses.route:responses[name];}};
 }
 test('clean host is only ready for operator review and can never self-apply',()=>{
  const p=probe(),r=audit(cfg,p);
