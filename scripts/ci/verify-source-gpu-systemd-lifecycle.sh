@@ -50,8 +50,8 @@ cleanup() {
   rc=$?
   trap - EXIT
   if [ "$rc" -ne 0 ]; then
-    systemctl status --no-pager source-ai-gpu-proxy.service source-ai-test-upstream.service || true
-    journalctl -u source-ai-gpu-proxy.service -u source-ai-test-upstream.service --no-pager -n 100 || true
+    systemctl status --no-pager source-ai-gpu-proxy.service source-ai-gpu-firewall-restore.service source-ai-test-upstream.service || true
+    journalctl -u source-ai-gpu-proxy.service -u source-ai-gpu-firewall-restore.service -u source-ai-test-upstream.service --no-pager -n 160 || true
   fi
   systemctl stop source-ai-gpu-firewall-restore.service source-ai-gpu-proxy.service source-ai-test-upstream.service >/dev/null 2>&1 || true
   if [ -n "$fw_listener_pid" ]; then kill "$fw_listener_pid" 2>/dev/null || true; wait "$fw_listener_pid" 2>/dev/null || true; fi
@@ -401,7 +401,11 @@ systemd-analyze verify /etc/systemd/system/source-ai-gpu-proxy.service /etc/syst
 
 # Starting the real proxy must pull in the required restore oneshot. The
 # journal exists and the table is absent, so restoration must finish first.
-systemctl start source-ai-gpu-proxy.service
+if ! systemctl start source-ai-gpu-proxy.service; then
+  systemctl status --no-pager source-ai-gpu-firewall-restore.service source-ai-gpu-proxy.service || true
+  journalctl -u source-ai-gpu-firewall-restore.service -u source-ai-gpu-proxy.service --no-pager -n 160 || true
+  exit 1
+fi
 ready=0
 for i in $(seq 1 30); do
   if systemctl is-active --quiet source-ai-gpu-proxy.service && ip netns exec "$fw_ns" ss -H -ltn | grep -Fq "$fw_bind_address:18443"; then
