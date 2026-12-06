@@ -1,11 +1,59 @@
 'use strict';
 // Explicit, first-install-only nftables transaction. Never flush or rewrite other tables.
 const fs=require('node:fs'),path=require('node:path'),{spawnSync}=require('node:child_process'),{createHash,randomBytes}=require('node:crypto');
-const {render}=require('./source-ai-firewall-policy.cjs'),{audit}=require('./source-ai-firewall-audit.cjs');
+const {render,renderV2}=require('./source-ai-firewall-policy.cjs'),{audit}=require('./source-ai-firewall-audit.cjs');
 const DEFAULT_STATE_DIR='/var/lib/source-ai-gpu-firewall',CONFIRM='APPLY-SOURCE-AI-GPU-FIREWALL',STATE_FILE='transaction.json';
 const fail=code=>Error(code||'gpu_firewall_transaction_failed'),sha=value=>createHash('sha256').update(value).digest('hex');
 function normalizeSnapshot(value){return String(value).replace(/\bcounter(?: packets \d+ bytes \d+)?/g,'').split(/\r?\n/).map(x=>x.trim().replace(/\s+/g,' ')).filter(Boolean).join('\n');}
 function expectedSnapshot(c){return normalizeSnapshot(['table inet source_ai_gpu {','chain gpu_input {','type filter hook input priority filter - 10; policy accept;','iifname != "lo" tcp dport '+Number(c.upstreamPort)+' drop','iifname "'+c.iface+'" ip saddr '+c.workerAddress+' ip daddr '+c.address+' tcp dport '+Number(c.tlsPort)+' accept','tcp dport '+Number(c.tlsPort)+' drop','}','}'].join('\n'));}
+
+// Keep the legacy renderer and snapshot contract byte-for-byte stable. V2 is
+// explicitly selected here; no mutation command is authorized to use it yet.
+function expectedSnapshotV2(c){
+ renderV2(c);
+ const ingress=expectedSnapshot(c);
+ return normalizeSnapshot([
+  ingress.slice(0,-2),
+  'chain gpu_output {',
+  'type filter hook output priority filter - 10; policy accept;',
+  'meta skuid '+c.proxyUid+' jump gpu_proxy_egress',
+  '}',
+  'chain gpu_proxy_egress {',
+  'oifname "lo" ip saddr 127.0.0.1 ip daddr 127.0.0.1 tcp dport '+c.upstreamPort+' ct direction original ct state { established, new } ct original ip saddr 127.0.0.1 ct original ip daddr 127.0.0.1 ct original proto-dst '+c.upstreamPort+' accept',
+  'oifname "'+c.iface+'" ip saddr '+c.address+' ip daddr '+c.workerAddress+' tcp sport '+c.tlsPort+' ct direction reply ct state established ct original ip saddr '+c.workerAddress+' ct original ip daddr '+c.address+' ct original proto-dst '+c.tlsPort+' accept',
+  'drop',
+  '}',
+  '}'
+ ].join('\n'));
+}
+const stateStatuses=['prepared','active','failed','recovery_required','rolled_back'];
+const isDigest=v=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v);
+const isRecord=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+function assertV1Config(c){
+ if(!isRecord(c)||(Object.hasOwn(c,'version')&&c.version!==1)||Object.hasOwn(c,'proxyUid'))throw fail('gpu_firewall_state_invalid');
+}
+function validateJournal(state,expectedVersion=1){
+ try{
+  if(![1,2].includes(expectedVersion)||!isRecord(state)||state.version!==expectedVersion||!stateStatuses.includes(state.status)||!isRecord(state.config)||!isDigest(state.policySha256))throw Error();
+  if(expectedVersion===1){
+   assertV1Config(state.config);
+   if(sha(render(state.config))!==state.policySha256)throw Error();
+  }else{
+   const c=state.config,keys=['version','address','workerAddress','iface','tlsPort','upstreamPort','proxyUid'];
+   if(Object.keys(c).length!==keys.length||!keys.every(k=>Object.hasOwn(c,k))||state.previousTable!=='absent')throw Error();
+   const allowed=['version','status','config','policySha256','previousTable','tableSha256','restoredAt','rolledBackAt','tableAlreadyAbsent'];
+   if(Object.keys(state).some(k=>!allowed.includes(k)))throw Error();
+   if(sha(renderV2(c))!==state.policySha256)throw Error();
+   if(state.tableSha256!==undefined&&state.tableSha256!==sha(expectedSnapshotV2(c)))throw Error();
+   for(const k of ['restoredAt','rolledBackAt'])if(Object.hasOwn(state,k)&&(typeof state[k]!=='string'||new Date(state[k]).toISOString()!==state[k]))throw Error();
+   if(Object.hasOwn(state,'tableAlreadyAbsent')&&(state.tableAlreadyAbsent!==true||state.status!=='rolled_back'))throw Error();
+   if(state.status==='prepared'&&state.tableSha256!==undefined)throw Error();
+  }
+  if(state.tableSha256!==undefined&&!isDigest(state.tableSha256))throw Error();
+  if(state.status==='active'&&!state.tableSha256)throw Error();
+  return state;
+ }catch{throw fail('gpu_firewall_state_invalid');}
+}
 function nftCommand(args){
  const r=spawnSync('/usr/sbin/nft',args,{encoding:'utf8',timeout:10000,maxBuffer:2*1024*1024,env:{PATH:'/usr/sbin:/usr/bin:/sbin:/bin',LANG:'C',LC_ALL:'C',SYSTEMD_PAGER:'cat'}});
  if(r.error?.code==='ENOENT')return {status:127,stdout:'',stderr:''};
@@ -38,10 +86,7 @@ function readState(dir,uid,io=fs){
   const s=io.fstatSync(fd);
   if(!s.isFile()||s.nlink!==1||s.uid!==uid||(s.mode&0o777)!==0o600||s.size<2||s.size>8192)throw fail('gpu_firewall_state_unsafe');
   let state;try{state=JSON.parse(io.readFileSync(fd,'utf8'));}catch{throw fail('gpu_firewall_state_invalid');}
-  if(state?.version!==1||!['prepared','active','failed','recovery_required','rolled_back'].includes(state.status)||typeof state.config!=='object'||!/^[0-9a-f]{64}$/.test(state.policySha256)||sha(render(state.config))!==state.policySha256)throw fail('gpu_firewall_state_invalid');
-  if(state.tableSha256!==undefined&&!/^[0-9a-f]{64}$/.test(state.tableSha256))throw fail('gpu_firewall_state_invalid');
-  if(state.status==='active'&&!state.tableSha256)throw fail('gpu_firewall_state_invalid');
-  return state;
+  return validateJournal(state,1);
  }finally{io.closeSync(fd);}
 }
 function syncDirectory(dir,io=fs){const fd=io.openSync(dir,io.constants.O_RDONLY|io.constants.O_DIRECTORY);try{io.fsyncSync(fd);}finally{io.closeSync(fd);}}
@@ -87,6 +132,7 @@ function cleanupPolicyFile(staged,io=fs){if(staged?.dir)try{io.rmSync(staged.dir
 function apply({config,approvedPolicySha256,confirmation,stateDir=DEFAULT_STATE_DIR},deps={}){
  const io=deps.io||fs,platform=deps.platform||process.platform,uid=deps.uid??process.getuid?.(),rootRequired=deps.rootRequired!==false,command=deps.command||nftCommand,auditFn=deps.auditFn||audit,tempRoot=deps.tempRoot||'/run';
  assertRuntime(platform,uid,rootRequired);
+ assertV1Config(config);
  const policy=render(config),policySha256=sha(policy);
  if(!/^[0-9a-f]{64}$/.test(approvedPolicySha256||'')||approvedPolicySha256!==policySha256)throw fail('gpu_firewall_policy_approval_mismatch');
  if(confirmation!==CONFIRM)throw fail('gpu_firewall_explicit_confirmation_required');
@@ -198,4 +244,4 @@ function main(){
  throw fail('gpu_firewall_transaction_arguments_invalid');
 }
 if(require.main===module){try{console.log(JSON.stringify(main()));}catch(e){console.error(e.message&&/^gpu_firewall_/.test(e.message)?e.message:'gpu_firewall_transaction_failed');process.exitCode=2;}}
-module.exports={apply,restore,rollback,status,expectedSnapshot,normalizeSnapshot,sha,CONFIRM,DEFAULT_STATE_DIR};
+module.exports={apply,restore,rollback,status,expectedSnapshot,expectedSnapshotV2,validateJournal,normalizeSnapshot,sha,CONFIRM,DEFAULT_STATE_DIR};
