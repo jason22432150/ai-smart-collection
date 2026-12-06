@@ -12,7 +12,7 @@ Provide an opt-in systemd oneshot that restores the previously approved `inet so
 - The unit runs only when the root-owned transaction journal exists. The journal must still describe an active, previously approved policy.
 - It does not create a transaction, infer addresses, change ports, flush rules, or touch unrelated nftables tables.
 - A failed host audit, changed interface/source route, occupied port, missing upstream, Docker port conflict, malformed journal or drifted table causes a nonzero service result. No automatic retry is configured.
-- It is ordered after `network-online.target` and before `source-ai-gpu-proxy.service` when both units are started in the same boot transaction. It is also ordered after the common Docker/UFW/firewalld units when present.
+- It is ordered after `network-online.target` and before `source-ai-gpu-proxy.service`. The proxy unit declares it as a required dependency: if an approved transaction journal exists and restoration fails, the proxy will not start. If no journal exists, the restore unit's condition skips it, so the existing private-bind/mTLS proxy can still be started without an approved firewall transaction. The restore unit is also ordered after the common Docker/UFW/firewalld units when present.
 - The service runs as root with `CAP_NET_ADMIN` only, `NoNewPrivileges=yes`, restricted address families including `AF_NETLINK`, strict filesystem protection and write access limited to `/run` and `/var/lib/source-ai-gpu-firewall`.
 
 ## Operator-controlled enablement
@@ -25,7 +25,7 @@ sudo systemctl enable --now source-ai-gpu-firewall-restore.service
 sudo systemctl status source-ai-gpu-firewall-restore.service
 ```
 
-The installer never runs these commands. Enabling the unit is an explicit operator decision and causes the oneshot to run on subsequent boots.
+The installer never runs these commands. Enabling the unit is an explicit operator decision and causes the oneshot to run on subsequent boots. Starting the proxy also pulls the restore unit as a required dependency when a transaction journal exists; a failed restore blocks proxy startup.
 
 To stop future automatic restoration:
 
