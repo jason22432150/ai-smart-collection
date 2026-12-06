@@ -65,7 +65,7 @@ as_uid "$gpu" "$uid" python3 -c 'import os; assert os.getuid()==61001 and os.get
 "$nodebin" "$root/infra/gpu/source-ai-firewall-policy.cjs" --render-v2 192.168.250.1 192.168.250.2 gpuin0 18443 18080 "$uid" > "$tmp/policy.nft"
 ip netns exec "$gpu" nft --check --file "$tmp/policy.nft"
 cat > "$tmp/fixture.py" <<'PY'
-import socket, socketserver, sys, threading, time, os, struct
+import socket, socketserver, sys, threading, time, os, struct, errno
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 class Echo(socketserver.BaseRequestHandler):
@@ -133,7 +133,16 @@ def probe(proto, host, port, expected, source='-', sport='0'):
         try:
             sock.connect((host, int(port)))
             if proto == 'udp':
-                sock.send(b'ping')
+                try:
+                    sock.send(b'ping')
+                except PermissionError as exc:
+                    # Linux OUTPUT NF_DROP can return EPERM synchronously for UDP.
+                    # Accept only this exact errno on the negative send path.
+                    # The caller must also prove the dedicated drop counter grew.
+                    if expected == 'drop' and exc.errno == errno.EPERM:
+                        print('UDP send blocked with EPERM', flush=True)
+                        return
+                    raise
                 assert sock.recv(4)==b'ping'
         except TimeoutError:
             if expected == 'drop':
