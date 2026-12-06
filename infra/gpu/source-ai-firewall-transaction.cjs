@@ -152,7 +152,19 @@ function restore({stateDir=DEFAULT_STATE_DIR}={},deps={}){
  try{
   if(command(['--check','--file',staged.file]).status!==0)throw fail('gpu_firewall_nft_check_failed');
   const result=command(['--file',staged.file]);
-  if(result.status!==0)throw fail('gpu_firewall_restore_apply_failed');
+  if(result.status!==0){
+   let after;
+   try{after=tableSnapshot(command);}
+   catch{
+    writeState(stateDir,{...state,status:'recovery_required'},uid,io);
+    throw fail('gpu_firewall_restore_apply_failed_state_unknown');
+   }
+   if(after!==null){
+    writeState(stateDir,{...state,status:'recovery_required'},uid,io);
+    throw fail('gpu_firewall_restore_apply_failed_recovery_required');
+   }
+   throw fail('gpu_firewall_restore_apply_failed');
+  }
   const latest=tableSnapshot(command);
   if(latest!==expectedSnapshot(state.config)){
    writeState(stateDir,{...state,status:'recovery_required'},uid,io);

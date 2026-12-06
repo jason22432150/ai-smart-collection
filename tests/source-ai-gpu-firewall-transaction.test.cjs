@@ -75,6 +75,36 @@ test('restore syntax check failure leaves the approved table absent',()=>{
   assert.equal(f.table,null);
  }finally{f.cleanup();}
 });
+test('restore leaves the active journal retryable when nft rejects the batch without creating a table',()=>{
+ const f=fixture();try{
+  doApply(f);f.table=null;
+  const original=f.deps.command;
+  f.deps.command=args=>args[0]==='--file'?{status:1,stdout:''}:original(args);
+  const restore=require('../infra/gpu/source-ai-firewall-transaction.cjs').restore;
+  assert.throws(()=>restore({stateDir:f.stateDir},f.deps),/gpu_firewall_restore_apply_failed/);
+  assert.equal(f.table,null);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(f.stateDir,'transaction.json'),'utf8')).status,'active');
+  assert.equal(status({stateDir:f.stateDir},f.deps).status,'missing');
+ }finally{f.cleanup();}
+});
+test('restore marks recovery required when nft reports failure but leaves a table behind',()=>{
+ const f=fixture();try{
+  doApply(f);f.table=null;
+  const original=f.deps.command;
+  f.deps.command=args=>{
+   if(args[0]==='--file'){
+    f.table='table inet source_ai_gpu { chain foreign { } }';
+    return {status:1,stdout:''};
+   }
+   return original(args);
+  };
+  const restore=require('../infra/gpu/source-ai-firewall-transaction.cjs').restore;
+  assert.throws(()=>restore({stateDir:f.stateDir},f.deps),/gpu_firewall_restore_apply_failed_recovery_required/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(f.stateDir,'transaction.json'),'utf8')).status,'recovery_required');
+  assert.equal(status({stateDir:f.stateDir},f.deps).status,'drift');
+  assert.ok(f.table.includes('foreign'));
+ }finally{f.cleanup();}
+});
 test('status reports drift rather than claiming an altered table is active',()=>{
  const f=fixture();try{doApply(f);f.table=f.table+'\nextra rule';const r=status({stateDir:f.stateDir},f.deps);assert.equal(r.status,'drift');assert.equal(r.active,false);}finally{f.cleanup();}
 });
