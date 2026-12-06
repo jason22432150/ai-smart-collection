@@ -30,13 +30,13 @@ function assertTrustedRuntime(rootUid=process.getuid()){
  }
  return true;
 }
-function writeNew(dir,name,b,owner){
+function writeNew(dir,name,b,owner,group){
  const fd=fs.openSync(path.join(dir,name),fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);
- try{fs.writeFileSync(fd,b);fs.fchownSync(fd,owner,0);fs.fchmodSync(fd,0o600);fs.fsyncSync(fd);}
+ try{fs.writeFileSync(fd,b);fs.fchownSync(fd,owner,group);fs.fchmodSync(fd,0o600);fs.fsyncSync(fd);}
  finally{fs.closeSync(fd);}
 }
-function createSnapshot({source,sourceUid,targetParent,snapshotName,approvedManifestHash,rootUid=process.getuid()}){
- if(!Number.isSafeInteger(sourceUid)||sourceUid<=0||!Number.isSafeInteger(rootUid)||rootUid<0||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(snapshotName)||!/^[0-9a-f]{64}$/.test(approvedManifestHash))throw fail();
+function createSnapshot({source,sourceUid,targetParent,snapshotName,approvedManifestHash,rootUid=process.getuid(),rootGid=process.getgid()}){
+ if(!Number.isSafeInteger(sourceUid)||sourceUid<=0||!Number.isSafeInteger(rootUid)||rootUid<0||!Number.isSafeInteger(rootGid)||rootGid<0||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(snapshotName)||!/^[0-9a-f]{64}$/.test(approvedManifestHash))throw fail();
  assertTrustedRuntime(rootUid);
  ancestors(source,sourceUid,{allowSourceOwner:true});
  const ss=fs.lstatSync(source);
@@ -60,12 +60,12 @@ function createSnapshot({source,sourceUid,targetParent,snapshotName,approvedMani
  };
  fs.mkdirSync(target,{mode:0o700});
  try{
-  fs.chownSync(target,rootUid,0);fs.chmodSync(target,0o700);
+  fs.chownSync(target,rootUid,rootGid);fs.chmodSync(target,0o700);
   fs.mkdirSync(path.join(target,'tls'),{mode:0o700});
-  fs.chownSync(path.join(target,'tls'),rootUid,0);fs.chmodSync(path.join(target,'tls'),0o700);
+  fs.chownSync(path.join(target,'tls'),rootUid,rootGid);fs.chmodSync(path.join(target,'tls'),0o700);
   for(const [name,b] of Object.entries(files)){
    const parentDir=name.startsWith('tls/')?path.join(target,'tls'):target;
-   writeNew(parentDir,name.startsWith('tls/')?name.slice(4):name,b,rootUid);
+   writeNew(parentDir,name.startsWith('tls/')?name.slice(4):name,b,rootUid,rootGid);
   }
   const fd=fs.openSync(target,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY);
   try{fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
@@ -81,7 +81,7 @@ if(require.main===module){
  try{
   const a=process.argv.slice(2);
   if(process.platform!=='linux'||process.getuid?.()!==0||a.length!==6||a[0]!=='--capture')throw fail();
-  const result=createSnapshot({source:a[1],sourceUid:Number(a[2]),targetParent:a[3],snapshotName:a[4],approvedManifestHash:a[5],rootUid:0});
+  const result=createSnapshot({source:a[1],sourceUid:Number(a[2]),targetParent:a[3],snapshotName:a[4],approvedManifestHash:a[5],rootUid:0,rootGid:0});
   console.log(JSON.stringify(result));
  }catch{console.error('gpu_root_snapshot_rejected');process.exitCode=1;}
 }
