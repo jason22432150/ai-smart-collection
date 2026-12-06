@@ -45,7 +45,7 @@ test('flags existing input base chains and rules for manual review',()=>{
  assert.ok(r.findings.some(x=>x.code==='existing_input_firewall'));
 });
 test('flags UFW and firewalld as integration review requirements',()=>{
- const r=audit(cfg,probe({ufw:{status:0,stdout:'Status: active\n'},firewalld:{status:0,stdout:'running\n'}}));
+ const r=audit(cfg,probe({ufw:{status:0,stdout:'Status: active\n\nTo                         Action      From\n--                         ------      ----\n18443/tcp                  ALLOW       192.168.250.2\n'},firewalld:{status:0,stdout:'running\n'}}));
  assert.equal(r.status,'REVIEW_REQUIRED');
  assert.ok(r.findings.some(x=>x.code==='ufw_active'));
  assert.ok(r.findings.some(x=>x.code==='firewalld_active'));
@@ -59,6 +59,15 @@ test('flags legacy iptables INPUT rules and target port rules',()=>{
  assert.equal(r.status,'REVIEW_REQUIRED');
  assert.ok(r.findings.some(x=>x.code==='legacy_input_rules'));
  assert.ok(r.findings.some(x=>x.code==='legacy_target_port_rules'));
+});
+test('flags a legacy INPUT DROP default policy even without explicit rules',()=>{
+ const r=audit(cfg,probe({
+  iptables:{status:0,stdout:'iptables v1.8.9 (legacy)\n'},
+  iptablesSave:{status:0,stdout:'*filter\n:INPUT DROP [0:0]\nCOMMIT\n'},
+  ip6tablesSave:{status:0,stdout:'*filter\n:INPUT ACCEPT [0:0]\nCOMMIT\n'}
+ }));
+ assert.equal(r.status,'REVIEW_REQUIRED');
+ assert.ok(r.findings.some(x=>x.code==='legacy_input_rules'));
 });
 test('blocks TLS listeners and non-loopback upstream listeners',()=>{
  const r=audit(cfg,probe({ss:{status:0,stdout:'LISTEN 0 128 0.0.0.0:18443 0.0.0.0:*\nLISTEN 0 128 0.0.0.0:18080 0.0.0.0:*\n'}}));

@@ -104,15 +104,15 @@ function audit(config,probe={command,platform:process.platform}){
   set('existing_target_port_rules',portRules.length?'review':'pass');
   if(portRules.length)add('existing_target_port_rules','review','Existing nftables rules reference one or both dedicated GPU ports');
  }
- const manager=(name,args,activeText,inactiveText,key)=>{
-  const r=run(name,args);
+ const manager=(name,args,activePattern,inactivePattern,key)=>{
+  const r=run(name,args),out=r.stdout.trim();
   if(r.status===127){set(key,'not_installed');return;}
-  if(r.status===0&&r.stdout.trim()===activeText){set(key,'review');add(key+'_active','review','An existing firewall manager is active and requires policy integration review');return;}
-  if(r.stdout.trim()===inactiveText&&(r.status===0||r.status===1)){set(key,'pass');return;}
+  if(r.status===0&&activePattern.test(out)){set(key,'review');add(key+'_active','review','An existing firewall manager is active and requires policy integration review');return;}
+  if((r.status===0||r.status===1)&&inactivePattern.test(out)){set(key,'pass');return;}
   set(key,'unknown');add(key+'_state_unknown','unknown','Could not determine firewall manager state');
  };
- manager('ufw',['status'],'Status: active','Status: inactive','ufw');
- manager('firewalld',['--state'],'running','not running','firewalld');
+ manager('ufw',['status'],/^Status:\s*active\b/m,/^Status:\s*inactive\s*$/m,'ufw');
+ manager('firewalld',['--state'],/^running\s*$/,/^not running\s*$/,'firewalld');
  const ipt=run('iptables',['--version']);
  if(ipt.status===127){set('iptables_backend','not_installed');}
  else if(ipt.status!==0){set('iptables_backend','unknown');add('iptables_backend_unknown','unknown','Could not identify iptables backend');}
@@ -123,7 +123,7 @@ function audit(config,probe={command,platform:process.platform}){
    const r=run(name,[]);
    if(r.status!==0){available=false;continue;}
    const lines=r.stdout.split('\n');
-   if(lines.some(line=>/^-A INPUT\b/.test(line)))legacyRisk=true;
+   if(lines.some(line=>/^-A INPUT\b/.test(line)||/^:INPUT\s+DROP\b/.test(line)))legacyRisk=true;
    if(lines.some(line=>/--dport(?:s)?\s+/.test(line)&&[tls,upstream].some(p=>new RegExp('(?:^|[, :])'+p+'(?:$|[, :])').test(line))))legacyPort=true;
   }
   if(!available){set('iptables_backend','unknown');add('iptables_rules_unavailable','unknown','Legacy iptables backend is present but its IPv4/IPv6 rules could not both be read');}
