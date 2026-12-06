@@ -31,9 +31,34 @@ supplementary groups, routing/NAT/conntrack interaction and Unix socket
 delegation still require operator review. The process-idle gate is not yet
 an active-restore gate.
 
+## Versioned journal and snapshot slice (R04–R06)
+
+The pure `validateJournal(state, expectedVersion)` helper requires explicit
+version 2 selection and validates the exact V2 configuration, numeric UID,
+policy SHA-256, journal lifecycle state, and (when present) the SHA-256 of
+the expected stateless table. Active journals require both digests. The
+V2 snapshot contract reflects the actual Ubuntu nftables representation
+observed in CI #444, including canonical conntrack state order and chain
+priority. The isolated egress acceptance now compares the actual kernel
+table to this contract. A different nftables representation is not silently
+accepted; investigate compatibility before activation.
+
+The V1 renderer and snapshot digests remain unchanged. Historical CI
+digests are pinned by regression tests. The existing V1 controller
+explicitly rejects V2 configs and V2 journals before invoking nft, rather
+than applying ingress-only policy under a V2 claim. No production V2
+apply/restore/rollback command is exposed, and no automatic journal
+migration is performed. The V2 validation helper is not authorization
+or proof of the live account identity.
+
+The new checks await the corresponding CI result. Future integration must
+revalidate the identity, coordinate transaction writers and compare live
+snapshots before any V2 mutation. UID display and canonical nft output
+must also be tested with a real named service account.
+
 ## Remaining implementation and acceptance
 
-- Versioned journal/digest and exact stateless V2 snapshot, with V1 unchanged.
+- Wire the versioned journal and snapshot helpers into explicitly approved V2 transactions; validate named-account kernel output.
 - Explicit first-install approval and controlled V1 migration, not automatic.
 - Cooperative transaction serialization, crash/recovery behavior and drift refusal.
 - Restore/status/rollback identity checks, including already-active restore.
