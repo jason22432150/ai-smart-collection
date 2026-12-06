@@ -208,6 +208,12 @@ jobs:
           grep -Fxq 'SOURCE-04AC-001 isolated nftables ingress acceptance: PASS' "$RUNNER_TEMP/gpu-firewall-acceptance.log"
           grep -Fxq 'SOURCE-04AC-003 isolated nftables transaction and rollback acceptance: PASS' "$RUNNER_TEMP/gpu-firewall-acceptance.log"
           grep -Fxq 'SOURCE-04AC-004 isolated nftables runtime restore acceptance: PASS' "$RUNNER_TEMP/gpu-firewall-acceptance.log"
+      - name: SOURCE-04AC-008 real isolated UID egress and live mTLS acceptance
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="${{ runner.environment }}" bash scripts/ci/verify-source-gpu-egress.sh "$PWD" "$(command -v node)" | tee "$RUNNER_TEMP/gpu-egress-acceptance.log"
+          grep -Fxq 'SOURCE-04AC-008 isolated nftables UID egress and live mTLS acceptance: PASS' "$RUNNER_TEMP/gpu-egress-acceptance.log"
   gpu-systemd:
     name: GPU / native Ubuntu systemd lifecycle
     runs-on: ubuntu-24.04
