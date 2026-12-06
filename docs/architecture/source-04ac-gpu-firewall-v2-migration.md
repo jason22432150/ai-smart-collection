@@ -225,3 +225,155 @@ R02 does not approve the new durable-state schema, supervision mechanism
 or service admission wrapper. Those are design decisions proposed for
 operator review. The handoff supervision and journal migration algorithm
 are release blockers, not completed features.
+
+
+## R03 — Proposed migration intent and recovery protocol
+
+R02 passed CI #485 (eight existing jobs) against
+`48a5b2f77d098133e9f048f851201d2a8e8d19ee`. This is regression
+evidence, not an implementation or acceptance of this protocol.
+
+### Existing journal contracts and compatibility
+
+The production V1 controller accepts only version 1; its active record
+requires a policy digest and table digest. The CI-only V2 validator
+accepts only version 2, requires `previousTable:'absent'`, and rejects
+unknown journal fields. Its candidate apply rejects existing journals.
+Neither is an approved migration controller. In particular, do not
+reuse V2 first-install semantics for an existing V1 table, add migration
+fields to the current V2 journal, or let a legacy restore interpret a V2
+journal as V1. The existing atomic file replace (file fsync, rename,
+directory fsync) cannot make a filesystem write and an nft kernel
+transaction atomic together.
+
+Propose a separate root-only migration intent record and immutable
+recovery artifacts; retain the old V1 journal and its original bytes
+until a future version-aware activation protocol is approved. Do not
+rename away the canonical V1 journal to make the candidate apply accept
+the installation. The new version-aware journal selection and rollback
+semantics require their own implementation/design approval. In particular
+a migrated installation must not silently inherit a first-install
+rollback-to-absent claim from the V2 validator.
+
+### Proposed intent data and preconditions
+
+Use a bounded, strictly validated schema, independent of the existing
+V1/V2 journal format: schema version, unique migration identifier,
+monotonic generation within the enrolled state, current phase, source
+and target versions, exact source journal byte digest, independently
+recomputed source policy and table digests, target config/policy/table
+digests, reviewed approval bound to those values, and recovery artifact
+identity. A generation is a local consistency check, not hardware-backed
+anti-rollback; privileged disk or snapshot rollback is outside its
+guarantee. Never trust a digest as authentication or authorization by
+itself. Recompute policy and expected snapshots with pinned compatible
+renderers; require exact normalized live table matching the approved V1
+configuration and digest, plus strict source config/identity validation.
+Check actual manager visibility, routes, identity, service state and
+llama.cpp connectivity prerequisites. A failed or missing audit refuses
+the transition. Reject ambiguous generations, foreign or malformed
+records, terminal journals, missing/drifted source tables, configuration
+changes beyond the explicitly reviewed scope, and existing unresolved
+migration artifacts. A V1 journal may contain historical fields not
+accepted by a future strict migration parser; inventory and test them
+without rewriting old records or weakening existing validators.
+
+Use the R02 durable enrolled HOLD state and lock order (coordinator,
+admission, transaction). Before mutation, create exclusive immutable
+recovery files for exact V1 journal bytes and reviewed canonical policy
+evidence, with bounded reads, root ownership, mode 0600, single link,
+no symlink following, trusted directory identity and directory fsync.
+Never overwrite recovery evidence. No secrets in CI logs. If durable
+publication or validation fails, stop; no kernel action is authorized.
+
+### Proposed forward transaction boundary
+
+1. Persist HOLD and acquire exclusive admission and transaction locks;
+   prove proxy/cgroup/listener quiescence. Validate the exact V1 journal,
+   live table and approved V2 candidate. Persist recovery artifacts and
+   an intent phase PREPARED before mutation.
+2. Persist MUTATION_PENDING before invoking any kernel change. A future
+   reviewed nft batch must replace only the dedicated table atomically,
+   with no separate delete/apply gap. Prove actual kernel behavior,
+   source snapshot checks and foreign-table preservation in disposable
+   namespaces; do not assume a read-before-write snapshot is kernel CAS.
+   Independent privileged writers are outside the cooperative locks;
+   require host manager review and refuse unexpected live state.
+3. Attempt the reviewed batch at most once per authorized intent. Treat
+   timeout, signal, unavailable inspection or nonmatching snapshot as
+   uncertain, not proof that no mutation occurred. Inspect live state.
+   Persist KERNEL_VERIFIED only when exact target snapshot and identity
+   match; keep HOLD regardless. Never automatically rerun a pending
+   mutation after a crash or a failed fsync.
+4. Stage compatible target journal and service-generation selection only
+   after kernel verification; preserve the V1 record as recovery evidence.
+   Persist JOURNAL_VERIFIED only after the new selection, journal and
+   kernel evidence are consistent and durable. The exact atomic selection
+   design and version-aware restore/rollback contract are open blockers;
+   no legacy service may start with a selected V2 journal.
+5. A reviewed future controlled health-probe protocol may transition to
+   HANDOFF_PENDING only after verified durable selection. Ordinary starts
+   still refuse. Proposed supervision must bind the probe to the current
+   migration ID, generation and live coordinator, with bounded lifetime,
+   exact service identity and teardown on supervisor loss. Do not equate
+   a heartbeat or a stale PID with ownership. Require real systemd cgroup
+   and process/socket teardown tests including supervisor SIGKILL and
+   reboot. No production bypass is supplied by this document.
+6. Publish NORMAL only after successful bounded mTLS/llama.cpp health
+   evidence, safe probe handoff/teardown and durable matching generation;
+   revalidate on normal startup. Keep transaction evidence for recovery.
+   Handoff supervision/atomic release semantics are not yet solved.
+   No V2 deployment is authorized.
+
+### Crash and recovery decision table (design, not executable)
+
+| Last durable intent | Observed dedicated table | Required disposition |
+| --- | --- | --- |
+| No intent, enrolled HOLD | Exact V1 | Investigate incomplete preparation; no automatic start or mutation |
+| PREPARED | Exact V1 | Preserve artifacts; review and explicitly authorize abort or a new attempt |
+| PREPARED | Anything else | Unexpected mutation/drift; isolate and investigate |
+| MUTATION_PENDING | Exact V1 | Outcome uncertain; reconcile, never blindly retry |
+| MUTATION_PENDING | Exact V2 | Possible committed batch; reconcile, never blindly roll back |
+| KERNEL_VERIFIED | Exact V2 | Verify durable journal selection; remain HOLD |
+| JOURNAL_VERIFIED / HANDOFF_PENDING | Exact V2 | Revalidate generation and probe ownership; no automatic health success |
+| Any unresolved phase | Absent, drifted, unknown or unreadable | Remain HOLD; no automatic create/delete/restore |
+| Missing/corrupt intent or mismatched generations | Any | Remain blocked; inspect independent recovery artifacts |
+
+After reboot the kernel table may legitimately be absent. This still
+does not authorize automatic reconstruction during an unresolved
+migration; only a separately approved recovery controller may restore
+an exact reviewed version. For explicit abort or rollback, require a
+new operator approval bound to observed state, current generation,
+source and destination digests, identity, and verified quiescence.
+A reverse transition must preserve the dedicated V1 policy, not delete
+the table merely because first-install rollback normally deletes it.
+Prove atomic replacement, independent snapshot verification, compatible
+journal selection and durable state publication. If any of those cannot
+be verified, retain HOLD and report recovery required. No automatic
+rollback, stale-lock deletion, journal deletion or host ruleset flush.
+
+### R03 acceptance additions
+
+- Test every durable boundary before/after file fsync, rename, directory
+  fsync, nft invocation, kernel commit, post-commit inspection, selection
+  and health publication. Inject process termination and storage errors;
+  real reboot/power-loss durability remains a separate test boundary.
+- Use strict fixtures for historical V1 records and unchanged existing
+  V2 first-install validation; ensure migration metadata cannot make
+  either legacy controller accidentally accept a new lifecycle.
+- Test exact V1, exact V2, absent, drifted, foreign and uninspectable
+  table outcomes with both source and target journal selection and
+  malformed/missing intent. Verify no automatic mutation on ambiguous
+  state, no foreign-table modification, no stale approval reuse.
+- Verify real isolated nft atomic replacement and failure semantics,
+  including a conflicting external table change as a refusal/recovery
+  case; do not claim protection against arbitrary root.
+- Verify controlled probe cleanup and startup rejection for HOLD,
+  HANDOFF_PENDING, malformed state and stale generation. The health
+  probe must not publish NORMAL itself. Establish an independently
+  accepted handoff protocol before any production entry point exists.
+
+This R03 proposal selects neither an implemented journal-selector format
+nor an implemented health supervisor. Both need operator design approval
+and real acceptance. No production source, installer, service or target
+host changes are made. iOS remains paused.
