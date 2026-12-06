@@ -14,6 +14,7 @@ client="sagpu-c-$$"
 other="sagpu-o-$$"
 server_pid=''
 tls_pid=''
+maintenance_identity_created=0
 created=()
 cleanup() {
   rc=$?
@@ -24,9 +25,20 @@ cleanup() {
     if printf '%s\n' "${created[@]}" | grep -Fxq "$ns"; then ip netns del "$ns" || true; fi
   done
   rm -rf -- "$tmp"
+  if [ "$maintenance_identity_created" = 1 ]; then
+    rm -rf -- /run/source-ai-gpu
+    userdel source-ai-gpu >/dev/null 2>&1 || true
+    groupdel source-ai-gpu >/dev/null 2>&1 || true
+  fi
   exit "$rc"
 }
 trap cleanup EXIT
+if getent passwd source-ai-gpu >/dev/null 2>&1 || getent group source-ai-gpu >/dev/null 2>&1; then
+  echo "source-ai-gpu service identity unexpectedly exists on disposable runner" >&2
+  exit 1
+fi
+maintenance_identity_created=1
+useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin source-ai-gpu
 for ns in "$server" "$client" "$other"; do
   ip netns add "$ns"
   created+=("$ns")
