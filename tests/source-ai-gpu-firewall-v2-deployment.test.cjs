@@ -40,6 +40,11 @@ test('installed firewall restore service remains V1-only and gates proxy startup
  assert.match(restore,/Before=source-ai-gpu-proxy\.service/);
  assert.match(proxy,/Requires=source-ai-gpu-firewall-restore\.service/);
  assert.match(proxy,/After=network-online\.target source-ai-gpu-firewall-restore\.service/);
+ assert.match(proxy,/flock --shared --nonblock --conflict-exit-code 75 --no-fork \/run\/source-ai-gpu\/maintenance\.lock/);
+ assert.match(proxy,/RestartPreventExitStatus=75/);
+ const transaction=read('infra/gpu/source-ai-firewall-transaction.cjs');
+ assert.match(transaction,/runMaintenanceLocked\(mode,process\.execPath/);
+ assert.match(transaction,/a\[0\]==='--status'\?'shared':'exclusive'/);
  for(const flag of ['--apply-v2','--restore-v2','--rollback-v2','--status-v2']){
   assert.ok(!restore.includes(flag),flag);
   assert.ok(!proxy.includes(flag),flag);

@@ -4,6 +4,80 @@ const fs=require('node:fs'),path=require('node:path'),{spawnSync}=require('node:
 const {render}=require('./source-ai-firewall-policy.cjs'),{audit}=require('./source-ai-firewall-audit.cjs');
 const DEFAULT_STATE_DIR='/var/lib/source-ai-gpu-firewall',CONFIRM='APPLY-SOURCE-AI-GPU-FIREWALL',STATE_FILE='transaction.json';
 const fail=code=>Error(code||'gpu_firewall_transaction_failed'),sha=value=>createHash('sha256').update(value).digest('hex');
+
+const MAINTENANCE_LOCK='/run/source-ai-gpu/maintenance.lock';
+function maintenanceIdentity(command){
+ const output=(name,args)=>{
+  let r;try{r=command(name,args);}catch{throw fail('gpu_firewall_maintenance_identity_unverified');}
+  if(r?.status!==0||typeof r.stdout!=='string')throw fail('gpu_firewall_maintenance_identity_unverified');
+  return r.stdout.trimEnd().split(/\r?\n/);
+ };
+ const passwd=output('/usr/bin/getent',['passwd','source-ai-gpu']),group=output('/usr/bin/getent',['group','source-ai-gpu']);
+ if(passwd.length!==1||group.length!==1)throw fail('gpu_firewall_maintenance_identity_unverified');
+ const u=passwd[0].split(':'),g=group[0].split(':'),uid=Number(u[2]),gid=Number(u[3]);
+ if(u.length!==7||g.length!==4||u[0]!=='source-ai-gpu'||g[0]!=='source-ai-gpu'||
+    !Number.isSafeInteger(uid)||uid<1||uid===65534||uid>4294967294||
+    !Number.isSafeInteger(gid)||gid<1||gid===65534||gid>4294967294||u[3]!==g[2]||
+    u[5]!=='/nonexistent'||u[6]!=='/usr/sbin/nologin'||g[3]!=='')
+  throw fail('gpu_firewall_maintenance_identity_unverified');
+ const byUid=output('/usr/bin/getent',['passwd',u[2]]),byGid=output('/usr/bin/getent',['group',g[2]]);
+ const users=output('/usr/bin/getent',['passwd']),groups=output('/usr/bin/getent',['group']);
+ if(byUid.length!==1||byGid.length!==1||byUid[0]!==passwd[0]||byGid[0]!==group[0]||
+    users.filter(x=>{const v=x.split(':');return v[0]===u[0]||v[2]===u[2];}).length!==1||
+    groups.filter(x=>{const v=x.split(':');return v[0]===g[0]||v[2]===g[2];}).length!==1)
+  throw fail('gpu_firewall_maintenance_identity_unverified');
+ const supplementary=output('/usr/bin/id',['-G','source-ai-gpu'])[0].trim().split(/\s+/);
+ if(supplementary.length!==1||supplementary[0]!==g[2])throw fail('gpu_firewall_maintenance_identity_unverified');
+ return {uid,gid};
+}
+function prepareMaintenanceLock(deps={}){
+ const io=deps.io||fs,platform=deps.platform||process.platform,uid=deps.uid??process.getuid?.(),rootRequired=deps.rootRequired!==false;
+ if(platform!=='linux')throw fail('gpu_firewall_maintenance_linux_required');
+ if(typeof uid!=='number'||!Number.isSafeInteger(uid)||uid<0||(rootRequired&&uid!==0))throw fail('gpu_firewall_maintenance_root_required');
+ const runDir=deps.runDir||(rootRequired?'/run':null);
+ if(typeof runDir!=='string'||!path.isAbsolute(runDir)||path.resolve(runDir)!==runDir||(rootRequired&&runDir!=='/run'))
+  throw fail('gpu_firewall_maintenance_lock_root_unsafe');
+ const command=deps.command||((name,args)=>{const r=spawnSync(name,args,{encoding:'utf8',timeout:5000,maxBuffer:2*1024*1024,env:{PATH:'/usr/sbin:/usr/bin:/sbin:/bin',LANG:'C',LC_ALL:'C'}});return r.error||r.signal||r.status===null?{status:126,stdout:''}:{status:r.status,stdout:r.stdout||''};});
+ const identity=maintenanceIdentity(command),owner=rootRequired?0:uid,parentGid=rootRequired?0:(deps.parentGid??process.getgid?.());
+ let p;try{p=io.lstatSync(runDir);}catch{throw fail('gpu_firewall_maintenance_lock_root_unsafe');}
+ if(!p.isDirectory()||p.isSymbolicLink()||p.uid!==owner||p.gid!==parentGid||(p.mode&0o022)!==0||io.realpathSync(runDir)!==runDir)
+  throw fail('gpu_firewall_maintenance_lock_root_unsafe');
+ const dir=path.join(runDir,'source-ai-gpu'),file=path.join(dir,'maintenance.lock');
+ let created=false;
+ try{io.mkdirSync(dir,{mode:0o750});created=true;}catch(e){if(e.code!=='EEXIST')throw fail('gpu_firewall_maintenance_lock_create_failed');}
+ if(created){try{io.chownSync(dir,owner,identity.gid);io.chmodSync(dir,0o750);}catch{throw fail('gpu_firewall_maintenance_lock_create_failed');}}
+ const checkDir=()=>{const s=io.lstatSync(dir);if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==owner||s.gid!==identity.gid||(s.mode&0o7777)!==0o750||io.realpathSync(dir)!==dir)throw fail('gpu_firewall_maintenance_lock_unsafe');};
+ checkDir();
+ let fd;
+ try{
+  fd=io.openSync(file,io.constants.O_WRONLY|io.constants.O_CREAT|io.constants.O_EXCL|io.constants.O_NOFOLLOW,0o640);
+  io.fchownSync(fd,owner,identity.gid);io.fchmodSync(fd,0o640);io.fsyncSync(fd);io.closeSync(fd);fd=undefined;
+ }catch(e){if(fd!==undefined)try{io.closeSync(fd);}catch{}if(e.code!=='EEXIST')throw fail('gpu_firewall_maintenance_lock_create_failed');}
+ let readFd;
+ try{
+  const s=io.lstatSync(file);
+  if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.uid!==owner||s.gid!==identity.gid||(s.mode&0o7777)!==0o640||io.realpathSync(file)!==file)throw Error();
+  readFd=io.openSync(file,io.constants.O_RDONLY|io.constants.O_NOFOLLOW|io.constants.O_NONBLOCK);
+  const f=io.fstatSync(readFd);if(!f.isFile()||f.nlink!==1||f.uid!==owner||f.gid!==identity.gid||(f.mode&0o7777)!==0o640)throw Error();
+ }catch{throw fail('gpu_firewall_maintenance_lock_unsafe');}
+ finally{if(readFd!==undefined)io.closeSync(readFd);}
+ const entries=io.readdirSync(dir).sort();if(entries.length!==1||entries[0]!=='maintenance.lock')throw fail('gpu_firewall_maintenance_lock_unsafe');
+ const flock=deps.flockPath||'/usr/bin/flock';
+ try{const s=io.statSync(flock);io.accessSync(flock,io.constants.X_OK);if(!s.isFile())throw Error();}catch{throw fail('gpu_firewall_maintenance_flock_unavailable');}
+ return file;
+}
+function runMaintenanceLocked(mode,executable,args,deps={}){
+ if(!['shared','exclusive'].includes(mode)||typeof executable!=='string'||!path.isAbsolute(executable)||!Array.isArray(args))
+  throw fail('gpu_firewall_maintenance_lock_arguments_invalid');
+ const lock=prepareMaintenanceLock(deps),flock=deps.flockPath||'/usr/bin/flock';
+ const r=spawnSync(flock,[mode==='shared'?'--shared':'--exclusive','--nonblock','--conflict-exit-code','75',lock,executable,...args],{stdio:'inherit',timeout:deps.timeout});
+ if(r.error)throw fail('gpu_firewall_maintenance_flock_unavailable');
+ if(r.signal||r.status===null)throw fail('gpu_firewall_maintenance_lock_failed');
+ if(r.status===75)throw fail('gpu_firewall_maintenance_busy');
+ return r.status;
+}
+function assertFlockParent(){try{return fs.realpathSync('/proc/'+process.ppid+'/exe')==='/usr/bin/flock';}catch{return false;}}
+
 function normalizeSnapshot(value){return String(value).replace(/\bcounter(?: packets \d+ bytes \d+)?/g,'').split(/\r?\n/).map(x=>x.trim().replace(/\s+/g,' ')).filter(Boolean).join('\n');}
 function expectedSnapshot(c){return normalizeSnapshot(['table inet source_ai_gpu {','chain gpu_input {','type filter hook input priority filter - 10; policy accept;','iifname != "lo" tcp dport '+Number(c.upstreamPort)+' drop','iifname "'+c.iface+'" ip saddr '+c.workerAddress+' ip daddr '+c.address+' tcp dport '+Number(c.tlsPort)+' accept','tcp dport '+Number(c.tlsPort)+' drop','}','}'].join('\n'));}
 
@@ -242,21 +316,36 @@ function apply(options,deps={}){return withTransactionLock(deps,()=>applyUnlocke
 function restore(options={},deps={}){return withTransactionLock(deps,()=>restoreUnlocked(options,deps));}
 function rollback(options={},deps={}){return withTransactionLock(deps,()=>rollbackUnlocked(options,deps));}
 function status(options={},deps={}){return withTransactionLock(deps,()=>statusUnlocked(options,deps));}
-function main(){
- const a=process.argv.slice(2);
+function dispatch(a){
  if(a[0]==='--apply'&&(a.length===8||a.length===9))return apply({config:{address:a[1],workerAddress:a[2],iface:a[3],tlsPort:a[4],upstreamPort:a[5]},approvedPolicySha256:a[6],confirmation:a[7],stateDir:a[8]||DEFAULT_STATE_DIR});
  if(a[0]==='--rollback'&&(a.length===1||a.length===2))return rollback({stateDir:a[1]||DEFAULT_STATE_DIR});
  if(a[0]==='--restore'&&(a.length===1||a.length===2))return restore({stateDir:a[1]||DEFAULT_STATE_DIR});
  if(a[0]==='--status'&&(a.length===1||a.length===2))return status({stateDir:a[1]||DEFAULT_STATE_DIR});
  throw fail('gpu_firewall_transaction_arguments_invalid');
 }
-if(require.main===module){try{console.log(JSON.stringify(main()));}catch(e){console.error(e.message&&/^gpu_firewall_/.test(e.message)?e.message:'gpu_firewall_transaction_failed');process.exitCode=2;}}
+function validCliArguments(a){
+ return (a[0]==='--apply'&&(a.length===8||a.length===9))||
+  (['--rollback','--restore','--status'].includes(a[0])&&(a.length===1||a.length===2));
+}
+function main(){
+ const a=process.argv.slice(2);
+ if(a[0]==='--prepare-lock'&&a.length===1)return {prepared:true,lockPath:prepareMaintenanceLock()};
+ if(a[0]==='--_locked'){
+  if(!assertFlockParent())throw fail('gpu_firewall_maintenance_lock_required');
+  return dispatch(a.slice(1));
+ }
+ if(!validCliArguments(a))throw fail('gpu_firewall_transaction_arguments_invalid');
+ const mode=a[0]==='--status'?'shared':'exclusive';
+ const code=runMaintenanceLocked(mode,process.execPath,[__filename,'--_locked',...a]);
+ process.exitCode=code;return undefined;
+}
+if(require.main===module){try{const result=main();if(result!==undefined)console.log(JSON.stringify(result));}catch(e){console.error(e.message&&/^gpu_firewall_/.test(e.message)?e.message:'gpu_firewall_transaction_failed');process.exitCode=2;}}
 const exported={apply,restore,rollback,status,expectedSnapshot,validateJournal,normalizeSnapshot,sha,CONFIRM,DEFAULT_STATE_DIR};
 if(process.env.SOURCE_AI_GPU_TEST_SUPPORT==='1'){
  Object.defineProperty(exported,'__testSupport',{enumerable:false,value:Object.freeze({
   fail,sha,normalizeSnapshot,withTransactionLock,validateStateDir,ensureStateDir,
   readState,writeState,tableSnapshot,writePolicyFile,cleanupPolicyFile,
-  DEFAULT_STATE_DIR,STATE_FILE
+  DEFAULT_STATE_DIR,STATE_FILE,prepareMaintenanceLock,runMaintenanceLocked,assertFlockParent
  })});
 }
 module.exports=exported;

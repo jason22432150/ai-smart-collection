@@ -233,15 +233,18 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
+      - name: SOURCE-04AC-011-R01 maintenance lock helper tests
+        run: node --test tests/source-ai-gpu-maintenance-lock.test.cjs
       - name: SOURCE-04AC-005 disabled firewall restore unit tests
         run: node --test tests/source-ai-gpu-service.test.cjs
-      - name: SOURCE-04AB-001-R05 + SOURCE-04AC-010 proxy dependency lifecycle acceptance
+      - name: SOURCE-04AB-001-R05 + SOURCE-04AC-010 + SOURCE-04AC-011-R01 proxy lock lifecycle acceptance
         run: |
           set -o pipefail
           sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="${{ runner.environment }}" bash scripts/ci/verify-source-gpu-systemd-lifecycle.sh "$PWD" "$(command -v node)" | tee "$RUNNER_TEMP/gpu-systemd-acceptance.log"
           grep -Fxq 'SOURCE-04AB-001 Ubuntu 24.04 systemd lifecycle and live mTLS acceptance: PASS' "$RUNNER_TEMP/gpu-systemd-acceptance.log"
           grep -Fxq 'SOURCE-04AC-005 disabled-by-default systemd firewall restore acceptance: PASS' "$RUNNER_TEMP/gpu-systemd-acceptance.log"
           grep -Fxq 'SOURCE-04AC-010 proxy firewall restore dependency lifecycle acceptance: PASS' "$RUNNER_TEMP/gpu-systemd-acceptance.log"
+          grep -Fxq 'SOURCE-04AC-011-R01 maintenance lock lifecycle acceptance: PASS' "$RUNNER_TEMP/gpu-systemd-acceptance.log"
   api-integration:
     name: NestJS + PostgreSQL E2E
     runs-on: ubuntu-latest

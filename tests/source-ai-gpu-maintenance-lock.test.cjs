@@ -1,0 +1,72 @@
+'use strict';
+process.env.SOURCE_AI_GPU_TEST_SUPPORT='1';
+const test=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {spawn,spawnSync}=require('node:child_process');
+const {prepareMaintenanceLock}=require('../infra/gpu/source-ai-firewall-transaction.cjs').__testSupport;
+function fixture(options={}){
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'gpu-maintenance-lock-'));
+ const uid=process.getuid(),gid=process.getgid();
+ const passwd='source-ai-gpu:x:'+uid+':'+gid+'::/nonexistent:/usr/sbin/nologin',group='source-ai-gpu:x:'+gid+':';
+ const command=(name,args)=>{
+  if(name==='/usr/bin/getent'){
+   const [db,key]=args;
+   if(db==='passwd'){
+    if(key==='source-ai-gpu'||key===String(uid))return {status:0,stdout:passwd+'\n'};
+    if(key===undefined)return {status:0,stdout:passwd+(options.duplicateUid?'\nother:x:'+uid+':999::/nonexistent:/usr/sbin/nologin':'')+'\n'};
+   }
+   if(db==='group'){
+    if(key==='source-ai-gpu'||key===String(gid))return {status:0,stdout:group+'\n'};
+    if(key===undefined)return {status:0,stdout:group+(options.duplicateGid?'\nother:x:'+gid+':':'')+'\n'};
+   }
+  }
+  if(name==='/usr/bin/id'&&args[0]==='-G')return {status:0,stdout:String(gid)+(options.supplementary?' 9999':'')+'\n'};
+  return {status:126,stdout:''};
+ };
+ return {root,uid,gid,deps:{platform:'linux',uid,rootRequired:false,runDir:root,command}};
+}
+test('prepare creates a private service-group lock path and is idempotent',()=>{
+ const f=fixture();try{
+  const file=prepareMaintenanceLock(f.deps),dir=path.dirname(file),d=fs.statSync(dir),s=fs.statSync(file);
+  assert.equal(file,path.join(f.root,'source-ai-gpu','maintenance.lock'));
+  assert.equal(d.uid,f.uid);assert.equal(d.gid,f.gid);assert.equal(d.mode&0o777,0o750);
+  assert.equal(s.uid,f.uid);assert.equal(s.gid,f.gid);assert.equal(s.mode&0o777,0o640);assert.equal(s.size,0);
+  assert.deepEqual(fs.readdirSync(dir),['maintenance.lock']);assert.equal(prepareMaintenanceLock(f.deps),file);
+ }finally{fs.rmSync(f.root,{recursive:true,force:true});}
+});
+test('prepare rejects duplicate identities and supplementary groups before creating lock',()=>{
+ for(const o of [{duplicateUid:true},{duplicateGid:true},{supplementary:true}]){
+  const f=fixture(o);try{assert.throws(()=>prepareMaintenanceLock(f.deps),/gpu_firewall_maintenance_identity_unverified/);assert.equal(fs.existsSync(path.join(f.root,'source-ai-gpu')),false);}
+  finally{fs.rmSync(f.root,{recursive:true,force:true});}
+ }
+});
+test('prepare refuses symlinked or unsafe existing paths without repairing them',()=>{
+ const f=fixture();try{
+  const target=path.join(f.root,'target');fs.mkdirSync(target,{mode:0o700});fs.symlinkSync(target,path.join(f.root,'source-ai-gpu'));
+  assert.throws(()=>prepareMaintenanceLock(f.deps),/gpu_firewall_maintenance_lock_unsafe/);
+  assert.ok(fs.lstatSync(path.join(f.root,'source-ai-gpu')).isSymbolicLink());
+ }finally{fs.rmSync(f.root,{recursive:true,force:true});}
+ const g=fixture();try{const file=prepareMaintenanceLock(g.deps);fs.chmodSync(file,0o660);assert.throws(()=>prepareMaintenanceLock(g.deps),/gpu_firewall_maintenance_lock_unsafe/);assert.equal(fs.statSync(file).mode&0o777,0o660);}
+ finally{fs.rmSync(g.root,{recursive:true,force:true});}
+});
+test('a live shared proxy lease blocks exclusive maintenance until process exit',async()=>{
+ if(process.platform!=='linux'||!fs.existsSync('/usr/bin/flock'))return;
+ const f=fixture();let child,closed;
+ try{
+  const file=prepareMaintenanceLock(f.deps);
+  child=spawn('/usr/bin/flock',['--shared','--no-fork',file,'/usr/bin/sleep','30'],{stdio:'ignore'});
+  await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});
+  let blocked=false;
+  for(let i=0;i<50;i++){
+   const r=spawnSync('/usr/bin/flock',['--exclusive','--nonblock','--conflict-exit-code','75',file,'/usr/bin/true'],{encoding:'utf8',timeout:3000});
+   if(r.status===75){blocked=true;break;}await new Promise(resolve=>setTimeout(resolve,20));
+  }
+  assert.equal(blocked,true);
+  closed=new Promise(resolve=>child.once('close',resolve));child.kill('SIGTERM');await closed;
+  const released=spawnSync('/usr/bin/flock',['--exclusive','--nonblock','--conflict-exit-code','75',file,'/usr/bin/true'],{encoding:'utf8',timeout:3000});
+  assert.equal(released.status,0,released.stderr);
+ }finally{
+  if(child&&child.exitCode===null&&child.signalCode===null){closed=new Promise(resolve=>child.once('close',resolve));child.kill('SIGKILL');await closed;}
+  fs.rmSync(f.root,{recursive:true,force:true});
+ }
+});

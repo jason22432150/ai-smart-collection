@@ -23,7 +23,7 @@ test('proxy requires successful firewall restore when an approved journal exists
 });
 test('unit runs as dedicated identity with restricted capabilities',()=>{
  const unit=fs.readFileSync(path.resolve(__dirname,'../infra/gpu/source-ai-gpu-proxy.service'),'utf8');
- for(const value of ['User=source-ai-gpu','Group=source-ai-gpu','NoNewPrivileges=yes','ProtectSystem=strict','ProtectHome=yes','CapabilityBoundingSet=','PrivateDevices=yes','--check','--serve'])assert.ok(unit.includes(value));
+ for(const value of ['User=source-ai-gpu','Group=source-ai-gpu','flock --shared --nonblock --conflict-exit-code 75 --no-fork /run/source-ai-gpu/maintenance.lock','ExecStartPre=+/usr/bin/node /opt/source-ai-gpu/source-ai-firewall-transaction.cjs --prepare-lock','RestartPreventExitStatus=75','NoNewPrivileges=yes','ProtectSystem=strict','ProtectHome=yes','CapabilityBoundingSet=','PrivateDevices=yes','--check','--serve'])assert.ok(unit.includes(value));
  assert.ok(!unit.includes('ExecStart=+'));
 });
 

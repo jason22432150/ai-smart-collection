@@ -20,7 +20,7 @@ fw_override_dir=/run/systemd/system/source-ai-gpu-firewall-restore.service.d
 proxy_override_dir=/run/systemd/system/source-ai-gpu-proxy.service.d
 test "$("$nodebin" -p 'process.versions.node.split(".")[0]')" = 22
 # Fail before modifying anything if fixed resources already exist.
-for p in /opt/source-ai-bootstrap /opt/source-ai-gpu /etc/source-ai-gpu /var/lib/source-ai-gpu /var/lib/source-ai-gpu-ci-stage /etc/systemd/system/source-ai-gpu-proxy.service /etc/systemd/system/source-ai-gpu-firewall-restore.service /var/lib/source-ai-gpu-firewall /run/source-ai-test-upstream.cjs /run/source-ai-firewall-test-upstream.cjs /run/source-ai-firewall-test-upstream.ready /run/source-ai-firewall-test-policy.nft /run/systemd/system/source-ai-gpu-firewall-restore.service.d /run/systemd/system/source-ai-gpu-proxy.service.d /run/source-ai-firewall-proxy.env /run/source-ai-firewall-drift-before /run/source-ai-firewall-drift-after /run/source-ai-test-client.cjs /usr/bin/node.source-ai-ci-backup; do
+for p in /opt/source-ai-bootstrap /opt/source-ai-gpu /etc/source-ai-gpu /var/lib/source-ai-gpu /var/lib/source-ai-gpu-ci-stage /etc/systemd/system/source-ai-gpu-proxy.service /etc/systemd/system/source-ai-gpu-firewall-restore.service /var/lib/source-ai-gpu-firewall /run/source-ai-test-upstream.cjs /run/source-ai-firewall-test-upstream.cjs /run/source-ai-firewall-test-upstream.ready /run/source-ai-firewall-test-policy.nft /run/systemd/system/source-ai-gpu-firewall-restore.service.d /run/systemd/system/source-ai-gpu-proxy.service.d /run/source-ai-firewall-proxy.env /run/source-ai-firewall-drift-before /run/source-ai-firewall-drift-after /run/source-ai-test-client.cjs /run/source-ai-gpu /usr/bin/node.source-ai-ci-backup; do
   if [ -e "$p" ] || [ -L "$p" ]; then echo "fixture_path_conflict" >&2; exit 1; fi
 done
 for u in gpu-stage source-ai-gpu; do
@@ -61,6 +61,7 @@ cleanup() {
   ip link del "$fw_peer" >/dev/null 2>&1 || true
   if [ "$fw_state_created" = 1 ]; then rm -rf -- /var/lib/source-ai-gpu-firewall; fi
   rm -f /run/source-ai-firewall-test-upstream.cjs /run/source-ai-firewall-test-upstream.ready /run/source-ai-firewall-test-policy.nft /run/source-ai-firewall-proxy.env /run/source-ai-firewall-drift-before /run/source-ai-firewall-drift-after
+  rm -rf -- /run/source-ai-gpu
   ip link del sourceaici0 >/dev/null 2>&1 || true
   if [ "$node_changed" = 1 ]; then rm -f /usr/bin/node; fi
   if [ "$node_saved" = 1 ]; then mv /usr/bin/node.source-ai-ci-backup /usr/bin/node; fi
@@ -212,6 +213,16 @@ if [ "$ready" -ne 1 ]; then
 fi
 
 service_uid="$(id -u source-ai-gpu)"
+
+maintenance_lock=/run/source-ai-gpu/maintenance.lock
+service_gid="$(getent group source-ai-gpu | cut -d: -f3)"
+test "$(stat -c '%u:%g:%a' /run/source-ai-gpu)" = "0:$service_gid:750"
+test "$(stat -c '%u:%g:%a' "$maintenance_lock")" = "0:$service_gid:640"
+set +e
+/usr/bin/flock --exclusive --nonblock --conflict-exit-code 75 "$maintenance_lock" /usr/bin/true
+lock_conflict=$?
+set -e
+test "$lock_conflict" -eq 75
 pid="$(systemctl show --property=MainPID --value source-ai-gpu-proxy.service)"
 test "$pid" -gt 1
 listeners="$(ss -H -ltn | awk '$4 ~ /:18443$/ {print $4}')"
@@ -412,6 +423,16 @@ test "$restore_enter" -gt 0
 test "$proxy_enter" -gt "$restore_enter"
 ip netns exec "$fw_ns" nft list table inet source_ai_gpu | grep -F 'tcp dport 18443'
 BIND_ADDRESS="$fw_bind_address" /usr/bin/node /run/source-ai-test-client.cjs
+
+status_json="$(ip netns exec "$fw_ns" /usr/bin/node /opt/source-ai-gpu/source-ai-firewall-transaction.cjs --status)"
+/usr/bin/node -e 'const assert=require("node:assert/strict");assert.equal(JSON.parse(process.argv[1]).status,"active")' "$status_json"
+set +e
+rollback_output="$(ip netns exec "$fw_ns" /usr/bin/node /opt/source-ai-gpu/source-ai-firewall-transaction.cjs --rollback 2>&1)"
+rollback_status=$?
+set -e
+test "$rollback_status" -eq 2
+test "$rollback_output" = gpu_firewall_maintenance_busy
+printf "Proxy shared lease blocks V1 rollback; read-only status remains available: PASS\n"
 printf "Proxy started only after successful firewall restore; live mTLS over isolated veth: PASS\n"
 
 systemctl stop source-ai-gpu-proxy.service
@@ -422,6 +443,7 @@ for i in $(seq 1 20); do
 done
 test "$ready" -eq 1
 test "$(systemctl show --property=ActiveState --value source-ai-gpu-proxy.service)" = inactive
+/usr/bin/flock --exclusive --nonblock --conflict-exit-code 75 "$maintenance_lock" /usr/bin/true
 systemctl stop source-ai-gpu-firewall-restore.service
 
 # A drifted dedicated table must make the restore dependency fail. The
@@ -450,6 +472,7 @@ rm -f /run/source-ai-firewall-proxy.env /run/source-ai-firewall-drift-before /ru
 systemctl daemon-reload
 printf "SOURCE-04AC-005 disabled-by-default systemd firewall restore acceptance: PASS\n"
 printf "SOURCE-04AC-010 proxy firewall restore dependency lifecycle acceptance: PASS\n"
+printf "SOURCE-04AC-011-R01 maintenance lock lifecycle acceptance: PASS\n"
 
 printf "SOURCE-04AB-001 Ubuntu 24.04 systemd lifecycle and live mTLS acceptance: PASS\n"
 printf "systemd_pid1=verified\n"

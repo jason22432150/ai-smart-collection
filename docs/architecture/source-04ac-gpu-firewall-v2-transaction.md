@@ -277,3 +277,46 @@ disposable VM; it does not authorize target-host activation.
 This slice deliberately leaves the V2 transaction unavailable. Do not use
 the V2 renderer output on the production GPU host. No user host audit has
 been run and no production activation or merge is authorized. iOS paused.
+
+
+## SOURCE-04AC-011-R01 — Service-aware maintenance lock
+
+The previous transaction directory lock serialized cooperating firewall
+controller calls, but did not coordinate with the long-running proxy process.
+R01 adds a second, kernel-managed advisory lock at
+\`/run/source-ai-gpu/maintenance.lock\`:
+
+- The transaction controller's root-only \`--prepare-lock\` operation
+  validates the dedicated NSS account/group by name, numeric ID and
+  enumeration, rejects supplementary groups, and creates the runtime
+  directory as \`root:source-ai-gpu 0750\` with a lock file
+  \`root:source-ai-gpu 0640\`. Existing unsafe paths are rejected, never
+  repaired or replaced.
+- The proxy unit prepares the runtime path in a root-only \`ExecStartPre\`,
+  then starts Node through \`flock --shared --nonblock --no-fork\`. The
+  shared lock remains held for the lifetime of the proxy process. A
+  conflicting start exits with status 75 and systemd does not enter an
+  automatic restart loop for that intentional contention.
+- The installed V1 transaction CLI now takes an exclusive lock for
+  apply/restore/rollback and a shared lock for read-only status. The
+  restore oneshot therefore cannot mutate firewall state while the proxy
+  holds its shared lease. The existing atomic directory lock remains in
+  place for journal/controller serialization and stale-lock recovery.
+- Kernel file-lock ownership is released when the process exits, including
+  an unexpected process termination. This does not make the advisory lock
+  a kernel-wide firewall lock: arbitrary root nft writers and older
+  binaries can still bypass it.
+
+CI checks the helper's identity and path validation, actual shared vs.
+exclusive flock behavior, the native Ubuntu systemd proxy's live lock lease,
+read-only status while the proxy is active, refusal of V1 rollback while the
+proxy is active, and exclusive-lock availability after the proxy stops.
+This is an isolated CI acceptance only; no target GPU host is changed.
+
+R01 is a prerequisite, not the complete maintenance orchestrator. The next
+slice must stop the proxy, repeatedly attempt a nonblocking exclusive lock
+to close the stop/start race, verify MainPID/process/socket quiescence while
+holding that lock, and only then implement operator-approved V1-to-V2
+migration. It must also verify restore-oneshot behavior after terminal
+journal transitions before any production activation. V2 remains test-only,
+and no production migration or activation is authorized.
