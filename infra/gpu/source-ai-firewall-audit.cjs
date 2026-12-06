@@ -169,7 +169,7 @@ function audit(config,probe={command,platform:process.platform}){
  return {
   status:blockers?'BLOCKED':unknown?'INCOMPLETE':review?'REVIEW_REQUIRED':'READY_FOR_OPERATOR_REVIEW',
   readyForOperatorReview:!blockers&&!unknown,
-  manualReviewRequired:review||unknown||!blockers,
+  manualReviewRequired:true,
   applyAllowed:false,
   checks,
   findings
