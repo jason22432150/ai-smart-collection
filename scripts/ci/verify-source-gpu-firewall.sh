@@ -170,6 +170,11 @@ ip netns exec "$server" "$nodebin" "$root/infra/gpu/source-ai-firewall-transacti
   --apply 192.168.250.1 192.168.250.2 gpuin0 18443 18080 \
   "$policy_sha" APPLY-SOURCE-AI-GPU-FIREWALL "$tmp/state-clean"
 ip netns exec "$server" "$nodebin" "$root/infra/gpu/source-ai-firewall-transaction.cjs" --status "$tmp/state-clean" | grep -F '"status":"active"'
+ip netns exec "$server" nft delete table inet source_ai_gpu
+ip netns exec "$server" "$nodebin" "$root/infra/gpu/source-ai-firewall-transaction.cjs" --status "$tmp/state-clean" | grep -F '"status":"missing"'
+ip netns exec "$server" "$nodebin" "$root/infra/gpu/source-ai-firewall-transaction.cjs" --restore "$tmp/state-clean" | grep -F '"restored":true'
+ip netns exec "$server" "$nodebin" "$root/infra/gpu/source-ai-firewall-transaction.cjs" --status "$tmp/state-clean" | grep -F '"status":"active"'
+printf 'SOURCE-04AC-004 isolated nftables runtime restore acceptance: PASS\n'
 cat > "$tmp/tls-listen.py" <<'PY'
 import socket, selectors, sys
 sel = selectors.DefaultSelector()
