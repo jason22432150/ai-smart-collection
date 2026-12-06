@@ -328,8 +328,23 @@ ip -n "$fw_ns" link set "$fw_host" up
 ip link set "$fw_peer" up
 cat > /run/source-ai-firewall-test-upstream.cjs <<'UPSTREAM'
 'use strict';
-const fs=require('node:fs'),net=require('node:net');
-net.createServer(c=>c.end('OK')).listen(18080,'127.0.0.1',()=>fs.writeFileSync('/run/source-ai-firewall-test-upstream.ready','ready'));
+const fs=require('node:fs'),http=require('node:http');
+http.createServer((req,res)=>{
+ const chunks=[];
+ req.on('data',c=>chunks.push(c));
+ req.on('end',()=>{
+  let body={};
+  try{body=chunks.length?JSON.parse(Buffer.concat(chunks).toString('utf8')):{};}catch{}
+  res.setHeader('Content-Type','application/json');
+  if(req.method==='GET'&&req.url==='/v1/models'){
+   res.end(JSON.stringify({data:[{id:'ci-model',object:'model'}]}));return;
+  }
+  if(req.method==='POST'&&req.url==='/v1/chat/completions'){
+   res.end(JSON.stringify({id:'ci-response',object:'chat.completion',model:body.model,choices:[{index:0,message:{role:'assistant',content:'{"ok":true}'},finish_reason:'stop'}]}));return;
+  }
+  res.statusCode=404;res.end('{"error":"not_found"}');
+ });
+}).listen(18080,'127.0.0.1',()=>fs.writeFileSync('/run/source-ai-firewall-test-upstream.ready','ready'));
 UPSTREAM
 ip netns exec "$fw_ns" /usr/bin/node /run/source-ai-firewall-test-upstream.cjs &
 fw_listener_pid=$!
@@ -340,6 +355,7 @@ for i in $(seq 1 30); do
   sleep 0.1
 done
 test "$ready" -eq 1
+ip netns exec "$fw_ns" /usr/bin/node -e 'const assert=require("node:assert/strict");fetch("http://127.0.0.1:18080/v1/models").then(async r=>{assert.equal(r.status,200);assert.equal((await r.json()).data[0].id,"ci-model")}).catch(e=>{console.error(e);process.exitCode=1})'
 install -d -o root -g root -m 0700 /var/lib/source-ai-gpu-firewall
 fw_state_created=1
 /usr/bin/node "$root/infra/gpu/source-ai-firewall-policy.cjs" --render 192.168.252.1 192.168.252.2 "$fw_host" 18443 18080 > /run/source-ai-firewall-test-policy.nft
