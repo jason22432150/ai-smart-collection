@@ -197,6 +197,8 @@ jobs:
         run: node --test tests/source-ai-gpu-firewall-audit.test.cjs
       - name: SOURCE-04AC-004-R03 firewall transaction and runtime restore tests
         run: node --test tests/source-ai-gpu-firewall-transaction.test.cjs
+      - name: SOURCE-04AC-009 V2 production deployment gate tests
+        run: node --test tests/source-ai-gpu-firewall-v2-deployment.test.cjs
       - name: Install nftables test dependency
         run: |
           sudo apt-get update -qq
