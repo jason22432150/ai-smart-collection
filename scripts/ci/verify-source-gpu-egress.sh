@@ -259,6 +259,8 @@ ip netns exec "$gpu" nft --stateless list table inet ci_unrelated > "$tmp/foreig
 ip netns exec "$gpu" nft --file "$tmp/policy.nft"
 ip netns exec "$gpu" nft --stateless list table inet source_ai_gpu > "$tmp/candidate-before"
 cat "$tmp/candidate-before"
+# Cross-check the journal snapshot contract against actual kernel output.
+"$nodebin" -e 'const assert=require("node:assert/strict"),fs=require("node:fs");const {expectedSnapshotV2,normalizeSnapshot}=require(process.argv[1]);const cfg={version:2,address:"192.168.250.1",workerAddress:"192.168.250.2",iface:"gpuin0",tlsPort:"18443",upstreamPort:"18080",proxyUid:process.argv[3]};assert.equal(normalizeSnapshot(fs.readFileSync(process.argv[2],"utf8")),expectedSnapshotV2(cfg));console.log("SOURCE-04AC-009 V2 journal kernel snapshot: PASS")' "$root/infra/gpu/source-ai-firewall-transaction.cjs" "$tmp/candidate-before" "$uid"
 drop_count() {
   ip netns exec "$gpu" nft -j list chain inet source_ai_gpu gpu_proxy_egress |
     python3 -c 'import json,sys; rules=[x["rule"] for x in json.load(sys.stdin)["nftables"] if "rule" in x]; d=[r for r in rules if any("drop" in e for e in r["expr"])]; assert len(d)==1; print(next(e["counter"]["packets"] for e in d[0]["expr"] if "counter" in e))'
