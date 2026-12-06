@@ -15,6 +15,8 @@ const binaries={
 function command(name,args){
  const file=binaries[name];if(!file)throw Error('unknown_audit_command');
  const r=spawnSync(file,args,{encoding:'utf8',timeout:5000,maxBuffer:2*1024*1024,env:{PATH:'/usr/sbin:/usr/bin:/sbin:/bin',LANG:'C',LC_ALL:'C',SYSTEMD_PAGER:'cat',DOCKER_CONFIG:'/nonexistent'}});
+ if(process.env.SOURCE_AI_GPU_DEBUG_AUDIT==='1'&&['ufw','docker'].includes(name))
+  console.error(JSON.stringify({auditCommand:name,file,args,status:r.status,error:r.error?.code||null,signal:r.signal||null,stdout:(r.stdout||'').slice(0,500),stderr:(r.stderr||'').slice(0,500)}));
  if(r.error?.code==='ENOENT')return {status:127,stdout:''};
  if(r.error||r.signal||r.status===null)return {status:126,stdout:''};
  return {status:r.status,stdout:r.stdout||''};
