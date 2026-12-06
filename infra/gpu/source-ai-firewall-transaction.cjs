@@ -110,7 +110,7 @@ function ensureStateDir(dir,uid,io=fs){
  try{io.mkdirSync(dir,{mode:0o700});}catch(e){if(e.code!=='EEXIST')throw fail('gpu_firewall_state_directory_create_failed');}
  return validateStateDir(dir,uid,io);
 }
-function readState(dir,uid,io=fs){
+function readState(dir,uid,io=fs,version=1){
  const file=path.join(dir,STATE_FILE);let fd;
  try{fd=io.openSync(file,io.constants.O_RDONLY|io.constants.O_NOFOLLOW|io.constants.O_NONBLOCK);}
  catch(e){if(e.code==='ENOENT')return null;throw fail('gpu_firewall_state_unreadable');}
@@ -118,7 +118,7 @@ function readState(dir,uid,io=fs){
   const s=io.fstatSync(fd);
   if(!s.isFile()||s.nlink!==1||s.uid!==uid||(s.mode&0o777)!==0o600||s.size<2||s.size>8192)throw fail('gpu_firewall_state_unsafe');
   let state;try{state=JSON.parse(io.readFileSync(fd,'utf8'));}catch{throw fail('gpu_firewall_state_invalid');}
-  return validateJournal(state,1);
+  return validateJournal(state,version);
  }finally{io.closeSync(fd);}
 }
 function syncDirectory(dir,io=fs){const fd=io.openSync(dir,io.constants.O_RDONLY|io.constants.O_DIRECTORY);try{io.fsyncSync(fd);}finally{io.closeSync(fd);}}
@@ -263,6 +263,115 @@ function applyV2Unlocked({config,approvedPolicySha256,confirmation,stateDir},dep
   return {status:'active',version:2,table:'inet source_ai_gpu',policySha256,tableSha256:active.tableSha256,persistent:false,rollbackRequired:true};
  }finally{cleanupPolicyFile(staged,io);}
 }
+
+// Test-only lifecycle API. Identity inspection is distinct from first-install
+// audit: an existing approved table must not be mistaken for a new collision.
+const CONFIRM_ROLLBACK_V2='ROLLBACK-SOURCE-AI-GPU-FIREWALL-V2';
+function withV2Lifecycle(options,deps,operation){
+ if(deps.rootRequired!==false||typeof deps.command!=='function'||typeof deps.auditV2Fn!=='function'||typeof deps.identityV2Fn!=='function'||!options?.stateDir||!deps.tempRoot)
+  throw fail('gpu_firewall_v2_activation_unavailable');
+ return withTransactionLock(deps,()=>{
+  const io=deps.io||fs,uid=deps.uid??process.getuid?.(),dir=options.stateDir,command=deps.command;
+  try{validateStateDir(dir,uid,io);}catch(e){
+   if(e.message==='gpu_firewall_state_directory_unavailable'){
+    if(operation==='status')return {version:2,status:tableSnapshot(command)===null?'not_installed':'unmanaged_table',active:false};
+    throw fail('gpu_firewall_transaction_not_found');
+   }
+   throw e;
+  }
+  const state=readState(dir,uid,io,2);
+  if(!state){
+   if(operation==='status')return {version:2,status:tableSnapshot(command)===null?'not_installed':'unmanaged_table',active:false};
+   throw fail('gpu_firewall_transaction_not_found');
+  }
+  const identity=()=>{
+   let report;try{report=deps.identityV2Fn(state.config);}catch{return false;}
+   return report?.policyVersion===2&&report.proxyUid===state.config.proxyUid&&report.applyAllowed===false&&report.checks?.proxy_identity==='pass';
+  };
+  const requireIdentity=()=>{if(!identity())throw fail('gpu_firewall_v2_identity_unverified');};
+  const expected=expectedSnapshotV2(state.config);
+  const matches=current=>current===expected&&(!state.tableSha256||sha(current)===state.tableSha256);
+  const save=next=>writeState(dir,validateJournal(next,2),uid,io);
+  const recovery=()=>save({...state,status:'recovery_required'});
+  const current=tableSnapshot(command);
+  if(operation==='status'){
+   const base={version:2,active:false,transaction:state.status};
+   if(current!==null&&!matches(current))return {...base,status:'drift'};
+   if(state.status==='rolled_back')return {...base,status:current===null?'rolled_back':'unexpected_table_after_rollback'};
+   if(state.status==='prepared'||state.status==='recovery_required')return {...base,status:'recovery_required'};
+   if(state.status==='failed')return {...base,status:current===null?'failed':'recovery_required'};
+   if(!identity())return {...base,status:'identity_unverified'};
+   if(current===null)return {...base,status:'missing'};
+   return {...base,status:'active',active:true,policySha256:state.policySha256,tableSha256:state.tableSha256};
+  }
+  if(operation==='restore'){
+   if(state.status!=='active')throw fail('gpu_firewall_restore_requires_active_transaction');
+   requireIdentity();
+   if(current!==null){
+    if(!matches(current))throw fail('gpu_firewall_restore_refused_existing_table');
+    // No mutation. Identity and exact table were still revalidated.
+    return {version:2,status:'active',alreadyActive:true,tableSha256:state.tableSha256};
+   }
+   const preflight=()=>{
+    requireIdentity();
+    const report=deps.auditV2Fn(state.config);
+    if(report?.status!=='READY_FOR_OPERATOR_REVIEW'||report.policyVersion!==2||report.proxyUid!==state.config.proxyUid||
+       report.applyAllowed!==false||!['proxy_identity','proxy_uid_idle','proxy_uid_return_route','existing_egress_interactions'].every(k=>report.checks?.[k]==='pass'))
+     throw fail('gpu_firewall_v2_preflight_requires_manual_review');
+    if(tableSnapshot(command)!==null)throw fail('gpu_firewall_restore_refused_existing_table');
+   };
+   preflight();
+   const staged=writePolicyFile('create table inet source_ai_gpu\n'+renderV2(state.config),deps.tempRoot,io,uid);
+   try{
+    if(command(['--check','--file',staged.file]).status!==0)throw fail('gpu_firewall_nft_check_failed');
+    preflight();
+    // Persist uncertainty before mutation, including process death in nft.
+    recovery();
+    let result,after;
+    try{result=command(['--file',staged.file]);after=tableSnapshot(command);}
+    catch{throw fail('gpu_firewall_v2_restore_state_unknown');}
+    if(result?.status!==0)throw fail('gpu_firewall_restore_apply_failed_recovery_required');
+    if(!matches(after))throw fail('gpu_firewall_restore_verification_failed');
+    requireIdentity();
+    save({...state,status:'active',restoredAt:new Date().toISOString()});
+    return {version:2,status:'active',restored:true,tableSha256:state.tableSha256};
+   }finally{cleanupPolicyFile(staged,io);}
+  }
+  if(operation==='rollback'){
+   if(options.confirmation!==CONFIRM_ROLLBACK_V2)throw fail('gpu_firewall_explicit_confirmation_required');
+   if(state.status==='rolled_back'){
+    if(current!==null)throw fail('gpu_firewall_rollback_refused_drift');
+    return {version:2,status:'rolled_back',alreadyRolledBack:true};
+   }
+   // Ambiguous or failed journals do not establish ownership of a live table.
+   if(state.status!=='active')throw fail('gpu_firewall_v2_rollback_requires_active_transaction');
+   requireIdentity();
+   if(current!==null&&!matches(current))throw fail('gpu_firewall_rollback_refused_drift');
+   if(current===null){
+    save({...state,status:'rolled_back',tableAlreadyAbsent:true,rolledBackAt:new Date().toISOString()});
+    return {version:2,status:'rolled_back',alreadyAbsent:true};
+   }
+   // Rollback must be reviewed with the proxy stopped. The full first-install
+   // audit is intentionally not used against an existing approved table.
+   let idle;try{idle=deps.idleV2Fn?.(state.config);}catch{}
+   if(idle?.policyVersion!==2||idle.proxyUid!==state.config.proxyUid||idle.applyAllowed!==false||idle.checks?.proxy_uid_idle!=='pass')
+    throw fail('gpu_firewall_v2_proxy_not_quiescent');
+   requireIdentity();
+   if(!matches(tableSnapshot(command)))throw fail('gpu_firewall_rollback_refused_drift');
+   recovery();
+   let result,after;
+   try{result=command(['delete','table','inet','source_ai_gpu']);after=tableSnapshot(command);}
+   catch{throw fail('gpu_firewall_v2_rollback_state_unknown');}
+   if(result?.status!==0||after!==null)throw fail('gpu_firewall_rollback_verification_failed');
+   save({...state,status:'rolled_back',rolledBackAt:new Date().toISOString()});
+   return {version:2,status:'rolled_back',table:'inet source_ai_gpu'};
+  }
+  throw fail('gpu_firewall_transaction_arguments_invalid');
+ });
+}
+function restoreV2Candidate(options,deps={}){return withV2Lifecycle(options,deps,'restore');}
+function rollbackV2Candidate(options,deps={}){return withV2Lifecycle(options,deps,'rollback');}
+function statusV2Candidate(options,deps={}){return withV2Lifecycle(options,deps,'status');}
 function rollbackUnlocked({stateDir=DEFAULT_STATE_DIR}={},deps={}){
  const io=deps.io||fs,platform=deps.platform||process.platform,uid=deps.uid??process.getuid?.(),rootRequired=deps.rootRequired!==false,command=deps.command||nftCommand;
  assertRuntime(platform,uid,rootRequired);
@@ -348,4 +457,4 @@ function main(){
  throw fail('gpu_firewall_transaction_arguments_invalid');
 }
 if(require.main===module){try{console.log(JSON.stringify(main()));}catch(e){console.error(e.message&&/^gpu_firewall_/.test(e.message)?e.message:'gpu_firewall_transaction_failed');process.exitCode=2;}}
-module.exports={apply,applyV2Candidate,CONFIRM_V2,restore,rollback,status,expectedSnapshot,expectedSnapshotV2,validateJournal,normalizeSnapshot,sha,CONFIRM,DEFAULT_STATE_DIR};
+module.exports={apply,applyV2Candidate,restoreV2Candidate,rollbackV2Candidate,statusV2Candidate,CONFIRM_V2,CONFIRM_ROLLBACK_V2,restore,rollback,status,expectedSnapshot,expectedSnapshotV2,validateJournal,normalizeSnapshot,sha,CONFIRM,DEFAULT_STATE_DIR};
