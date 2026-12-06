@@ -1,4 +1,4 @@
-# SOURCE-04AC-003 — Atomic GPU firewall transaction and rollback
+# SOURCE-04AC-003/004 — Atomic GPU firewall transaction, rollback and manual restore
 
 ## Scope
 
@@ -30,10 +30,11 @@ node infra/gpu/source-ai-firewall-policy.cjs --render GPU_PRIVATE_IPV4 OBSERVED_
 sha256sum /run/source-ai-gpu-policy.nft
 node infra/gpu/source-ai-firewall-transaction.cjs --apply GPU_PRIVATE_IPV4 OBSERVED_WORKER_SOURCE_IPV4 INGRESS_INTERFACE TLS_PORT LOOPBACK_UPSTREAM_PORT APPROVED_POLICY_SHA256 APPLY-SOURCE-AI-GPU-FIREWALL
 node infra/gpu/source-ai-firewall-transaction.cjs --status
+node infra/gpu/source-ai-firewall-transaction.cjs --restore
 node infra/gpu/source-ai-firewall-transaction.cjs --rollback
 ```
 
-Run the apply/rollback commands only on the reviewed GPU host as root, after independently checking the exact policy digest. The transaction is runtime-only: firewall persistence across reboot is intentionally deferred. A reboot may remove the table; `--status` will report the missing state rather than silently reapply it. Do not manually edit the managed table while a transaction is active.
+Run the apply/restore/rollback commands only on the reviewed GPU host as root. Apply requires the exact independently checked policy digest; restore additionally requires the current read-only host audit to pass. The transaction is runtime-only: automatic firewall persistence across reboot is intentionally deferred. A reboot may remove the table; `--status` reports the missing state rather than silently reapplying it. After independently confirming the host network configuration, an operator may invoke `--restore` to reapply the previously approved policy. Do not manually edit the managed table while a transaction is active.
 
 ## Validation boundary
 
@@ -41,8 +42,8 @@ CI exercises the real `nft --check`, atomic apply, live ingress behavior, drift 
 
 ## SOURCE-04AC-004 — Explicit manual runtime restore after reboot
 
-The transaction CLI provides \`--restore [STATE_DIR]\` for a previously approved, journaled \`active\` transaction whose dedicated table is absent (for example, after reboot). It revalidates the stored policy digest, requires a fresh host audit result of \`READY_FOR_OPERATOR_REVIEW\`, stages the exact policy, runs \`nft --check\`, atomically applies only the dedicated table, verifies the stateless table snapshot and refreshes the active journal. An existing unmanaged/drifted table is never overwritten. A failed preflight or syntax check leaves the table absent. A post-apply mismatch becomes \`recovery_required\`.
+The transaction CLI provides `--restore [STATE_DIR]` for a previously approved, journaled `active` transaction whose dedicated table is absent (for example, after reboot). It revalidates the stored policy digest, requires a fresh host audit result of `READY_FOR_OPERATOR_REVIEW`, stages the exact policy, runs `nft --check`, atomically applies only the dedicated table, verifies the stateless table snapshot and refreshes the active journal. An existing unmanaged/drifted table is never overwritten. A failed preflight or syntax check leaves the table absent. A post-apply mismatch becomes `recovery_required`.
 
 This command is a manually invoked restore primitive only. No systemd persistence unit is installed or enabled by the application; no boot-time activation, automatic retry, service ordering, firewall manager integration or production host activation is included. Operators must independently verify that the approved network/interface/source/ports remain unchanged after reboot and decide whether/when to invoke restore. Do not enable unattended boot restore until a separate service lifecycle and host-specific failure/recovery review is complete.
 
-CI simulates a reboot by deleting the dedicated table inside a disposable network namespace, then exercises \`--restore\`, active status and rollback. The user's GPU host remains untouched. iOS remains paused.
+CI simulates a reboot by deleting the dedicated table inside a disposable network namespace, then exercises `--restore`, active status and rollback. The user's GPU host remains untouched. iOS remains paused.
