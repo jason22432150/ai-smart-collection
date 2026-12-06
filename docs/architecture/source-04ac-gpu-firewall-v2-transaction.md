@@ -187,6 +187,38 @@ production CLI and does not authorize V2 deployment. External manager
 integration, actual target host audit, full service start ordering,
 controlled migration and operator recovery remain separate gates.
 
+## Production deployment gate review (R25–R27)
+
+CI #466 passed all eight jobs. Its GPU firewall job ran the mandatory
+SOURCE-04AC-009 isolated V2 lifecycle step; the logs show real Linux
+kernel Apply, Restore, Rollback, UID identity drift, a live UID process
+blocking rollback, table drift refusal, atomic table collision preservation,
+and uncertain post-commit inspection recovery all passed. The job also
+verified that the runner's host nftables ruleset, default routes, and
+passwd/group/NSS fixture files were unchanged.
+
+A deployment-entry review confirms the installed systemd restore unit
+still invokes only the legacy V1 `--restore` CLI. The proxy unit requires
+that restore oneshot to complete before startup. The offline bundle remains
+`activation:false`; the privileged disabled installer publishes files
+and units only, without calling systemctl, daemon-reload, enable, or start.
+The V2 transaction APIs are not accepted by the production CLI, and the
+policy CLI only renders a V2 candidate. A dedicated CI test now checks that
+V2 Apply/Restore/Rollback/Status/Activate flags are rejected, no transaction
+state is created, service ordering stays V1-only, and staging/install cannot
+activate V2.
+
+This is an explicit deployment hold, not an assertion that the V2 APIs are
+a security boundary against arbitrary root code. The V2 candidate functions
+remain exported for injected CI tests in the transaction module copied by
+the offline bundle. Root can execute arbitrary code; the protection here is
+that no V2 production CLI, service command, or installer activation path is
+wired. If a stronger module-level separation is required before production,
+move V2 candidate implementation into a CI-only module that is not shipped.
+Do not activate V2 until target-host manager visibility, service lifecycle,
+controlled V1-to-V2 migration, operator approval, and recovery procedures
+are implemented and independently accepted.
+
 ## Remaining implementation and acceptance
 
 - Validate V2 candidate atomic batch in real Linux, including exclusive-create collision and named-account kernel output; keep production CLI unavailable until all gates pass.
