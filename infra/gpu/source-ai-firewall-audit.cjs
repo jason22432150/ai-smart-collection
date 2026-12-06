@@ -1,6 +1,5 @@
 'use strict';
 // Read-only host audit. This module never applies firewall rules or changes host state.
-const fs=require('node:fs');
 const {spawnSync}=require('node:child_process');
 const {isIP}=require('node:net');
 const fail=()=>Error('invalid_gpu_firewall_audit_arguments');
@@ -158,12 +157,27 @@ function audit(config,probe={command,platform:process.platform}){
  else if(dr.status!==0){set('docker_visibility','unknown');add('docker_visibility_unknown','unknown','Docker CLI or daemon state could not be inspected');}
  else{
   const published=[];
+  let unparsed=false;
   for(const line of dr.stdout.split('\n')){
-   for(const m of line.matchAll(/(?:\[[^\]]+\]|[0-9.]+):(\d+)->/g))published.push(Number(m[1]));
+   for(const segment of line.split(',')){
+    const value=segment.trim();
+    if(!value.includes('->'))continue;
+    const m=/^(?:\[[^\]]+\]|[^,\s]+):(\d+)(?:-(\d+))?->/.exec(value);
+    if(!m){unparsed=true;continue;}
+    const first=Number(m[1]),last=Number(m[2]||m[1]);
+    if(!Number.isInteger(first)||!Number.isInteger(last)||first<1||last>65535||first>last){unparsed=true;continue;}
+    published.push({first,last});
+   }
   }
-  const conflicts=published.filter(p=>p===tls||p===upstream);
-  set('docker_published_ports',conflicts.length?'blocked':'pass');
-  if(conflicts.length)add('docker_published_port_conflict','blocker','A running container publishes one of the dedicated GPU ports');
+  if(unparsed){
+   set('docker_visibility','unknown');
+   set('docker_published_ports','unknown');
+   add('docker_published_ports_unparsed','unknown','At least one Docker-published host port mapping could not be parsed safely');
+  }else{
+   const conflicts=published.filter(({first,last})=>[tls,upstream].some(p=>p>=first&&p<=last));
+   set('docker_published_ports',conflicts.length?'blocked':'pass');
+   if(conflicts.length)add('docker_published_port_conflict','blocker','A running container publishes one of the dedicated GPU ports');
+  }
  }
  const blockers=findings.some(x=>x.severity==='blocker'),unknown=findings.some(x=>x.severity==='unknown'),review=findings.some(x=>x.severity==='review');
  return {

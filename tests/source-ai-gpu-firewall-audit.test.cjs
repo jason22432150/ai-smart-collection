@@ -26,6 +26,7 @@ test('clean host is only ready for operator review and can never self-apply',()=
  assert.equal(r.checks.bind_interface,'pass');
  assert.equal(r.checks.worker_return_route,'pass');
  assert.equal(r.checks.upstream_loopback_only,'pass');
+ assert.equal(r.manualReviewRequired,true);
  assert.ok(p.calls.every(([name])=>!['nftApply','nftFile','systemctlStart','iptablesRestore'].includes(name)));
 });
 test('rejects an existing dedicated nftables table without overwriting it',()=>{
@@ -79,6 +80,17 @@ test('blocks Docker published GPU ports',()=>{
  const r=audit(cfg,probe({docker:{status:0,stdout:'0.0.0.0:18443->18443/tcp, [::]:18443->18443/tcp\n'}}));
  assert.equal(r.status,'BLOCKED');
  assert.ok(r.findings.some(x=>x.code==='docker_published_port_conflict'));
+});
+test('blocks IPv6 Docker host bindings and published port ranges',()=>{
+ const r=audit(cfg,probe({docker:{status:0,stdout:':::18442-18444->18442-18444/tcp, [::]:18079-18081->18079-18081/tcp\n'}}));
+ assert.equal(r.status,'BLOCKED');
+ assert.ok(r.findings.some(x=>x.code==='docker_published_port_conflict'));
+});
+test('fails closed when Docker reports an unparseable published port',()=>{
+ const r=audit(cfg,probe({docker:{status:0,stdout:'unexpected-host-binding->18443/tcp\n'}}));
+ assert.equal(r.status,'INCOMPLETE');
+ assert.equal(r.checks.docker_published_ports,'unknown');
+ assert.ok(r.findings.some(x=>x.code==='docker_published_ports_unparsed'));
 });
 test('blocks mismatched return route and interface address',()=>{
  const r=audit(cfg,probe({
