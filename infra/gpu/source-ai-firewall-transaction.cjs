@@ -17,18 +17,17 @@ function validateStateParent(dir,uid,io){
  if(typeof dir!=='string'||!path.isAbsolute(dir)||path.resolve(dir)!==dir)throw fail('gpu_firewall_state_path_invalid');
  const parent=path.dirname(dir);let p;
  try{p=io.lstatSync(parent);}catch{throw fail('gpu_firewall_state_parent_unavailable');}
- if(!p.isDirectory()||p.isSymbolicLink()||p.uid!==uid||(p.mode&0o022)!==0||io.realpathSync(parent)!==parent)throw fail('gpu_firewall_state_parent_unsafe');
+ if(!p.isDirectory()||p.isSymbolicLink()||p.uid!==uid||(p.mode&0o700)!==0o700||(p.mode&0o022)!==0||io.realpathSync(parent)!==parent)throw fail('gpu_firewall_state_parent_unsafe');
 }
 function validateStateDir(dir,uid,io=fs){
  validateStateParent(dir,uid,io);
  let s;try{s=io.lstatSync(dir);}catch{throw fail('gpu_firewall_state_directory_unavailable');}
- if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==uid||(s.mode&0o077)!==0||io.realpathSync(dir)!==dir)throw fail('gpu_firewall_state_directory_unsafe');
+ if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==uid||(s.mode&0o777)!==0o700||io.realpathSync(dir)!==dir)throw fail('gpu_firewall_state_directory_unsafe');
  return dir;
 }
 function ensureStateDir(dir,uid,io=fs){
  validateStateParent(dir,uid,io);
  try{io.mkdirSync(dir,{mode:0o700});}catch(e){if(e.code!=='EEXIST')throw fail('gpu_firewall_state_directory_create_failed');}
- try{io.chmodSync(dir,0o700);}catch{throw fail('gpu_firewall_state_directory_unsafe');}
  return validateStateDir(dir,uid,io);
 }
 function readState(dir,uid,io=fs){
@@ -37,7 +36,7 @@ function readState(dir,uid,io=fs){
  catch(e){if(e.code==='ENOENT')return null;throw fail('gpu_firewall_state_unreadable');}
  try{
   const s=io.fstatSync(fd);
-  if(!s.isFile()||s.nlink!==1||s.uid!==uid||(s.mode&0o077)!==0||s.size<2||s.size>8192)throw fail('gpu_firewall_state_unsafe');
+  if(!s.isFile()||s.nlink!==1||s.uid!==uid||(s.mode&0o777)!==0o600||s.size<2||s.size>8192)throw fail('gpu_firewall_state_unsafe');
   let state;try{state=JSON.parse(io.readFileSync(fd,'utf8'));}catch{throw fail('gpu_firewall_state_invalid');}
   if(state?.version!==1||!['prepared','active','failed','recovery_required','rolled_back'].includes(state.status)||typeof state.config!=='object'||!/^[0-9a-f]{64}$/.test(state.policySha256)||sha(render(state.config))!==state.policySha256)throw fail('gpu_firewall_state_invalid');
   if(state.tableSha256!==undefined&&!/^[0-9a-f]{64}$/.test(state.tableSha256))throw fail('gpu_firewall_state_invalid');
@@ -48,7 +47,7 @@ function readState(dir,uid,io=fs){
 function syncDirectory(dir,io=fs){const fd=io.openSync(dir,io.constants.O_RDONLY|io.constants.O_DIRECTORY);try{io.fsyncSync(fd);}finally{io.closeSync(fd);}}
 function writeState(dir,state,uid,io=fs){
  const file=path.join(dir,STATE_FILE);
- try{const s=io.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.uid!==uid||(s.mode&0o077)!==0)throw fail('gpu_firewall_state_unsafe');}catch(e){if(e.code!=='ENOENT')throw e;}
+ try{const s=io.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.uid!==uid||(s.mode&0o777)!==0o600)throw fail('gpu_firewall_state_unsafe');}catch(e){if(e.code!=='ENOENT')throw e;}
  const temp=path.join(dir,'.transaction-'+process.pid+'-'+randomBytes(8).toString('hex')+'.tmp');let fd;
  try{
   fd=io.openSync(temp,io.constants.O_WRONLY|io.constants.O_CREAT|io.constants.O_EXCL|io.constants.O_NOFOLLOW,0o600);
@@ -62,7 +61,7 @@ function writeState(dir,state,uid,io=fs){
 }
 function archiveTerminalState(dir,state,uid,io=fs){
  const file=path.join(dir,STATE_FILE),name='transaction-'+state.status+'-'+Date.now()+'-'+randomBytes(4).toString('hex')+'.json',target=path.join(dir,name),s=io.lstatSync(file);
- if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.uid!==uid||(s.mode&0o077)!==0)throw fail('gpu_firewall_state_unsafe');
+ if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.uid!==uid||(s.mode&0o777)!==0o600)throw fail('gpu_firewall_state_unsafe');
  io.renameSync(file,target);syncDirectory(dir,io);
 }
 function tableSnapshot(command=nftCommand){

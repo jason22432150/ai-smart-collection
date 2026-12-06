@@ -61,6 +61,13 @@ test('post-apply mismatch is retained for manual recovery, never deleted blindly
 test('archives a terminal transaction before a later explicit installation',()=>{
  const f=fixture();try{doApply(f);rollback({stateDir:f.stateDir},f.deps);const r=doApply(f);assert.equal(r.status,'active');assert.ok(fs.readdirSync(f.stateDir).some(n=>/^transaction-rolled_back-/.test(n)));}finally{f.cleanup();}
 });
+test('does not change permissions on a pre-existing unsafe state directory',()=>{
+ const f=fixture();try{
+  fs.mkdirSync(f.stateDir,{mode:0o755});fs.chmodSync(f.stateDir,0o755);
+  assert.throws(()=>doApply(f),/gpu_firewall_state_directory_unsafe/);
+  assert.equal(fs.statSync(f.stateDir).mode&0o777,0o755);
+ }finally{f.cleanup();}
+});
 test('rejects symlinked state directories',()=>{
  const f=fixture(),target=path.join(f.root,'real-state'),link=path.join(f.root,'link-state');try{fs.mkdirSync(target,{mode:0o700});fs.symlinkSync(target,link);assert.throws(()=>apply({config,approvedPolicySha256:policyHash,confirmation:CONFIRM,stateDir:link},f.deps),/gpu_firewall_state_parent_unsafe|gpu_firewall_state_directory_unsafe/);}finally{f.cleanup();}
 });

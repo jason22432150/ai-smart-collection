@@ -9,7 +9,7 @@ This is an explicit first-install transaction for the dedicated `inet source_ai_
 1. On the intended GPU host, first complete SOURCE-04AC-002 read-only audit as root. The transaction refuses any audit result other than `READY_FOR_OPERATOR_REVIEW`; existing firewall-manager/input-chain review findings must be resolved separately.
 2. Render the exact policy with SOURCE-04AC-001 and review the private source/destination IPv4, interface, TLS port and loopback upstream port.
 3. Calculate SHA-256 of the rendered file and pass that exact digest to `--apply`. The command also requires the literal confirmation `APPLY-SOURCE-AI-GPU-FIREWALL`.
-4. The state directory defaults to `/var/lib/source-ai-gpu-firewall`. It must be root-owned, canonical and mode 0700; its parent must be root-owned and not group/world writable. A different state directory may be passed for isolated testing.
+4. The state directory defaults to `/var/lib/source-ai-gpu-firewall`. It must be root-owned, canonical and exactly mode 0700; its parent must be root-owned, owner-accessible and not group/world writable. Existing unsafe directories are rejected without chmod or repair. A different state directory may be passed for isolated testing.
 
 ## Transaction
 

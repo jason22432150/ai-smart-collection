@@ -195,7 +195,7 @@ jobs:
         run: node --test tests/source-ai-gpu-firewall-policy.test.cjs
       - name: SOURCE-04AC-002-R05 read-only host firewall conflict audit tests
         run: node --test tests/source-ai-gpu-firewall-audit.test.cjs
-      - name: SOURCE-04AC-003-R01 firewall transaction unit tests
+      - name: SOURCE-04AC-003-R03 firewall transaction unit tests
         run: node --test tests/source-ai-gpu-firewall-transaction.test.cjs
       - name: Install nftables test dependency
         run: |
