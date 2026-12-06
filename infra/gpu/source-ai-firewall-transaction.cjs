@@ -1,0 +1,157 @@
+'use strict';
+// Explicit, first-install-only nftables transaction. Never flush or rewrite other tables.
+const fs=require('node:fs'),path=require('node:path'),{spawnSync}=require('node:child_process'),{createHash,randomBytes}=require('node:crypto');
+const {render}=require('./source-ai-firewall-policy.cjs'),{audit}=require('./source-ai-firewall-audit.cjs');
+const DEFAULT_STATE_DIR='/var/lib/source-ai-gpu-firewall',CONFIRM='APPLY-SOURCE-AI-GPU-FIREWALL',STATE_FILE='transaction.json';
+const fail=code=>Error(code||'gpu_firewall_transaction_failed'),sha=value=>createHash('sha256').update(value).digest('hex');
+function normalizeSnapshot(value){return String(value).replace(/\bcounter(?: packets \d+ bytes \d+)?/g,'').split(/\r?\n/).map(x=>x.trim().replace(/\s+/g,' ')).filter(Boolean).join('\n');}
+function expectedSnapshot(c){return normalizeSnapshot(['table inet source_ai_gpu {','chain gpu_input {','type filter hook input priority filter - 10; policy accept;','iifname != "lo" tcp dport '+Number(c.upstreamPort)+' drop','iifname "'+c.iface+'" ip saddr '+c.workerAddress+' ip daddr '+c.address+' tcp dport '+Number(c.tlsPort)+' accept','tcp dport '+Number(c.tlsPort)+' drop','}','}'].join('\n'));}
+function nftCommand(args){
+ const r=spawnSync('/usr/sbin/nft',args,{encoding:'utf8',timeout:10000,maxBuffer:2*1024*1024,env:{PATH:'/usr/sbin:/usr/bin:/sbin:/bin',LANG:'C',LC_ALL:'C',SYSTEMD_PAGER:'cat'}});
+ if(r.error?.code==='ENOENT')return {status:127,stdout:'',stderr:''};
+ if(r.error||r.signal||r.status===null)return {status:126,stdout:'',stderr:''};
+ return {status:r.status,stdout:r.stdout||'',stderr:r.stderr||''};
+}
+function assertRuntime(platform,uid,rootRequired){if(platform!=='linux')throw fail('gpu_firewall_linux_required');if(rootRequired&&uid!==0)throw fail('gpu_firewall_root_required');}
+function validateStateParent(dir,uid,io){
+ if(typeof dir!=='string'||!path.isAbsolute(dir)||path.resolve(dir)!==dir)throw fail('gpu_firewall_state_path_invalid');
+ const parent=path.dirname(dir);let p;
+ try{p=io.lstatSync(parent);}catch{throw fail('gpu_firewall_state_parent_unavailable');}
+ if(!p.isDirectory()||p.isSymbolicLink()||p.uid!==uid||(p.mode&0o700)!==0o700||(p.mode&0o022)!==0||io.realpathSync(parent)!==parent)throw fail('gpu_firewall_state_parent_unsafe');
+}
+function validateStateDir(dir,uid,io=fs){
+ validateStateParent(dir,uid,io);
+ let s;try{s=io.lstatSync(dir);}catch{throw fail('gpu_firewall_state_directory_unavailable');}
+ if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==uid||(s.mode&0o777)!==0o700||io.realpathSync(dir)!==dir)throw fail('gpu_firewall_state_directory_unsafe');
+ return dir;
+}
+function ensureStateDir(dir,uid,io=fs){
+ validateStateParent(dir,uid,io);
+ try{io.mkdirSync(dir,{mode:0o700});}catch(e){if(e.code!=='EEXIST')throw fail('gpu_firewall_state_directory_create_failed');}
+ return validateStateDir(dir,uid,io);
+}
+function readState(dir,uid,io=fs){
+ const file=path.join(dir,STATE_FILE);let fd;
+ try{fd=io.openSync(file,io.constants.O_RDONLY|io.constants.O_NOFOLLOW|io.constants.O_NONBLOCK);}
+ catch(e){if(e.code==='ENOENT')return null;throw fail('gpu_firewall_state_unreadable');}
+ try{
+  const s=io.fstatSync(fd);
+  if(!s.isFile()||s.nlink!==1||s.uid!==uid||(s.mode&0o777)!==0o600||s.size<2||s.size>8192)throw fail('gpu_firewall_state_unsafe');
+  let state;try{state=JSON.parse(io.readFileSync(fd,'utf8'));}catch{throw fail('gpu_firewall_state_invalid');}
+  if(state?.version!==1||!['prepared','active','failed','recovery_required','rolled_back'].includes(state.status)||typeof state.config!=='object'||!/^[0-9a-f]{64}$/.test(state.policySha256)||sha(render(state.config))!==state.policySha256)throw fail('gpu_firewall_state_invalid');
+  if(state.tableSha256!==undefined&&!/^[0-9a-f]{64}$/.test(state.tableSha256))throw fail('gpu_firewall_state_invalid');
+  if(state.status==='active'&&!state.tableSha256)throw fail('gpu_firewall_state_invalid');
+  return state;
+ }finally{io.closeSync(fd);}
+}
+function syncDirectory(dir,io=fs){const fd=io.openSync(dir,io.constants.O_RDONLY|io.constants.O_DIRECTORY);try{io.fsyncSync(fd);}finally{io.closeSync(fd);}}
+function writeState(dir,state,uid,io=fs){
+ const file=path.join(dir,STATE_FILE);
+ try{const s=io.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.uid!==uid||(s.mode&0o777)!==0o600)throw fail('gpu_firewall_state_unsafe');}catch(e){if(e.code!=='ENOENT')throw e;}
+ const temp=path.join(dir,'.transaction-'+process.pid+'-'+randomBytes(8).toString('hex')+'.tmp');let fd;
+ try{
+  fd=io.openSync(temp,io.constants.O_WRONLY|io.constants.O_CREAT|io.constants.O_EXCL|io.constants.O_NOFOLLOW,0o600);
+  io.writeFileSync(fd,JSON.stringify(state)+'\n');io.fsyncSync(fd);io.closeSync(fd);fd=undefined;
+  io.renameSync(temp,file);syncDirectory(dir,io);
+ }catch{
+  if(fd!==undefined)try{io.closeSync(fd);}catch{}
+  try{io.unlinkSync(temp);}catch{}
+  throw fail('gpu_firewall_state_write_failed');
+ }
+}
+function archiveTerminalState(dir,state,uid,io=fs){
+ const file=path.join(dir,STATE_FILE),name='transaction-'+state.status+'-'+Date.now()+'-'+randomBytes(4).toString('hex')+'.json',target=path.join(dir,name),s=io.lstatSync(file);
+ if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.uid!==uid||(s.mode&0o777)!==0o600)throw fail('gpu_firewall_state_unsafe');
+ io.renameSync(file,target);syncDirectory(dir,io);
+}
+function tableSnapshot(command=nftCommand){
+ const r=command(['--json','list','ruleset']);if(r.status!==0)throw fail('gpu_firewall_ruleset_unavailable');
+ let data;try{data=JSON.parse(r.stdout);}catch{throw fail('gpu_firewall_ruleset_invalid');}
+ if(!Array.isArray(data.nftables))throw fail('gpu_firewall_ruleset_invalid');
+ if(!data.nftables.some(x=>x?.table?.family==='inet'&&x.table.name==='source_ai_gpu'))return null;
+ const t=command(['--stateless','list','table','inet','source_ai_gpu']);if(t.status!==0)throw fail('gpu_firewall_table_unreadable');
+ return normalizeSnapshot(t.stdout);
+}
+function writePolicyFile(policy,tempRoot,io=fs,uid=0){
+ if(typeof tempRoot!=='string'||!path.isAbsolute(tempRoot)||io.realpathSync(tempRoot)!==tempRoot)throw fail('gpu_firewall_temp_root_unsafe');
+ const s=io.lstatSync(tempRoot);if(!s.isDirectory()||s.isSymbolicLink()||s.uid!==uid||(s.mode&0o022)!==0)throw fail('gpu_firewall_temp_root_unsafe');
+ const dir=io.mkdtempSync(path.join(tempRoot,'source-ai-gpu-firewall-'));
+ try{
+  io.chmodSync(dir,0o700);const file=path.join(dir,'policy.nft');
+  const fd=io.openSync(file,io.constants.O_WRONLY|io.constants.O_CREAT|io.constants.O_EXCL|io.constants.O_NOFOLLOW,0o600);
+  try{io.writeFileSync(fd,policy);io.fsyncSync(fd);}finally{io.closeSync(fd);}
+  return {dir,file};
+ }catch{try{io.rmSync(dir,{recursive:true,force:true});}catch{}throw fail('gpu_firewall_policy_stage_failed');}
+}
+function cleanupPolicyFile(staged,io=fs){if(staged?.dir)try{io.rmSync(staged.dir,{recursive:true,force:true});}catch{}}
+function apply({config,approvedPolicySha256,confirmation,stateDir=DEFAULT_STATE_DIR},deps={}){
+ const io=deps.io||fs,platform=deps.platform||process.platform,uid=deps.uid??process.getuid?.(),rootRequired=deps.rootRequired!==false,command=deps.command||nftCommand,auditFn=deps.auditFn||audit,tempRoot=deps.tempRoot||'/run';
+ assertRuntime(platform,uid,rootRequired);
+ const policy=render(config),policySha256=sha(policy);
+ if(!/^[0-9a-f]{64}$/.test(approvedPolicySha256||'')||approvedPolicySha256!==policySha256)throw fail('gpu_firewall_policy_approval_mismatch');
+ if(confirmation!==CONFIRM)throw fail('gpu_firewall_explicit_confirmation_required');
+ ensureStateDir(stateDir,uid,io);
+ const previous=readState(stateDir,uid,io);
+ if(previous){
+  if(!['rolled_back','failed'].includes(previous.status))throw fail('gpu_firewall_transaction_already_exists');
+  if(tableSnapshot(command)!==null)throw fail('gpu_firewall_previous_table_still_present');
+  archiveTerminalState(stateDir,previous,uid,io);
+ }
+ const report=auditFn(config);if(report?.status!=='READY_FOR_OPERATOR_REVIEW')throw fail('gpu_firewall_preflight_requires_manual_review');
+ if(tableSnapshot(command)!==null)throw fail('gpu_firewall_dedicated_table_already_exists');
+ const staged=writePolicyFile(policy,tempRoot,io,uid);
+ try{
+  if(command(['--check','--file',staged.file]).status!==0)throw fail('gpu_firewall_nft_check_failed');
+  const prepared={version:1,status:'prepared',config,policySha256,previousTable:'absent'};
+  writeState(stateDir,prepared,uid,io);
+  const result=command(['--file',staged.file]);
+  if(result.status!==0){const current=tableSnapshot(command);writeState(stateDir,{...prepared,status:current===null?'failed':'recovery_required'},uid,io);throw fail('gpu_firewall_atomic_apply_failed');}
+  const current=tableSnapshot(command);
+  if(current!==expectedSnapshot(config)){writeState(stateDir,{...prepared,status:'recovery_required'},uid,io);throw fail('gpu_firewall_post_apply_verification_failed');}
+  const active={...prepared,status:'active',tableSha256:sha(current)};
+  try{writeState(stateDir,active,uid,io);}
+  catch{
+   const latest=tableSnapshot(command);
+   if(latest===expectedSnapshot(config)){const del=command(['delete','table','inet','source_ai_gpu']);if(del.status===0&&tableSnapshot(command)===null)throw fail('gpu_firewall_state_write_failed_rolled_back');}
+   throw fail('gpu_firewall_state_write_failed_recovery_required');
+  }
+  return {status:'active',table:'inet source_ai_gpu',policySha256,tableSha256:active.tableSha256,persistent:false,rollbackRequired:true};
+ }finally{cleanupPolicyFile(staged,io);}
+}
+function rollback({stateDir=DEFAULT_STATE_DIR}={},deps={}){
+ const io=deps.io||fs,platform=deps.platform||process.platform,uid=deps.uid??process.getuid?.(),rootRequired=deps.rootRequired!==false,command=deps.command||nftCommand;
+ assertRuntime(platform,uid,rootRequired);
+ try{validateStateDir(stateDir,uid,io);}catch(e){if(e.message==='gpu_firewall_state_directory_unavailable')throw fail('gpu_firewall_transaction_not_found');throw e;}
+ const state=readState(stateDir,uid,io);if(!state)throw fail('gpu_firewall_transaction_not_found');
+ if(state.status==='rolled_back')return {status:'rolled_back',alreadyRolledBack:true};
+ const current=tableSnapshot(command);
+ if(current===null){writeState(stateDir,{...state,status:'rolled_back',tableAlreadyAbsent:true},uid,io);return {status:'rolled_back',alreadyAbsent:true};}
+ if(current!==expectedSnapshot(state.config)||(state.tableSha256&&sha(current)!==state.tableSha256))throw fail('gpu_firewall_rollback_refused_drift');
+ if(command(['delete','table','inet','source_ai_gpu']).status!==0)throw fail('gpu_firewall_rollback_command_failed');
+ if(tableSnapshot(command)!==null)throw fail('gpu_firewall_rollback_verification_failed');
+ writeState(stateDir,{...state,status:'rolled_back',rolledBackAt:new Date().toISOString()},uid,io);
+ return {status:'rolled_back',table:'inet source_ai_gpu'};
+}
+function status({stateDir=DEFAULT_STATE_DIR}={},deps={}){
+ const io=deps.io||fs,platform=deps.platform||process.platform,uid=deps.uid??process.getuid?.(),rootRequired=deps.rootRequired!==false,command=deps.command||nftCommand;
+ assertRuntime(platform,uid,rootRequired);
+ let stateDirExists=true;try{io.lstatSync(stateDir);}catch(e){if(e.code==='ENOENT')stateDirExists=false;else throw e;}
+ if(stateDirExists)validateStateDir(stateDir,uid,io);
+ const state=stateDirExists?readState(stateDir,uid,io):null,current=tableSnapshot(command);
+ if(!state)return current===null?{status:'not_installed',active:false}:{status:'unmanaged_table',active:false};
+ if(current===null)return {status:state.status==='rolled_back'?'rolled_back':'missing',active:false,transaction:state.status};
+ if(current!==expectedSnapshot(state.config)||(state.tableSha256&&sha(current)!==state.tableSha256))return {status:'drift',active:false,transaction:state.status};
+ if(state.status==='active')return {status:'active',active:true,policySha256:state.policySha256,tableSha256:sha(current)};
+ if(state.status==='prepared')return {status:'prepared',active:false,policySha256:state.policySha256};
+ if(state.status==='rolled_back')return {status:'unexpected_table_after_rollback',active:false};
+ return {status:'recovery_required',active:false,transaction:state.status};
+}
+function main(){
+ const a=process.argv.slice(2);
+ if(a[0]==='--apply'&&(a.length===8||a.length===9))return apply({config:{address:a[1],workerAddress:a[2],iface:a[3],tlsPort:a[4],upstreamPort:a[5]},approvedPolicySha256:a[6],confirmation:a[7],stateDir:a[8]||DEFAULT_STATE_DIR});
+ if(a[0]==='--rollback'&&(a.length===1||a.length===2))return rollback({stateDir:a[1]||DEFAULT_STATE_DIR});
+ if(a[0]==='--status'&&(a.length===1||a.length===2))return status({stateDir:a[1]||DEFAULT_STATE_DIR});
+ throw fail('gpu_firewall_transaction_arguments_invalid');
+}
+if(require.main===module){try{console.log(JSON.stringify(main()));}catch(e){console.error(e.message&&/^gpu_firewall_/.test(e.message)?e.message:'gpu_firewall_transaction_failed');process.exitCode=2;}}
+module.exports={apply,rollback,status,expectedSnapshot,normalizeSnapshot,sha,CONFIRM,DEFAULT_STATE_DIR};

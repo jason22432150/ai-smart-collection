@@ -8,3 +8,6 @@ CI tests invalid/injected inputs and executes actual nft syntax validation and i
 
 
 SOURCE-04AC-002 adds a separate read-only host audit before production integration. It does not apply the rendered policy. Existing UFW/firewalld/nftables input chains and legacy iptables require explicit operator review. See [source-04ac-gpu-firewall-audit.md](source-04ac-gpu-firewall-audit.md).
+
+
+SOURCE-04AC-003 adds explicit approval, atomic first-install, state journaling and drift-protected rollback for the dedicated table only. It does not enable boot persistence or production host deployment. See [source-04ac-gpu-firewall-transaction.md](source-04ac-gpu-firewall-transaction.md).

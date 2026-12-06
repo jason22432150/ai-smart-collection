@@ -746,3 +746,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04AC-002 GPU 主機防火牆唯讀衝突檢查
 
 [檢查 nftables、UFW、firewalld、iptables、Docker Port 與路由](docs/architecture/source-04ac-gpu-firewall-audit.md)：只讀、不套用規則；正式主機安裝仍須人工審核。
+
+## SOURCE-04AC-003 GPU 防火牆原子部署與復原
+
+[明確核准、nftables 原子套用、狀態日誌及防漂移回復](docs/architecture/source-04ac-gpu-firewall-transaction.md)：僅管理專用 `inet source_ai_gpu` table；CI 僅在隔離 Network Namespace 驗收，不會套用至正式 GPU 主機；開機持久化尚未啟用。

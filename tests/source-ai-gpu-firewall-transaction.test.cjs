@@ -1,0 +1,73 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {render}=require('../infra/gpu/source-ai-firewall-policy.cjs');
+const {apply,rollback,status,expectedSnapshot,sha,CONFIRM}=require('../infra/gpu/source-ai-firewall-transaction.cjs');
+const config={address:'192.168.250.1',workerAddress:'192.168.250.2',iface:'gpuin0',tlsPort:'18443',upstreamPort:'18080'};
+function fixture(options={}){
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'source-ai-fw-transaction-'));let table=options.table??null;const calls=[];
+ const command=args=>{
+  calls.push(args);
+  if(args[0]==='--json'&&args[1]==='list'&&args[2]==='ruleset')return {status:0,stdout:JSON.stringify({nftables:table===null?[]:[{table:{family:'inet',name:'source_ai_gpu'}}]})};
+  if(args[0]==='--stateless'&&args[1]==='list')return table===null?{status:1,stdout:''}:{status:0,stdout:table};
+  if(args[0]==='--check')return {status:options.checkStatus??0,stdout:''};
+  if(args[0]==='--file'){if((options.applyStatus??0)===0)table=options.applyTable??expectedSnapshot(config);return {status:options.applyStatus??0,stdout:''};}
+  if(args[0]==='delete'&&args[1]==='table'){if(options.deleteStatus&&options.deleteStatus!==0)return {status:options.deleteStatus,stdout:''};table=null;return {status:0,stdout:''};}
+  return {status:127,stdout:''};
+ };
+ const stateDir=path.join(root,'state'),deps={platform:'linux',uid:process.getuid(),rootRequired:false,command,auditFn:options.auditFn||(()=>({status:'READY_FOR_OPERATOR_REVIEW'})),tempRoot:root};
+ return {root,stateDir,deps,calls,get table(){return table;},set table(v){table=v;},cleanup(){fs.rmSync(root,{recursive:true,force:true});}};
+}
+const policyHash=sha(render(config));
+function doApply(f,overrides={}){return apply({config,approvedPolicySha256:policyHash,confirmation:CONFIRM,stateDir:f.stateDir,...overrides},f.deps);}
+test('requires an exact policy digest and explicit apply confirmation before commands',()=>{
+ const f=fixture();try{assert.throws(()=>doApply(f,{approvedPolicySha256:'0'.repeat(64)}),/gpu_firewall_policy_approval_mismatch/);assert.throws(()=>doApply(f,{confirmation:'yes'}),/gpu_firewall_explicit_confirmation_required/);assert.equal(f.calls.length,0);assert.equal(fs.existsSync(path.join(f.stateDir,'transaction.json')),false);}finally{f.cleanup();}
+});
+test('refuses any preflight report that is not READY_FOR_OPERATOR_REVIEW',()=>{
+ const f=fixture({auditFn:()=>({status:'REVIEW_REQUIRED'})});try{assert.throws(()=>doApply(f),/gpu_firewall_preflight_requires_manual_review/);assert.equal(f.calls.length,0);}finally{f.cleanup();}
+});
+test('refuses an existing dedicated table without flushing or replacing it',()=>{
+ const existing='table inet source_ai_gpu {\n chain foreign { }\n}',f=fixture({table:existing});try{assert.throws(()=>doApply(f),/gpu_firewall_dedicated_table_already_exists/);assert.equal(f.table,existing);assert.ok(!f.calls.some(a=>a[0]==='--file'||a[0]==='delete'||a[0]==='flush'));}finally{f.cleanup();}
+});
+test('nft --check failure never applies rules or creates a transaction journal',()=>{
+ const f=fixture({checkStatus:1});try{assert.throws(()=>doApply(f),/gpu_firewall_nft_check_failed/);assert.equal(f.table,null);assert.equal(fs.existsSync(path.join(f.stateDir,'transaction.json')),false);assert.ok(!f.calls.some(a=>a[0]==='--file'));}finally{f.cleanup();}
+});
+test('applies only the dedicated table and records an active rollback journal',()=>{
+ const f=fixture();try{const r=doApply(f);assert.equal(r.status,'active');assert.equal(r.table,'inet source_ai_gpu');assert.equal(r.persistent,false);assert.equal(r.rollbackRequired,true);assert.equal(f.table,expectedSnapshot(config));const state=JSON.parse(fs.readFileSync(path.join(f.stateDir,'transaction.json'),'utf8'));assert.equal(state.status,'active');assert.equal(state.policySha256,policyHash);assert.ok(state.tableSha256);assert.ok(f.calls.some(a=>a[0]==='--check'&&a[1]==='--file'));assert.ok(f.calls.some(a=>a[0]==='--file'));assert.ok(!f.calls.some(a=>a[0]==='flush'));}finally{f.cleanup();}
+});
+test('rolls back only the unchanged dedicated table and preserves a journal',()=>{
+ const f=fixture();try{doApply(f);const r=rollback({stateDir:f.stateDir},f.deps);assert.equal(r.status,'rolled_back');assert.equal(f.table,null);const state=JSON.parse(fs.readFileSync(path.join(f.stateDir,'transaction.json'),'utf8'));assert.equal(state.status,'rolled_back');assert.ok(f.calls.some(a=>a[0]==='delete'&&a[1]==='table'&&a[2]==='inet'&&a[3]==='source_ai_gpu'));}finally{f.cleanup();}
+});
+test('refuses rollback after the dedicated table has drifted',()=>{
+ const f=fixture();try{doApply(f);f.table=f.table+'\nadd rule inet source_ai_gpu gpu_input tcp dport 18081 drop';assert.throws(()=>rollback({stateDir:f.stateDir},f.deps),/gpu_firewall_rollback_refused_drift/);assert.ok(f.table.includes('18081'));assert.ok(!f.calls.some(a=>a[0]==='delete'));}finally{f.cleanup();}
+});
+test('status reports drift rather than claiming an altered table is active',()=>{
+ const f=fixture();try{doApply(f);f.table=f.table+'\nextra rule';const r=status({stateDir:f.stateDir},f.deps);assert.equal(r.status,'drift');assert.equal(r.active,false);}finally{f.cleanup();}
+});
+test('status reports an unmanaged table when no transaction journal exists',()=>{
+ const f=fixture({table:'unmanaged table'});try{const r=status({stateDir:f.stateDir},f.deps);assert.equal(r.status,'unmanaged_table');assert.equal(r.active,false);}finally{f.cleanup();}
+});
+test('status is read-only and does not create a missing state directory',()=>{
+ const f=fixture();try{const r=status({stateDir:f.stateDir},f.deps);assert.equal(r.status,'not_installed');assert.equal(fs.existsSync(f.stateDir),false);}finally{f.cleanup();}
+});
+test('rollback refuses a missing state directory without creating it',()=>{
+ const f=fixture();try{assert.throws(()=>rollback({stateDir:f.stateDir},f.deps),/gpu_firewall_transaction_not_found/);assert.equal(fs.existsSync(f.stateDir),false);}finally{f.cleanup();}
+});
+test('atomic nft apply failure records failure and leaves no table',()=>{
+ const f=fixture({applyStatus:1});try{assert.throws(()=>doApply(f),/gpu_firewall_atomic_apply_failed/);assert.equal(f.table,null);const state=JSON.parse(fs.readFileSync(path.join(f.stateDir,'transaction.json'),'utf8'));assert.equal(state.status,'failed');}finally{f.cleanup();}
+});
+test('post-apply mismatch is retained for manual recovery, never deleted blindly',()=>{
+ const f=fixture({applyTable:'unexpected table content'});try{assert.throws(()=>doApply(f),/gpu_firewall_post_apply_verification_failed/);assert.equal(f.table,'unexpected table content');const state=JSON.parse(fs.readFileSync(path.join(f.stateDir,'transaction.json'),'utf8'));assert.equal(state.status,'recovery_required');assert.ok(!f.calls.some(a=>a[0]==='delete'));}finally{f.cleanup();}
+});
+test('archives a terminal transaction before a later explicit installation',()=>{
+ const f=fixture();try{doApply(f);rollback({stateDir:f.stateDir},f.deps);const r=doApply(f);assert.equal(r.status,'active');assert.ok(fs.readdirSync(f.stateDir).some(n=>/^transaction-rolled_back-/.test(n)));}finally{f.cleanup();}
+});
+test('does not change permissions on a pre-existing unsafe state directory',()=>{
+ const f=fixture();try{
+  fs.mkdirSync(f.stateDir,{mode:0o755});fs.chmodSync(f.stateDir,0o755);
+  assert.throws(()=>doApply(f),/gpu_firewall_state_directory_unsafe/);
+  assert.equal(fs.statSync(f.stateDir).mode&0o777,0o755);
+ }finally{f.cleanup();}
+});
+test('rejects symlinked state directories',()=>{
+ const f=fixture(),target=path.join(f.root,'real-state'),link=path.join(f.root,'link-state');try{fs.mkdirSync(target,{mode:0o700});fs.symlinkSync(target,link);assert.throws(()=>apply({config,approvedPolicySha256:policyHash,confirmation:CONFIRM,stateDir:link},f.deps),/gpu_firewall_state_parent_unsafe|gpu_firewall_state_directory_unsafe/);}finally{f.cleanup();}
+});
