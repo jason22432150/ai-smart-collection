@@ -101,8 +101,6 @@ install -d -o root -g root -m 0700 /var/lib/source-ai-gpu
 install -d -o root -g root -m 0700 /var/lib/source-ai-gpu/snapshots
 snapshot_output="$(/usr/bin/node /opt/source-ai-bootstrap/source-ai-root-snapshot.cjs --capture /home/gpu-stage/bundle "$stage_uid" /var/lib/source-ai-gpu/snapshots approved-gpu-ci "$manifest_hash")"
 snapshot="$(/usr/bin/node -e 'process.stdout.write(JSON.parse(process.argv[1]).snapshot)' "$snapshot_output")"
-/usr/bin/node /opt/source-ai-bootstrap/source-ai-install-disabled.cjs --install-disabled "$snapshot" "$manifest_hash"
-
 # Real local-only upstream used by the systemd-managed proxy.
 cat > /run/source-ai-test-upstream.cjs <<'UPSTREAM'
 'use strict';
@@ -131,6 +129,8 @@ for i in $(seq 1 30); do
   sleep 1
 done
 test "$ready" -eq 1
+
+/usr/bin/node /opt/source-ai-bootstrap/source-ai-install-disabled.cjs --install-disabled "$snapshot" "$manifest_hash"
 
 systemctl daemon-reload
 systemd-analyze verify /etc/systemd/system/source-ai-gpu-proxy.service
