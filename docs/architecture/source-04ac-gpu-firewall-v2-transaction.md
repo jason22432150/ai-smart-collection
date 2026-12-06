@@ -51,16 +51,53 @@ apply/restore/rollback command is exposed, and no automatic journal
 migration is performed. The V2 validation helper is not authorization
 or proof of the live account identity.
 
-The new checks await the corresponding CI result. Future integration must
+The versioned journal and snapshot checks passed CI #449. Future integration must
 revalidate the identity, coordinate transaction writers and compare live
 snapshots before any V2 mutation. UID display and canonical nft output
 must also be tested with a real named service account.
+
+## Cooperative transaction lock (R08/R09)
+
+All public controller entry points (apply, restore, rollback, status) now
+acquire the same atomic directory lock at
+`/run/source-ai-gpu-firewall.lock` on Linux. It is deliberately independent
+of the selected journal directory. The trusted root-owned /run parent must
+be canonical and non-writable by group/others. The lock is mode 0700 and
+released only by the acquiring process after checking directory identity
+(device and inode) and ownership. Existing paths are never repaired or
+recursively deleted. Contention returns `gpu_firewall_transaction_busy`
+before journal or nft access. Status does not modify the journal or
+firewall, but now briefly creates the same runtime lock for a consistent
+cooperative read. It refuses a busy/stale lock rather than reporting active.
+
+A normal exception releases the acquired lock. A killed process, host
+service timeout, or crash may leave the lock behind until operator recovery
+or reboot clears the volatile /run filesystem. Do not automatically remove
+a lock based on PID, time or age. Before manually recovering, stop/quiesce
+all cooperating callers (including the boot restore service and proxy),
+verify that no controller or child nft operation is still running, inspect
+the root-only journal and dedicated nft table independently, and reconcile
+any incomplete transaction. Only an authorized operator may remove a
+verified empty stale directory; unexpected files, symlinks, or identity
+changes require investigation. A reboot is not a substitute for reviewing
+any persistent journal. A release failure may occur after a transaction
+has already changed the kernel or journal, so inspect state before retrying.
+
+This is host-runtime cooperative serialization, not a kernel-wide firewall
+lock: older controller binaries, independent privileged nft writers, other
+mount namespaces with distinct /run and external firewall managers can
+bypass it. Use the same installed controller version and shared /run; do
+not run parallel management tooling. No lock protects against an
+independent root actor. Unit tests cover actual competing child processes
+using different journal paths, SIGKILL, normal errors, and unexpected lock
+paths. Real native systemd and isolated nft regression tests remain
+mandatory. The V2 mutation entry points remain unavailable.
 
 ## Remaining implementation and acceptance
 
 - Wire the versioned journal and snapshot helpers into explicitly approved V2 transactions; validate named-account kernel output.
 - Explicit first-install approval and controlled V1 migration, not automatic.
-- Cooperative transaction serialization, crash/recovery behavior and drift refusal.
+- Integrate the shared lock into future V2 operations; verify crash/recovery journal behavior and drift refusal after mutation.
 - Restore/status/rollback identity checks, including already-active restore.
 - Real Ubuntu isolated V2 apply/restore/rollback and old journal regression.
 - Separate SOURCE-04AC-010 service startup and boot lifecycle integration.
