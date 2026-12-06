@@ -93,11 +93,40 @@ using different journal paths, SIGKILL, normal errors, and unexpected lock
 paths. Real native systemd and isolated nft regression tests remain
 mandatory. The V2 mutation entry points remain unavailable.
 
+## V2 atomic apply candidate (R11/R12)
+
+The lock regression passed CI #452. The V2 first-install transaction core
+is now available only via an explicitly injected test API, with no production
+CLI entry point or default real nft command. A separate V2 confirmation and
+exact reviewed renderer digest are required. The candidate refuses every
+existing journal, including terminal V1/V2 records; migration is not implicit.
+It requires a matching V2 audit report and repeats the preflight immediately
+before publication of the prepared journal. The staged batch adds an
+exclusive table creation command before the reviewed policy; actual kernel
+exclusive-create semantics and the batch format still need isolated tests.
+The reviewed policy digest covers the renderer output; the fixed exclusive
+creation prefix is part of this transaction implementation, not user input.
+
+The candidate writes a durable prepared record before the single mutation
+attempt and verifies the exact expected snapshot before declaring active.
+Uncertain command/snapshot outcomes and mismatches require recovery.
+If active journal publication fails, it attempts to record recovery_required;
+it does not automatically delete a potentially changed table. If persistent
+storage fails entirely the prepared or last durable journal may remain,
+and the operator must reconcile it with the actual table. The test-only
+dependency injection is not a privilege/security boundary against arbitrary
+code already running as root. No production command or service uses it.
+
+The latest acceptance still requires actual Linux exclusive-create and
+named-account checks, identity revalidation for active restore, versioned
+status and rollback, and operator-approved migration. No production
+activation is authorized.
+
 ## Remaining implementation and acceptance
 
-- Wire the versioned journal and snapshot helpers into explicitly approved V2 transactions; validate named-account kernel output.
+- Validate V2 candidate atomic batch in real Linux, including exclusive-create collision and named-account kernel output; keep production CLI unavailable until all gates pass.
 - Explicit first-install approval and controlled V1 migration, not automatic.
-- Integrate the shared lock into future V2 operations; verify crash/recovery journal behavior and drift refusal after mutation.
+- Extend the shared lock to V2 restore, status and rollback; verify crash/recovery journal behavior and drift refusal after mutation.
 - Restore/status/rollback identity checks, including already-active restore.
 - Real Ubuntu isolated V2 apply/restore/rollback and old journal regression.
 - Separate SOURCE-04AC-010 service startup and boot lifecycle integration.
