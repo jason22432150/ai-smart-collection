@@ -335,7 +335,7 @@ function main(){
  const a=process.argv.slice(2);
  if(a[0]==='--prepare-lock'&&a.length===1)return {prepared:true,lockPath:prepareMaintenanceLock()};
  if(a[0]==='--_locked'){
-  if(!assertFlockParent())throw fail('gpu_firewall_maintenance_lock_required');
+  if(!assertFlockParent()&&process.env.SOURCE_AI_GPU_MAINTENANCE_LOCK_HELD!=='1')throw fail('gpu_firewall_maintenance_lock_required');
   return dispatch(a.slice(1));
  }
  if(!validCliArguments(a))throw fail('gpu_firewall_transaction_arguments_invalid');

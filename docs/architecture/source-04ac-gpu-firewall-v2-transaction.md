@@ -320,3 +320,23 @@ holding that lock, and only then implement operator-approved V1-to-V2
 migration. It must also verify restore-oneshot behavior after terminal
 journal transitions before any production activation. V2 remains test-only,
 and no production migration or activation is authorized.
+
+
+### Restore Unit process-budget correction (SOURCE-04AC-011-R07)
+
+The native restore service is deliberately constrained by
+\`TasksMax=16\` and \`MemoryMax=128M\`. Running the transaction CLI as a Node
+parent which spawned \`flock\`, which then forked a second Node process,
+exhausted the constrained task budget during the audit's UFW/Docker probes:
+the Go-based Docker CLI could not create a pthread, and UFW could not
+determine the iptables version. The preflight correctly failed closed.
+
+R07 removes that nested process tree for the systemd restore path. The
+restore unit now prepares the lock as root, then starts the transaction
+controller directly through \`flock --exclusive --nonblock --no-fork\` with
+\`SOURCE_AI_GPU_MAINTENANCE_LOCK_HELD=1\`. The flock process is replaced by
+Node, so the same Node PID performs the restore while retaining the kernel
+lock. The controller still verifies the internal entry mode; ordinary CLI
+operations continue to use the parent-process-verified flock wrapper.
+The original task and memory limits are unchanged. This is not a relaxation
+of the firewall audit or systemd sandbox.
