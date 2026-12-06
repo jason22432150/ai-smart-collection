@@ -19,9 +19,9 @@ If the apply command fails and the table remains absent, the journal is marked f
 
 ## Rollback and drift protection
 
-`--rollback` removes only `inet source_ai_gpu`, and only if its current stateless representation exactly matches the reviewed policy and recorded table digest. Any drift causes rollback to refuse without deleting the table. It verifies the table is absent after deletion and retains a `rolled_back` journal. A later installation archives a terminal journal before creating a new transaction.
+`--rollback` removes only `inet source_ai_gpu`, and only if its current stateless representation exactly matches the reviewed policy and recorded table digest. Any drift causes rollback to refuse without deleting the table. It verifies the table is absent after deletion and retains a `rolled_back` journal. A later installation archives a terminal journal before creating a new transaction. Coordinate with other privileged firewall managers: the transaction does not serialize independent root-level nftables edits.
 
-`--status` reports `not_installed`, `unmanaged_table`, `prepared`, `active`, `drift`, `missing`, `recovery_required` or `rolled_back`. Journal files are root-owned 0600, created/updated through exclusive temporary files and atomic rename, and fsynced with their directory. No private key, certificate or bearer credential is written to the journal.
+`--status` is read-only and reports `not_installed`, `unmanaged_table`, `prepared`, `active`, `drift`, `missing`, `recovery_required` or `rolled_back`. Journal files are root-owned 0600, created/updated through exclusive temporary files and atomic rename, and fsynced with their directory. No private key, certificate or bearer credential is written to the journal.
 
 ## CLI
 
