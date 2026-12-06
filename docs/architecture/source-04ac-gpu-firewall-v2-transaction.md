@@ -284,16 +284,16 @@ been run and no production activation or merge is authorized. iOS paused.
 The previous transaction directory lock serialized cooperating firewall
 controller calls, but did not coordinate with the long-running proxy process.
 R01 adds a second, kernel-managed advisory lock at
-\`/run/source-ai-gpu/maintenance.lock\`:
+`/run/source-ai-gpu/maintenance.lock`:
 
-- The transaction controller's root-only \`--prepare-lock\` operation
+- The transaction controller's root-only `--prepare-lock` operation
   validates the dedicated NSS account/group by name, numeric ID and
   enumeration, rejects supplementary groups, and creates the runtime
-  directory as \`root:source-ai-gpu 0750\` with a lock file
-  \`root:source-ai-gpu 0640\`. Existing unsafe paths are rejected, never
+  directory as `root:source-ai-gpu 0750` with a lock file
+  `root:source-ai-gpu 0640`. Existing unsafe paths are rejected, never
   repaired or replaced.
-- The proxy unit prepares the runtime path in a root-only \`ExecStartPre\`,
-  then starts Node through \`flock --shared --nonblock --no-fork\`. The
+- The proxy unit prepares the runtime path in a root-only `ExecStartPre`,
+  then starts Node through `flock --shared --nonblock --no-fork`. The
   shared lock remains held for the lifetime of the proxy process. A
   conflicting start exits with status 75 and systemd does not enter an
   automatic restart loop for that intentional contention.
@@ -325,18 +325,36 @@ and no production migration or activation is authorized.
 ### Restore Unit process-budget correction (SOURCE-04AC-011-R07)
 
 The native restore service is deliberately constrained by
-\`TasksMax=16\` and \`MemoryMax=128M\`. Running the transaction CLI as a Node
-parent which spawned \`flock\`, which then forked a second Node process,
+`TasksMax=16` and `MemoryMax=128M`. Running the transaction CLI as a Node
+parent which spawned `flock`, which then forked a second Node process,
 exhausted the constrained task budget during the audit's UFW/Docker probes:
 the Go-based Docker CLI could not create a pthread, and UFW could not
 determine the iptables version. The preflight correctly failed closed.
 
 R07 removes that nested process tree for the systemd restore path. The
 restore unit now prepares the lock as root, then starts the transaction
-controller directly through \`flock --exclusive --nonblock --no-fork\` with
-\`SOURCE_AI_GPU_MAINTENANCE_LOCK_HELD=1\`. The flock process is replaced by
+controller directly through `flock --exclusive --nonblock --no-fork` with
+`SOURCE_AI_GPU_MAINTENANCE_LOCK_HELD=1`. The flock process is replaced by
 Node, so the same Node PID performs the restore while retaining the kernel
 lock. The controller still verifies the internal entry mode; ordinary CLI
 operations continue to use the parent-process-verified flock wrapper.
 The original task and memory limits are unchanged. This is not a relaxation
 of the firewall audit or systemd sandbox.
+
+
+## SOURCE-04AC-011-R01 acceptance closeout
+
+CI #482 passed all eight required jobs against implementation commit
+`39fe0a63d4a648b251fa2a810c95f2ec0c99b6eb` (Run ID
+`47673490434`, Attempt 1). The native Ubuntu systemd job verified the
+maintenance-lock unit tests, proxy shared lease, concurrent read-only status,
+V1 rollback refusal while the proxy is active, exclusive-lock release after
+proxy stop, restore-before-proxy ordering, live mTLS, and fail-closed table
+drift behavior. The isolated nftables ingress, V2 deployment gate, Docker
+build, PostgreSQL E2E, web build, TypeScript/Expo, and AUTH integration jobs
+also passed.
+
+This acceptance applies to the CI commit and disposable runner only. PR #209
+remains open and unmerged; no target GPU host was audited, migrated, or
+activated. The next implementation slice is the maintenance quiescence
+orchestrator; V2 remains test-only.

@@ -53,3 +53,32 @@ Only proceed with rollback after confirming the dedicated table and journal are 
 The dedicated Ubuntu 24.04 systemd CI job installs the units in a disposable VM and verifies installation leaves both disabled/inactive. It first starts the proxy without a journal and verifies the restore unit is skipped by its condition while the proxy remains available. It then creates an approved V1 transaction in a disposable network namespace, deletes the dedicated table, and starts the actual proxy through systemd. A runtime drop-in places both services in that namespace and supplies fixture-only proxy settings. The test verifies the restore oneshot completes before the proxy becomes active, the table is restored, and a live mTLS request traverses the isolated veth interface. Finally it adds a deliberate rule drift and attempts another proxy start: restore must fail, the proxy must remain stopped with no listener, and the nftables snapshot must remain unchanged. The deliberately drifted table is confined to the disposable namespace, which is destroyed during cleanup; no production rollback or host firewall mutation is performed. The host runner's default firewall rules and the user's physical GPU host are not changed.
 
 CI #473 passed the systemd dependency ordering, no-journal skip path, restore-before-proxy path, live mTLS connectivity, and fail-closed table-drift behavior in the disposable Ubuntu fixture. This does not approve enabling the service on the user's GPU host. iOS development remains paused.
+
+## SOURCE-04AC-011-R01 — Service-aware maintenance lock
+
+The supported proxy and V1 transaction CLI now coordinate through the
+kernel-managed advisory lock `/run/source-ai-gpu/maintenance.lock`.
+The runtime directory is `root:source-ai-gpu 0750`; the lock file is
+`root:source-ai-gpu 0640`. The root-only prepare operation validates the
+dedicated NSS account/group and rejects unsafe existing paths rather than
+repairing them.
+
+The proxy prepares the lock in `ExecStartPre` and runs under
+`flock --shared --nonblock --no-fork` for its lifetime. V1 apply/restore/
+rollback take an exclusive lock; read-only status takes a shared lock.
+An exclusive operation attempted while the proxy is active fails with
+`gpu_firewall_maintenance_busy`. The existing transaction directory lock
+continues to serialize journal mutations.
+
+### Restore Unit process budget
+
+The restore oneshot also prepares the lock before execution. It runs the
+transaction controller through `flock --exclusive --nonblock --no-fork`
+and passes `SOURCE_AI_GPU_MAINTENANCE_LOCK_HELD=1` to the locked entry
+point. This avoids a nested Node → flock → Node process tree under the
+unchanged `TasksMax=16` and `MemoryMax=128M` limits. No UFW, Docker,
+nftables or systemd security check was relaxed.
+
+CI #482 passed all eight jobs, including the native Ubuntu systemd lifecycle
+and isolated nftables acceptance. This is CI-only evidence; it does not
+authorize enabling the proxy or restore unit on the user's GPU host.
