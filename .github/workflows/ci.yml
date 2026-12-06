@@ -177,6 +177,9 @@ jobs:
         run: bash scripts/ci/verify-private-compose.sh
       - name: SOURCE-04r-001 private GPU Compose overlay
         run: bash scripts/ci/verify-private-gpu-compose.sh
+      - name: SOURCE-04AA-001 isolated Ubuntu root installation acceptance
+        timeout-minutes: 12
+        run: bash scripts/ci/verify-source-gpu-root-install.sh
   api-integration:
     name: NestJS + PostgreSQL E2E
     runs-on: ubuntu-latest

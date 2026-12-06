@@ -730,3 +730,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04z-001 GPU Root Snapshot 安全交接
 
 [使用者安裝組件至 root-owned snapshot](docs/architecture/source-04z-gpu-root-snapshot.md)：需人工核對 manifest SHA-256；不執行正式安裝或啟用服務。
+
+## SOURCE-04AA-001 GPU Root 安裝隔離驗收
+
+[隔離容器內的真實 root 安裝、帳號與檔案權限驗收](docs/architecture/source-04aa-gpu-root-install-acceptance.md)：不啟動 systemd、不修改防火牆、不連接正式 GPU 主機。
