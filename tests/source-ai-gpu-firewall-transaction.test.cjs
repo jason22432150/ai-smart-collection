@@ -136,3 +136,77 @@ test('does not change permissions on a pre-existing unsafe state directory',()=>
 test('rejects symlinked state directories',()=>{
  const f=fixture(),target=path.join(f.root,'real-state'),link=path.join(f.root,'link-state');try{fs.mkdirSync(target,{mode:0o700});fs.symlinkSync(target,link);assert.throws(()=>apply({config,approvedPolicySha256:policyHash,confirmation:CONFIRM,stateDir:link},f.deps),/gpu_firewall_state_parent_unsafe|gpu_firewall_state_directory_unsafe/);}finally{f.cleanup();}
 });
+
+const {expectedSnapshotV2,validateJournal,normalizeSnapshot,restore}=require('../infra/gpu/source-ai-firewall-transaction.cjs');
+const {renderV2}=require('../infra/gpu/source-ai-firewall-policy.cjs');
+const v2={...config,version:2,proxyUid:'61001'};
+const observedV2=[
+ 'table inet source_ai_gpu {',
+ ' chain gpu_input {',
+ '  type filter hook input priority filter - 10; policy accept;',
+ '  iifname != "lo" tcp dport 18080 counter drop',
+ '  iifname "gpuin0" ip saddr 192.168.250.2 ip daddr 192.168.250.1 tcp dport 18443 counter accept',
+ '  tcp dport 18443 counter drop',
+ ' }',
+ ' chain gpu_output {',
+ '  type filter hook output priority filter - 10; policy accept;',
+ '  meta skuid 61001 jump gpu_proxy_egress',
+ ' }',
+ ' chain gpu_proxy_egress {',
+ '  oifname "lo" ip saddr 127.0.0.1 ip daddr 127.0.0.1 tcp dport 18080 ct direction original ct state { established, new } ct original ip saddr 127.0.0.1 ct original ip daddr 127.0.0.1 ct original proto-dst 18080 counter accept',
+ '  oifname "gpuin0" ip saddr 192.168.250.1 ip daddr 192.168.250.2 tcp sport 18443 ct direction reply ct state established ct original ip saddr 192.168.250.2 ct original ip daddr 192.168.250.1 ct original proto-dst 18443 counter accept',
+ '  counter drop',
+ ' }',
+ '}'
+].join('\n');
+const journalV2={version:2,status:'active',config:v2,previousTable:'absent',policySha256:sha(renderV2(v2)),tableSha256:sha(normalizeSnapshot(observedV2))};
+test('v1 historical hashes and original journal remain compatible',()=>{
+ // Observed in real nftables CI #443/#444 for this exact fixture.
+ assert.equal(policyHash,'2bb4c50a2ee49a863ada5cc170c943f6b5845c4231d5ebf187a896614c793ea1');
+ assert.equal(sha(expectedSnapshot(config)),'5b7e8786404cb0a2cbc3833ab5dd5c16541d033b00e392a915d28f04adf41c4f');
+ const state={version:1,status:'active',config,previousTable:'absent',policySha256:policyHash,tableSha256:sha(expectedSnapshot(config))};
+ assert.equal(validateJournal(state,1),state);
+ assert.throws(()=>validateJournal(state,2),/gpu_firewall_state_invalid/);
+});
+test('v2 snapshot matches actual Ubuntu nftables representation recorded in CI #444',()=>{
+ assert.equal(expectedSnapshotV2(v2),normalizeSnapshot(observedV2));
+ assert.equal(expectedSnapshotV2(v2),normalizeSnapshot(observedV2.replaceAll('counter','counter packets 5 bytes 256')));
+ assert.notEqual(sha(expectedSnapshotV2({...v2,proxyUid:'61003'})),journalV2.tableSha256);
+ assert.equal(validateJournal(journalV2,2),journalV2);
+ const {tableSha256,...prepared}=journalV2;
+ assert.equal(validateJournal({...prepared,status:'prepared'},2).status,'prepared');
+ assert.equal(validateJournal({...journalV2,status:'rolled_back',rolledBackAt:'2026-12-06T00:00:00.000Z'},2).status,'rolled_back');
+});
+test('v2 requires exact version, config, policy digest and table digest',()=>{
+ for(const patch of [
+  {version:1},{version:'2'},{status:'unknown'},{previousTable:'present'},
+  {policySha256:policyHash},{policySha256:'0'.repeat(64)},{policySha256:[journalV2.policySha256]},
+  {tableSha256:undefined},{tableSha256:'0'.repeat(64)},{tableSha256:sha(expectedSnapshot(config))},
+  {config:{...v2,proxyUid:'61003'}},{config:{...v2,version:1}},
+  {config:{...v2,extra:true}},{config:null},{config:[]},
+  {status:'prepared'},{restoredAt:'invalid'},{tableAlreadyAbsent:true},{unexpected:true}
+ ])assert.throws(()=>validateJournal({...journalV2,...patch},2),/gpu_firewall_state_invalid/);
+ assert.throws(()=>validateJournal(journalV2),/gpu_firewall_state_invalid/);
+ assert.throws(()=>validateJournal(journalV2,3),/gpu_firewall_state_invalid/);
+});
+test('legacy mutation entry point refuses v2 config even with a valid ingress hash',()=>{
+ const f=fixture();try{
+  assert.throws(()=>doApply(f,{config:v2}),/gpu_firewall_state_invalid/);
+  assert.equal(f.calls.length,0);assert.equal(fs.existsSync(f.stateDir),false);
+ }finally{f.cleanup();}
+});
+test('legacy controller refuses v2 journal before any nft calls; does not auto-upgrade or overwrite',()=>{
+ const f=fixture();try{
+  fs.mkdirSync(f.stateDir,{mode:0o700});
+  const file=path.join(f.stateDir,'transaction.json'),original=JSON.stringify(journalV2)+'\n';
+  fs.writeFileSync(file,original,{mode:0o600});
+  for(const operation of [()=>doApply(f),()=>restore({stateDir:f.stateDir},f.deps),()=>rollback({stateDir:f.stateDir},f.deps),()=>status({stateDir:f.stateDir},f.deps)]){
+   assert.throws(operation,/gpu_firewall_state_invalid/);
+  }
+  assert.equal(f.calls.length,0);assert.equal(fs.readFileSync(file,'utf8'),original);
+ }finally{f.cleanup();}
+});
+test('legacy journal cannot hide a v2 config under a v1 digest',()=>{
+ const state={version:1,status:'active',config:v2,policySha256:policyHash,tableSha256:sha(expectedSnapshot(config))};
+ assert.throws(()=>validateJournal(state,1),/gpu_firewall_state_invalid/);
+});
