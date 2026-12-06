@@ -155,8 +155,9 @@ starts. Identity and process scans are point-in-time observations, and
 a race between the final snapshot and delete remains possible with
 external nft writers. Quiesce management and proxy processes for future
 production operation. No V2 CLI or service entry point is exposed.
-Production activation, migration and actual isolated kernel lifecycle
-acceptance remain pending.
+Production activation and controlled migration remain pending. The actual
+isolated kernel lifecycle is accepted only inside the disposable hosted
+runner namespaces; it does not substitute for target-host validation.
 
 ## Real isolated lifecycle acceptance (R20–R23)
 
@@ -182,10 +183,11 @@ leaving the real table intact. Foreign-table and host ruleset, default
 route and identity-file comparisons are mandatory. Only the isolated
 fixture is explicitly cleaned up.
 
-These tests await their own CI result. The test adapter is not a
-production CLI and does not authorize V2 deployment. External manager
-integration, actual target host audit, full service start ordering,
-controlled migration and operator recovery remain separate gates.
+CI #469 passed all eight required jobs, including this real isolated
+kernel lifecycle. The test adapter is not a production CLI and does not
+authorize V2 deployment. External manager integration, actual target host
+audit, full service start ordering, controlled migration and operator
+recovery remain separate gates.
 
 ## Production deployment gate review (R25–R27)
 
@@ -219,12 +221,26 @@ Do not activate V2 until target-host manager visibility, service lifecycle,
 controlled V1-to-V2 migration, operator approval, and recovery procedures
 are implemented and independently accepted.
 
+## CI-only V2 controller separation (R28)
+
+The real V2 controller now lives exclusively in the test support module
+under `tests/`, while the installed transaction module retains V1-only
+entry points. The CI-only adapter reuses the same V1 file, lock, nft snapshot
+and policy-staging primitives through an environment-gated test interface.
+The production deployment test verifies that V2 candidate methods,
+constants and V2 snapshot validation are absent from the production module,
+and that the offline installer/bundle never references the test adapter.
+This is code-path separation, not a defense against arbitrary root code.
+
+CI #469 is the last accepted validation of the pre-separation revision.
+R28 requires a new CI run before this refactor can be considered verified.
+
 ## Remaining implementation and acceptance
 
-- Validate V2 candidate atomic batch in real Linux, including exclusive-create collision and named-account kernel output; keep production CLI unavailable until all gates pass.
+- Keep the CI-only V2 controller and production V1 controller separated; validate the refactor with the next complete CI run.
 - Explicit first-install approval and controlled V1 migration, not automatic.
 - Verify candidate restore/status/rollback, identity revalidation and crash/recovery behavior against real Linux fixtures; production orchestration must enforce proxy quiescence.
-- Real Ubuntu isolated V2 apply/restore/rollback and old journal regression.
+- Complete target-host manager visibility, actual host audit and old-journal regression before production activation.
 - Separate SOURCE-04AC-010 service startup and boot lifecycle integration.
 
 This slice deliberately leaves the V2 transaction unavailable. Do not use

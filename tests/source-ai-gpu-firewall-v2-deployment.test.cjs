@@ -1,4 +1,5 @@
 'use strict';
+delete process.env.SOURCE_AI_GPU_TEST_SUPPORT;
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {spawnSync}=require('node:child_process');
@@ -21,22 +22,17 @@ test('V2 CLI lifecycle flags remain unavailable and cannot create state',()=>{
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 
-test('V2 candidate APIs require explicit injected test dependencies',()=>{
- const dir=fs.mkdtempSync(path.join(os.tmpdir(),'source-ai-v2-api-'));
- try{
-  const stateDir=path.join(dir,'state');
-  for(const invoke of [
-   ()=>tx.applyV2Candidate({stateDir}),
-   ()=>tx.restoreV2Candidate({stateDir}),
-   ()=>tx.rollbackV2Candidate({stateDir,confirmation:tx.CONFIRM_ROLLBACK_V2}),
-   ()=>tx.statusV2Candidate({stateDir})
-  ]){
-   assert.throws(invoke,/gpu_firewall_v2_activation_unavailable/);
-   assert.equal(fs.existsSync(stateDir),false);
-  }
- }finally{fs.rmSync(dir,{recursive:true,force:true});}
+test('production transaction module exposes no V2 APIs or test-only primitives',()=>{
+ for(const name of ['applyV2Candidate','restoreV2Candidate','rollbackV2Candidate','statusV2Candidate','CONFIRM_V2','CONFIRM_ROLLBACK_V2','expectedSnapshotV2'])assert.equal(Object.hasOwn(tx,name),false,name);
+ assert.equal(tx.__testSupport,undefined);
+ const source=read('infra/gpu/source-ai-firewall-transaction.cjs');
+ for(const name of ['applyV2Candidate','restoreV2Candidate','rollbackV2Candidate','statusV2Candidate','expectedSnapshotV2','CONFIRM_V2'])assert.ok(!source.includes(name),name);
+ const bundle=read('infra/gpu/source-ai-install-bundle.cjs');
+ const installer=read('infra/gpu/source-ai-install-disabled.cjs');
+ assert.ok(!bundle.includes('source-ai-firewall-v2-transaction.support.cjs'));
+ assert.ok(!installer.includes('source-ai-firewall-v2-transaction.support.cjs'));
 });
-
+ 
 test('installed firewall restore service remains V1-only and gates proxy startup',()=>{
  const restore=read('infra/gpu/source-ai-gpu-firewall-restore.service');
  const proxy=read('infra/gpu/source-ai-gpu-proxy.service');

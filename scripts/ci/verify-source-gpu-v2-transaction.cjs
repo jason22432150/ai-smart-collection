@@ -12,7 +12,7 @@ for(const name of ['passwd','group','nsswitch.conf']){
  const a=fs.statSync(path.join(tmp,name)),b=fs.statSync('/etc/'+name);
  assert.equal(a.dev,b.dev);assert.equal(a.ino,b.ino);
 }
-const tx=require(path.join(root,'infra/gpu/source-ai-firewall-transaction.cjs'));
+const tx=require(path.join(root,'tests/source-ai-gpu-firewall-v2-transaction.support.cjs'));
 const {renderV2}=require(path.join(root,'infra/gpu/source-ai-firewall-policy.cjs'));
 const {auditV2,auditV2Identity,auditV2Idle}=require(path.join(root,'infra/gpu/source-ai-firewall-audit.cjs'));
 const config={version:2,address:'192.168.250.1',workerAddress:'192.168.250.2',iface:'gpuin0',tlsPort:'18443',upstreamPort:'18080',proxyUid:'61001'};
