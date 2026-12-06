@@ -115,3 +115,113 @@ lock + durable maintenance marker protocol before production implementation.
 The precise V1-to-V2 journal migration algorithm and recovery runbook are
 still open. This document does not resolve those decisions and is not
 evidence that a maintenance mechanism has been implemented or tested.
+
+
+## R02 — Concurrency and crash review (proposed refinements)
+
+R01 passed CI #484 (eight existing jobs) on
+`0714a1e49c3dd509cdffd3abddd71e9ce302b699`. This is regression
+evidence only; there is no maintenance implementation yet.
+This section supersedes any inconsistent R01 wording. Design approval
+and production deployment approval remain separate outstanding gates.
+
+### Blocking findings
+
+1. **Restore-to-proxy gap:** the current V1 restore oneshot is a required
+   dependency but may skip on absent journal. Its completion does not keep
+   an admission descriptor alive until the proxy opens its listener.
+   A marker can be published or a transaction can finish in that gap.
+   A future proxy admission path must acquire shared admission itself,
+   re-read the durable state and verify the expected compatible journal/
+   policy generation and readiness evidence before binding. Restore
+   success alone is insufficient. Do not silently treat a skipped unit
+   as success in an enrolled migration installation. A failed admission
+   must be a service failure, not a successful condition skip. Preserve
+   the existing no-journal behavior only in a verified legacy mode.
+2. **Missing marker ambiguity:** absence of a hold file cannot distinguish
+   normal operation from accidental deletion or an interrupted first
+   installation. Propose one atomically replaced durable state record
+   in an explicitly enrolled installation, with a schema version,
+   transaction/generation identifier and a phase (NORMAL, HOLD,
+   HANDOFF_PENDING). A missing, unreadable or unknown enrolled record
+   must fail closed. Enrollment and uninstallation must themselves be
+   separately reviewed, and old binaries/units must not be permitted to
+   bypass enrollment. No automatic initialization on service start.
+3. **Handoff crash window:** R01 clears the marker before health is
+   verified. A coordinator killed in this interval can leave the proxy
+   running and the record appearing healthy. Do not publish NORMAL
+   merely because nft and journal match. Use a durable HANDOFF_PENDING
+   phase instead; ordinary startup must refuse it. A separately designed
+   controlled health-check admission path (e.g. coordinator-owned
+   supervision, with bounded lifetime and automatic process teardown on
+   supervisor loss) is required. Test authorization expiry, coordinator
+   death and reboot before accepting this path. No general bypass flag
+   or root-writable arbitrary command invocation in the installed service.
+   Until this path is designed and proved, keep HOLD and do not activate V2.
+4. **Lock lifetime / identity:** all participants must reference the same
+   local filesystem inode and compatible flock semantics. Use a trusted
+   root-owned directory and stable precreated files; reject symlink,
+   replacement, wrong owner/mode or unsupported filesystem. Shared
+   ownership lasts until the final duplicate open-file-description
+   reference closes. Verify inheritance and cleanup of fork/exec children
+   and ensure the descriptor cannot disappear while a listener survives.
+   File readability is not a privilege boundary for flock; a process
+   with file access may be able to hold or contend for locks. Treat this
+   as cooperative admission, not a security boundary against arbitrary
+   code running under the proxy identity or root.
+5. **Writers and stop semantics:** stop alone does not exclude pending
+   starts, dependency-triggered starts, direct executable invocation,
+   independent nft writers or an old installed controller. Inventory all
+   supported service/CLI paths including apply, restore, rollback,
+   installer/update, status and recovery. Define whether each acquires
+   admission or is explicitly read-only; the exclusive owner must not
+   reenter a shared-acquisition wrapper. Verify systemd job/cgroup state,
+   child processes, listeners and UID scan under exclusive admission.
+   An unrelated root writer remains outside the guarantee; require
+   actual host manager review, not an assumption that locks exclude it.
+
+### Proposed durable state transitions
+
+| Durable state | Ordinary startup | Mutation | Recovery evidence |
+| --- | --- | --- | --- |
+| Legacy, verified unenrolled V1 | Existing behavior | Existing V1 rules only | Existing V1 journal |
+| NORMAL (enrolled) | Shared admission plus exact generation validation | No V2 migration | Validated state and journal |
+| HOLD | Refuse | Only approved exclusive owner after all preflights | State, journal, live nft, service identity |
+| HANDOFF_PENDING | Refuse | None; controlled health probe not yet implemented | State, journal, live nft and supervisor evidence |
+| Missing/corrupt/unknown enrolled state | Refuse | None | Independent operator investigation |
+
+Persist HOLD before any migration mutation, then acquire exclusive
+admission and revalidate quiescence. A start admitted before HOLD may
+temporarily remain live; that is why no mutation is permitted until
+exclusive admission and quiescence are both proven. Publish changes
+via same-directory atomic replacement, fsync of the record and parent,
+and validated ownership and mode. An fsync error is uncertain
+persistence, not success; no further mutation based on that assumption.
+Never publish NORMAL after a failed or uncertain handoff. A reboot drops
+runtime locks but must not clear persistent HOLD or HANDOFF_PENDING.
+Record the exact transaction identity when reconciling journal and
+kernel evidence. The detailed migration/rollback protocol remains open.
+
+### Acceptance additions
+
+- Hold publication between restore completion and proxy admission,
+  between proxy admission and bind, and during a normal restart.
+  Demonstrate that mutation never overlaps a surviving admitted listener;
+  do not claim HOLD publication alone immediately stops all listeners.
+- Exercise missing/corrupt enrolled state, stale generation, old binary
+  refusal, symlink/inode substitution, descriptor leakage and unexpected
+  child survival; preserve explicit unenrolled V1 behavior.
+- Kill the coordinator at each state publication and handoff boundary,
+  including after the health probe starts but before durable completion.
+  Test reboot-equivalent recovery and persistence errors. Require proof
+  of the controlled health process teardown or retain the deployment hold.
+- Test ordinary manual and dependency starts, simultaneous maintenance
+  callers, direct supported CLI calls, timeouts and lock-order violations.
+  Confirm no blocking recursion or stale success after an aborted attempt.
+- Keep all experiments isolated. The current production V1-only
+  installer and service units remain unchanged.
+
+R02 does not approve the new durable-state schema, supervision mechanism
+or service admission wrapper. Those are design decisions proposed for
+operator review. The handoff supervision and journal migration algorithm
+are release blockers, not completed features.
