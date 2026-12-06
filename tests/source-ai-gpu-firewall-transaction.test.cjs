@@ -319,3 +319,121 @@ test('release refuses a non-empty or replaced lock instead of recursively deleti
   }finally{f.cleanup();}
  }
 });
+
+const {applyV2Candidate,CONFIRM_V2}=require('../infra/gpu/source-ai-firewall-transaction.cjs');
+const cleanV2=()=>({status:'READY_FOR_OPERATOR_REVIEW',policyVersion:2,proxyUid:v2.proxyUid,applyAllowed:false,checks:{proxy_identity:'pass',proxy_uid_idle:'pass',proxy_uid_return_route:'pass',existing_egress_interactions:'pass'}});
+function candidateFixture(options={}){
+ const f=fixture({applyTable:expectedSnapshotV2(v2),...options});
+ f.deps.auditV2Fn=cleanV2;
+ return f;
+}
+function doV2(f,overrides={}){
+ return applyV2Candidate({config:v2,approvedPolicySha256:sha(renderV2(v2)),confirmation:CONFIRM_V2,stateDir:f.stateDir,...overrides},f.deps);
+}
+const journalFile=f=>path.join(f.stateDir,'transaction.json');
+const journal=f=>JSON.parse(fs.readFileSync(journalFile(f),'utf8'));
+test('V2 candidate is inaccessible without explicit injected test boundary; V2 CLI remains unavailable',()=>{
+ const f=candidateFixture();try{
+  for(const deps of [{},{...f.deps,rootRequired:true},{...f.deps,command:undefined},{...f.deps,auditV2Fn:undefined}]){
+   assert.throws(()=>applyV2Candidate({config:v2,stateDir:f.stateDir},deps),/gpu_firewall_v2_activation_unavailable/);
+  }
+  const file=require.resolve('../infra/gpu/source-ai-firewall-transaction.cjs');
+  const result=spawnSync(process.execPath,[file,'--apply-v2'],{encoding:'utf8',timeout:5000});
+  assert.equal(result.status,2);assert.match(result.stderr,/gpu_firewall_transaction_arguments_invalid/);
+  assert.equal(f.calls.length,0);assert.equal(fs.existsSync(f.stateDir),false);
+ }finally{f.cleanup();}
+});
+test('V2 requires separate confirmation, exact digest and strict configuration before nft',()=>{
+ const f=candidateFixture();try{
+  assert.throws(()=>doV2(f,{confirmation:CONFIRM}),/gpu_firewall_explicit_confirmation_required/);
+  assert.throws(()=>doV2(f,{approvedPolicySha256:policyHash}),/gpu_firewall_policy_approval_mismatch/);
+  assert.throws(()=>doV2(f,{config:{...v2,unexpected:true}}),/gpu_firewall_state_invalid/);
+  assert.equal(f.calls.length,0);assert.equal(fs.existsSync(f.stateDir),false);
+ }finally{f.cleanup();}
+});
+test('V2 first installation rejects any prior journal, even a terminal v1 or v2 journal',()=>{
+ for(const state of [{version:1,status:'rolled_back',config,policySha256:policyHash},{...journalV2,status:'rolled_back'},journalV2]){
+  const f=candidateFixture();try{
+   fs.mkdirSync(f.stateDir,{mode:0o700});
+   const original=JSON.stringify(state)+'\n';fs.writeFileSync(journalFile(f),original,{mode:0o600});
+   assert.throws(()=>doV2(f),/gpu_firewall_transaction_already_exists/);
+   assert.equal(f.calls.length,0);assert.equal(fs.readFileSync(journalFile(f),'utf8'),original);
+  }finally{f.cleanup();}
+ }
+});
+test('V2 first and repeated preflight fail closed on review, wrong UID or missing checks',()=>{
+ for(const patch of [{status:'REVIEW_REQUIRED'},{proxyUid:'61003'},{policyVersion:1},{applyAllowed:true},{checks:{}}]){
+  const f=candidateFixture();try{
+   f.deps.auditV2Fn=()=>({...cleanV2(),...patch});
+   assert.throws(()=>doV2(f),/gpu_firewall_v2_preflight_requires_manual_review/);
+   assert.equal(f.calls.length,0);assert.equal(fs.existsSync(journalFile(f)),false);
+  }finally{f.cleanup();}
+ }
+ const f=candidateFixture();try{
+  let n=0;f.deps.auditV2Fn=()=>++n===1?cleanV2():{...cleanV2(),status:'BLOCKED'};
+  assert.throws(()=>doV2(f),/gpu_firewall_v2_preflight_requires_manual_review/);
+  assert.equal(n,2);assert.ok(!f.calls.some(a=>a[0]==='--file'));assert.equal(fs.existsSync(journalFile(f)),false);
+ }finally{f.cleanup();}
+});
+test('V2 checks exclusive atomic batch, publishes prepared before nft and verifies active journal',()=>{
+ const f=candidateFixture();try{
+  let reviews=0;f.deps.auditV2Fn=()=>{reviews++;return cleanV2();};
+  const original=f.deps.command;
+  f.deps.command=args=>{
+   if(args[0]==='--check'||args[0]==='--file'){
+    const file=args.at(-1);
+    assert.equal(fs.readFileSync(file,'utf8'),'create table inet source_ai_gpu\n'+renderV2(v2));
+    assert.equal(fs.statSync(file).mode&0o777,0o600);
+    if(args[0]==='--file'){assert.equal(reviews,2);assert.equal(journal(f).status,'prepared');validateJournal(journal(f),2);}
+   }
+   return original(args);
+  };
+  const result=doV2(f);assert.equal(result.status,'active');assert.equal(result.version,2);
+  assert.equal(f.table,expectedSnapshotV2(v2));assert.equal(validateJournal(journal(f),2).status,'active');
+  assert.equal(result.tableSha256,journal(f).tableSha256);assert.equal(fs.existsSync(lockPath(f)),false);
+ }finally{f.cleanup();}
+});
+test('V2 refuses existing table, syntax failure and table appearing after check',()=>{
+ for(const options of [{table:'foreign'},{checkStatus:1}]){
+  const f=candidateFixture(options);try{
+   assert.throws(()=>doV2(f),/gpu_firewall_(dedicated_table_already_exists|nft_check_failed)/);
+   assert.equal(fs.existsSync(journalFile(f)),false);assert.ok(!f.calls.some(a=>a[0]==='--file'));
+  }finally{f.cleanup();}
+ }
+ const f=candidateFixture();try{
+  let n=0;f.deps.auditV2Fn=()=>{if(++n===2)f.table='foreign';return cleanV2();};
+  assert.throws(()=>doV2(f),/gpu_firewall_dedicated_table_already_exists/);
+  assert.equal(f.table,'foreign');assert.ok(!f.calls.some(a=>a[0]==='--file'));assert.equal(fs.existsSync(journalFile(f)),false);
+ }finally{f.cleanup();}
+});
+test('V2 atomic failure and unexpected table are journaled without blind delete',()=>{
+ for(const options of [{applyStatus:1},{applyTable:'foreign'}]){
+  const f=candidateFixture(options);try{
+   assert.throws(()=>doV2(f),/gpu_firewall_(atomic_apply_failed|post_apply_verification_failed)/);
+   assert.equal(journal(f).status,options.applyStatus?'failed':'recovery_required');
+   validateJournal(journal(f),2);assert.ok(!f.calls.some(a=>a[0]==='delete'));
+  }finally{f.cleanup();}
+ }
+});
+test('V2 unknown mutation outcome or failed active journal publication requires recovery',()=>{
+ for(const stage of ['command','snapshot','journal']){
+  const f=candidateFixture();try{
+   const original=f.deps.command;let attempted=false;
+   f.deps.command=args=>{
+    if(args[0]==='--file'){attempted=true;if(stage==='command')throw Error('unknown');}
+    if(attempted&&stage==='snapshot'&&args[0]==='--json')return {status:1,stdout:''};
+    return original(args);
+   };
+   if(stage==='journal'){
+    f.deps.io=Object.create(fs);
+    f.deps.io.writeFileSync=(fd,data,...rest)=>{
+     if(typeof data==='string'&&data.includes('"status":"active"'))throw Error('disk error');
+     return fs.writeFileSync(fd,data,...rest);
+    };
+   }
+   assert.throws(()=>doV2(f),/gpu_firewall_(v2_apply_state_unknown|state_write_failed_recovery_required)/);
+   assert.equal(journal(f).status,'recovery_required');validateJournal(journal(f),2);
+   assert.ok(!f.calls.some(a=>a[0]==='delete'));assert.equal(fs.existsSync(lockPath(f)),false);
+  }finally{f.cleanup();}
+ }
+});
