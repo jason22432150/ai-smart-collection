@@ -23,6 +23,7 @@ test('conflicts and unavailable inspection fail closed',()=>{
   [{exists:()=>true},'destinations_available','blocked'],
   [{interfaces:()=>({})},'bind_address_present','blocked'],
   [{command:(f,a)=>f.endsWith('/getent')?{status:0,stdout:'existing'}:base.command(f,a)},'user_available','blocked'],
+  [{command:(f,a)=>f.endsWith('/systemctl')&&a.at(-1)==='source-ai-gpu-firewall-restore.service'?{status:0,stdout:'loaded\n'}:base.command(f,a)},'unit_available','blocked'],
   [{command:(f,a)=>f.endsWith('/ss')?{status:0,stdout:'LISTEN 0 128 0.0.0.0:8080 0.0.0.0:*\n'}:base.command(f,a)},'upstream_loopback_only','blocked'],
   [{command:(f,a)=>f.endsWith('/ss')?{status:0,stdout:'LISTEN 0 128 [::]:18443 [::]:*\nLISTEN 0 128 127.0.0.1:8080 0.0.0.0:*\n'}:base.command(f,a)},'tls_port_available','blocked'],
   [{command:(f,a)=>f.endsWith('/ss')?{status:0,stdout:'unrecognized'}:base.command(f,a)},'tls_port_available','unknown'],

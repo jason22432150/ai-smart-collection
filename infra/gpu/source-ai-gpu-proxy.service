@@ -1,6 +1,7 @@
 [Unit]
 Description=AI Smart Collection GPU mTLS proxy
-After=network-online.target
+Requires=source-ai-gpu-firewall-restore.service
+After=network-online.target source-ai-gpu-firewall-restore.service
 Wants=network-online.target
 StartLimitIntervalSec=60
 StartLimitBurst=3

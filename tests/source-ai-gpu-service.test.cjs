@@ -16,8 +16,21 @@ test('service config uses protected credential files and fails closed',()=>{
   fs.renameSync(p('tls/server.key'),p('tls/actual.key'));fs.symlinkSync(p('tls/actual.key'),p('tls/server.key'));assert.throws(()=>readServiceConfig(env));
  }finally{fs.rmSync(d,{recursive:true,force:true});}
 });
+test('proxy requires successful firewall restore when an approved journal exists',()=>{
+ const unit=fs.readFileSync(path.resolve(__dirname,'../infra/gpu/source-ai-gpu-proxy.service'),'utf8');
+ assert.ok(unit.includes('Requires=source-ai-gpu-firewall-restore.service'));
+ assert.ok(unit.includes('After=network-online.target source-ai-gpu-firewall-restore.service'));
+});
 test('unit runs as dedicated identity with restricted capabilities',()=>{
  const unit=fs.readFileSync(path.resolve(__dirname,'../infra/gpu/source-ai-gpu-proxy.service'),'utf8');
  for(const value of ['User=source-ai-gpu','Group=source-ai-gpu','NoNewPrivileges=yes','ProtectSystem=strict','ProtectHome=yes','CapabilityBoundingSet=','PrivateDevices=yes','--check','--serve'])assert.ok(unit.includes(value));
  assert.ok(!unit.includes('ExecStart=+'));
+});
+
+test('optional firewall restore unit is a hardened disabled-by-default oneshot',()=>{
+ const unit=fs.readFileSync(path.resolve(__dirname,'../infra/gpu/source-ai-gpu-firewall-restore.service'),'utf8');
+ for(const value of ['Type=oneshot','User=root','Group=root','--restore','RemainAfterExit=yes','ConditionPathExists=/var/lib/source-ai-gpu-firewall/transaction.json','After=network-online.target','Before=source-ai-gpu-proxy.service','CapabilityBoundingSet=CAP_NET_ADMIN','AmbientCapabilities=CAP_NET_ADMIN','NoNewPrivileges=yes','ProtectSystem=strict','ProtectHome=yes','RestrictNamespaces=yes','AF_NETLINK','ReadWritePaths=/run /var/lib/source-ai-gpu-firewall','WantedBy=multi-user.target'])assert.ok(unit.includes(value),value);
+ assert.ok(!unit.includes('ExecStart=+'));
+ const installer=fs.readFileSync(path.resolve(__dirname,'../infra/gpu/source-ai-install-disabled.cjs'),'utf8');
+ assert.ok(!installer.includes('systemctl'));
 });

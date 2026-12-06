@@ -46,6 +46,10 @@ function stage({config,certDir,target}){
  const assets={
   'source-ai-reverse-proxy.cjs':fs.readFileSync(path.join(__dirname,'source-ai-reverse-proxy.cjs')),
   'source-ai-gpu-proxy.service':fs.readFileSync(path.join(__dirname,'source-ai-gpu-proxy.service')),
+  'source-ai-firewall-transaction.cjs':fs.readFileSync(path.join(__dirname,'source-ai-firewall-transaction.cjs')),
+  'source-ai-firewall-policy.cjs':fs.readFileSync(path.join(__dirname,'source-ai-firewall-policy.cjs')),
+  'source-ai-firewall-audit.cjs':fs.readFileSync(path.join(__dirname,'source-ai-firewall-audit.cjs')),
+  'source-ai-gpu-firewall-restore.service':fs.readFileSync(path.join(__dirname,'source-ai-gpu-firewall-restore.service')),
   'proxy.env':Buffer.from(keys.map(k=>k+'='+env[k]).join('\n')+'\nSOURCE_AI_GPU_CERT_DIR=/etc/source-ai-gpu/tls\n'),
   'tls/ca.crt':Buffer.from(checked.ca),
   'tls/server.crt':Buffer.from(checked.cert),

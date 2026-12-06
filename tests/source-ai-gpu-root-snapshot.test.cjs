@@ -18,11 +18,11 @@ test('root snapshot handoff pins reviewed manifest and produces root-owned immut
   const staged=stage({config:p('config'),certDir:p('cert'),target:p('bundle')});
   const parent=p('root-snapshots');fs.mkdirSync(parent,{mode:0o700});
   const result=createSnapshot({source:p('bundle'),sourceUid:process.getuid(),targetParent:parent,snapshotName:'approved-gpu-001',approvedManifestHash:staged.manifestSha256,rootUid:process.getuid(),rootGid:process.getgid()});
-  assert.equal(result.captured,true);assert.equal(result.activated,false);assert.equal(result.files,6);
-  assert.deepEqual(verify(result.snapshot),{verified:true,activated:false,files:6});
+  assert.equal(result.captured,true);assert.equal(result.activated,false);assert.equal(result.files,10);
+  assert.deepEqual(verify(result.snapshot),{verified:true,activated:false,files:10});
   assert.equal(fs.statSync(result.snapshot).mode&0o777,0o700);
   assert.equal(fs.statSync(path.join(result.snapshot,'tls')).mode&0o777,0o700);
-  for(const n of ['manifest.json','proxy.env','source-ai-reverse-proxy.cjs','source-ai-gpu-proxy.service','tls/ca.crt','tls/server.crt','tls/server.key']){
+  for(const n of ['manifest.json','proxy.env','source-ai-reverse-proxy.cjs','source-ai-gpu-proxy.service','source-ai-firewall-transaction.cjs','source-ai-firewall-policy.cjs','source-ai-firewall-audit.cjs','source-ai-gpu-firewall-restore.service','tls/ca.crt','tls/server.crt','tls/server.key']){
    assert.equal(fs.statSync(path.join(result.snapshot,n)).mode&0o777,0o600);
    assert.equal(fs.statSync(path.join(result.snapshot,n)).uid,process.getuid());
   }

@@ -1,0 +1,55 @@
+# SOURCE-04AC-005 — Optional systemd GPU firewall boot restore
+
+## Purpose
+
+Provide an opt-in systemd oneshot that restores the previously approved `inet source_ai_gpu` transaction after reboot. It reuses the same `--restore` implementation; it does not introduce a second policy renderer or a separate ruleset.
+
+## Default safety behavior
+
+- The offline install bundle includes the unit and the exact transaction/policy/audit modules it needs.
+- The root installer publishes the unit at `/etc/systemd/system/source-ai-gpu-firewall-restore.service`.
+- Installation does not call `systemctl daemon-reload`, `enable` or `start`. The unit remains disabled and inactive.
+- The unit runs only when the root-owned transaction journal exists. The journal must still describe an active, previously approved policy.
+- It does not create a transaction, infer addresses, change ports, flush rules, or touch unrelated nftables tables.
+- A failed host audit, changed interface/source route, occupied port, missing upstream, Docker port conflict, malformed journal or drifted table causes a nonzero service result. No automatic retry is configured.
+- It is ordered after `network-online.target` and before `source-ai-gpu-proxy.service`. The proxy unit declares it as a required dependency: if an approved transaction journal exists and restoration fails, the proxy will not start. If no journal exists, the restore unit's condition skips it, so the existing private-bind/mTLS proxy can still be started without an approved firewall transaction. The restore unit is also ordered after the common Docker/UFW/firewalld units when present.
+- The service runs as root with `CAP_NET_ADMIN` only, `NoNewPrivileges=yes`, restricted address families including `AF_NETLINK`, strict filesystem protection and write access limited to `/run` and `/var/lib/source-ai-gpu-firewall`.
+
+## Operator-controlled enablement
+
+Do not run these commands until the actual GPU host's interface, worker source IP as observed by the GPU, bind address, TLS/upstream ports, current firewall managers and active transaction journal have been independently reviewed.
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now source-ai-gpu-firewall-restore.service
+sudo systemctl status source-ai-gpu-firewall-restore.service
+```
+
+The installer never runs these commands. Enabling the unit is an explicit operator decision and causes the oneshot to run on subsequent boots. Starting the proxy also pulls the restore unit as a required dependency when a transaction journal exists; a failed restore blocks proxy startup.
+
+To disable boot-time activation of both the proxy and restore units:
+
+```sh
+sudo systemctl disable --now source-ai-gpu-proxy.service source-ai-gpu-firewall-restore.service
+```
+
+This stops both units and removes their boot-time activation links. It does **not** remove firewall rules already applied to the running kernel. The proxy's `Requires=source-ai-gpu-firewall-restore.service` dependency is independent of whether the restore unit is enabled: manually starting the proxy while a transaction journal exists still pulls in the restore unit. Do not use `disable` as a way to run the proxy without its approved firewall policy.
+
+### Retiring an approved firewall transaction
+
+If the firewall transaction must be retired, stop both services first, inspect the transaction, then perform the explicit rollback:
+
+```sh
+sudo systemctl disable --now source-ai-gpu-proxy.service source-ai-gpu-firewall-restore.service
+sudo /usr/bin/node /opt/source-ai-gpu/source-ai-firewall-transaction.cjs --status
+sudo /usr/bin/node /opt/source-ai-gpu/source-ai-firewall-transaction.cjs --rollback
+sudo /usr/bin/node /opt/source-ai-gpu/source-ai-firewall-transaction.cjs --status
+```
+
+Only proceed with rollback after confirming the dedicated table and journal are in an expected state; drifted or unmanaged tables require manual review. Rollback removes only the dedicated `inet source_ai_gpu` table and retains the root-only journal with status `rolled_back`. Because the proxy requires the restore unit, a later attempt to start the proxy with this terminal journal fails closed until a new transaction is explicitly approved and installed. This is intentional: do not delete the journal to bypass the dependency. Never flush the host ruleset.
+
+## CI acceptance boundary
+
+The dedicated Ubuntu 24.04 systemd CI job installs the unit in a disposable VM, verifies it is disabled/inactive after installation, and starts it only with a runtime systemd drop-in that places the process in a disposable network namespace. The test creates an approved transaction, deletes its dedicated table, starts the real systemd unit, verifies the table was restored, then stops the unit and performs explicit rollback. The runtime drop-in, namespace, state and listener are removed by the test cleanup. The host runner's default firewall rules and the user's physical GPU host are not changed.
+
+This proves the unit wiring and oneshot execution in the CI fixture. It does not approve enabling the service on the user's GPU host. iOS development remains paused.

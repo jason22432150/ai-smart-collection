@@ -26,6 +26,7 @@ printf "%s\n" "$*" >> /run/source-ai-systemctl.log
 case "$*" in
   "show --property=Version --value") printf "255\n" ;;
   "show --property=LoadState --value source-ai-gpu-proxy.service") printf "not-found\n" ;;
+  "show --property=LoadState --value source-ai-gpu-firewall-restore.service") printf "not-found\n" ;;
   *) printf "unexpected_systemctl_operation\n" >&2; exit 64 ;;
 esac
 SH
@@ -77,7 +78,11 @@ for name in \
   source-ai-host-preflight.cjs \
   source-ai-reverse-proxy.cjs \
   source-ai-install-disabled.cjs \
-  source-ai-gpu-proxy.service
+  source-ai-gpu-proxy.service \
+  source-ai-firewall-transaction.cjs \
+  source-ai-firewall-policy.cjs \
+  source-ai-firewall-audit.cjs \
+  source-ai-gpu-firewall-restore.service
 do
   install -o root -g root -m 0644 "/workspace/infra/gpu/$name" "/opt/source-ai-bootstrap/$name"
 done
@@ -110,6 +115,10 @@ test "$(stat -c "%u:%g:%a" /etc/source-ai-gpu/tls/ca.crt)" = "0:$service_gid:640
 test "$(stat -c "%u:%g:%a" /etc/source-ai-gpu/tls/server.crt)" = "0:$service_gid:640"
 test "$(stat -c "%u:%g:%a" /etc/source-ai-gpu/tls/server.key)" = "$service_uid:$service_gid:600"
 test "$(stat -c "%u:%g:%a" /etc/systemd/system/source-ai-gpu-proxy.service)" = "0:0:644"
+test "$(stat -c "%u:%g:%a" /etc/systemd/system/source-ai-gpu-firewall-restore.service)" = "0:0:644"
+for name in source-ai-firewall-transaction.cjs source-ai-firewall-policy.cjs source-ai-firewall-audit.cjs; do
+  test "$(stat -c "%u:%g:%a" "/opt/source-ai-gpu/$name")" = "0:0:644"
+done
 
 # Check that the service identity can read its credentials and validate the
 # real TLS chain/config without opening a listening socket.
@@ -118,8 +127,9 @@ runuser -u source-ai-gpu -- env "${proxy_env[@]}" /usr/bin/node /opt/source-ai-g
 
 # Static systemd validation only: the systemd manager is intentionally not
 # running, and the shim records that no reload/enable/start was attempted.
-systemd-analyze verify /etc/systemd/system/source-ai-gpu-proxy.service
+systemd-analyze verify /etc/systemd/system/source-ai-gpu-proxy.service /etc/systemd/system/source-ai-gpu-firewall-restore.service
 test ! -e /etc/systemd/system/multi-user.target.wants/source-ai-gpu-proxy.service
+test ! -e /etc/systemd/system/multi-user.target.wants/source-ai-gpu-firewall-restore.service
 if grep -Eiq "daemon-reload|enable|start|restart|stop" /run/source-ai-systemctl.log; then
   printf "unexpected_service_activation\n" >&2
   exit 1
@@ -131,12 +141,15 @@ fi
 
 # A repeated installation must fail closed and preserve the first installation.
 before="$(sha256sum /etc/systemd/system/source-ai-gpu-proxy.service | cut -d" " -f1)"
+before_firewall="$(sha256sum /etc/systemd/system/source-ai-gpu-firewall-restore.service | cut -d" " -f1)"
 if /usr/bin/node /opt/source-ai-bootstrap/source-ai-install-disabled.cjs --install-disabled "$snapshot" "$manifest_hash" >/run/source-ai-repeat-install.out 2>&1; then
   printf "repeat_install_unexpectedly_succeeded\n" >&2
   exit 1
 fi
 after="$(sha256sum /etc/systemd/system/source-ai-gpu-proxy.service | cut -d" " -f1)"
+after_firewall="$(sha256sum /etc/systemd/system/source-ai-gpu-firewall-restore.service | cut -d" " -f1)"
 test "$before" = "$after"
+test "$before_firewall" = "$after_firewall"
 
 printf "SOURCE-04AA-001 isolated root install acceptance: PASS\n"
 printf "root_snapshot=verified\n"

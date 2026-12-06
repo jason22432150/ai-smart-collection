@@ -6,7 +6,7 @@ const {capture}=require('./source-ai-verify-bundle.cjs');
 const fail=()=>Error('gpu_root_snapshot_rejected');
 const stages=['trusted_runtime','source_ancestry','source_permissions','target_ancestry','target_permissions','destination','source_capture','manifest_approval','publication'];
 function checkpoint(stage,fn){try{return fn();}catch{const e=fail();e.stage=stage;throw e;}}
-const trusted=['source-ai-root-snapshot.cjs','source-ai-verify-bundle.cjs','source-ai-host-preflight.cjs','source-ai-reverse-proxy.cjs','source-ai-install-disabled.cjs','source-ai-gpu-proxy.service'];
+const trusted=['source-ai-root-snapshot.cjs','source-ai-verify-bundle.cjs','source-ai-host-preflight.cjs','source-ai-reverse-proxy.cjs','source-ai-install-disabled.cjs','source-ai-gpu-proxy.service','source-ai-firewall-transaction.cjs','source-ai-firewall-policy.cjs','source-ai-firewall-audit.cjs','source-ai-gpu-firewall-restore.service'];
 const sha=b=>createHash('sha256').update(b).digest('hex');
 function ancestors(p,owner,{allowSourceOwner=false}={}){
  if(typeof p!=='string'||!path.isAbsolute(p)||path.resolve(p)!==p||fs.realpathSync(p)!==p)throw fail();
@@ -58,6 +58,10 @@ function createSnapshot({source,sourceUid,targetParent,snapshotName,approvedMani
  const files={
   'source-ai-reverse-proxy.cjs':assets['source-ai-reverse-proxy.cjs'],
   'source-ai-gpu-proxy.service':assets['source-ai-gpu-proxy.service'],
+  'source-ai-firewall-transaction.cjs':assets['source-ai-firewall-transaction.cjs'],
+  'source-ai-firewall-policy.cjs':assets['source-ai-firewall-policy.cjs'],
+  'source-ai-firewall-audit.cjs':assets['source-ai-firewall-audit.cjs'],
+  'source-ai-gpu-firewall-restore.service':assets['source-ai-gpu-firewall-restore.service'],
   'proxy.env':assets['proxy.env'],
   'manifest.json':captured.manifestBytes,
   'tls/ca.crt':assets['tls/ca.crt'],
@@ -77,7 +81,7 @@ function createSnapshot({source,sourceUid,targetParent,snapshotName,approvedMani
   try{fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
   const checked=capture(target,{uid:rootUid});
   if(checked.manifestHash!==approvedManifestHash)throw fail();
-  return {captured:true,activated:false,files:6,manifestSha256:checked.manifestHash,snapshot:target};
+  return {captured:true,activated:false,files:10,manifestSha256:checked.manifestHash,snapshot:target};
  }catch(e){
   try{fs.rmSync(target,{recursive:true,force:true});}catch{}
   const rejected=fail();rejected.stage='publication';throw rejected;
