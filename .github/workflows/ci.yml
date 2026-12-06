@@ -180,6 +180,22 @@ jobs:
       - name: SOURCE-04AA-001 isolated Ubuntu root installation acceptance
         timeout-minutes: 12
         run: bash scripts/ci/verify-source-gpu-root-install.sh
+  gpu-systemd:
+    name: GPU / native Ubuntu systemd lifecycle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: SOURCE-04AB-001-R04 native Ubuntu systemd and mTLS acceptance
+        run: |
+          set -o pipefail
+          sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="${{ runner.environment }}" bash scripts/ci/verify-source-gpu-systemd-lifecycle.sh "$PWD" "$(command -v node)" | tee "$RUNNER_TEMP/gpu-systemd-acceptance.log"
+          grep -Fxq 'SOURCE-04AB-001 Ubuntu 24.04 systemd lifecycle and live mTLS acceptance: PASS' "$RUNNER_TEMP/gpu-systemd-acceptance.log"
   api-integration:
     name: NestJS + PostgreSQL E2E
     runs-on: ubuntu-latest

@@ -1,0 +1,305 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Only the dedicated, disposable GitHub-hosted Ubuntu VM may run this test.
+test "$EUID" -eq 0
+test "$#" -eq 2
+test "$GITHUB_ACTIONS" = true
+test "$RUNNER_ENVIRONMENT" = github-hosted
+test "$(cat /proc/1/comm)" = systemd
+. /etc/os-release
+test "$ID" = ubuntu
+test "$VERSION_ID" = 24.04
+root="$(realpath "$1")"
+nodebin="$(realpath "$2")"
+test "$("$nodebin" -p 'process.versions.node.split(".")[0]')" = 22
+# Fail before modifying anything if fixed resources already exist.
+for p in /opt/source-ai-bootstrap /opt/source-ai-gpu /etc/source-ai-gpu /var/lib/source-ai-gpu /var/lib/source-ai-gpu-ci-stage /etc/systemd/system/source-ai-gpu-proxy.service /run/source-ai-test-upstream.cjs /run/source-ai-test-client.cjs /usr/bin/node.source-ai-ci-backup; do
+  if [ -e "$p" ] || [ -L "$p" ]; then echo "fixture_path_conflict" >&2; exit 1; fi
+done
+for u in gpu-stage source-ai-gpu; do
+  for database in passwd group; do
+    if getent "$database" "$u" >/dev/null; then echo "fixture_identity_conflict" >&2; exit 1; else test "$?" -eq 2; fi
+  done
+done
+for unit in source-ai-test-upstream.service source-ai-gpu-proxy.service; do
+  state="$(systemctl show --property=LoadState --value "$unit")"
+  test "$state" = not-found
+done
+for link in sourceaici0 sourceaici1; do
+  if ip link show "$link" >/dev/null 2>&1; then echo "fixture_link_conflict" >&2; exit 1; fi
+done
+addresses="$(ip -4 addr show)"
+listeners="$(ss -H -ltn)"
+if grep -Fq '192.168.254.253/' <<< "$addresses" || grep -Eq ':(18080|18443)([[:space:]]|$)' <<< "$listeners"; then
+  echo "fixture_address_or_port_conflict" >&2; exit 1
+fi
+node_changed=0
+node_saved=0
+opt_changed=0
+opt_owner=''
+opt_mode=''
+cleanup() {
+  rc=$?
+  trap - EXIT
+  if [ "$rc" -ne 0 ]; then
+    systemctl status --no-pager source-ai-gpu-proxy.service source-ai-test-upstream.service || true
+    journalctl -u source-ai-gpu-proxy.service -u source-ai-test-upstream.service --no-pager -n 100 || true
+  fi
+  systemctl stop source-ai-gpu-proxy.service source-ai-test-upstream.service >/dev/null 2>&1 || true
+  ip link del sourceaici0 >/dev/null 2>&1 || true
+  if [ "$node_changed" = 1 ]; then rm -f /usr/bin/node; fi
+  if [ "$node_saved" = 1 ]; then mv /usr/bin/node.source-ai-ci-backup /usr/bin/node; fi
+  if [ "$opt_changed" = 1 ]; then
+    chown "$opt_owner" /opt
+    chmod "$opt_mode" /opt
+  fi
+  # Remaining fixture files/accounts are destroyed with this dedicated VM.
+  exit "$rc"
+}
+trap cleanup EXIT
+# The production installer correctly rejects untrusted parent directories.
+# Hosted images can have developer-writable /opt; only on this disposable VM,
+# establish a root-controlled top-level /opt and restore its metadata on exit.
+test "$(realpath /opt)" = /opt
+test -d /opt
+opt_owner="$(stat -c '%u:%g' /opt)"
+opt_mode="$(stat -c '%a' /opt)"
+printf 'CI ancestor metadata before fixture setup:\n'
+stat -c '%n uid=%u gid=%g mode=%a' / /opt /var /var/lib /etc /etc/systemd /etc/systemd/system
+opt_changed=1
+chown root:root /opt
+chmod go-w /opt
+# Do not weaken the installer's checks or alter other shared directories.
+for p in / /opt /var /var/lib /etc /etc/systemd /etc/systemd/system; do
+  test "$(realpath "$p")" = "$p"
+  test "$(stat -c '%u' "$p")" = 0
+  mode="$(stat -c '%a' "$p")"
+  if (( (8#$mode & 022) != 0 )); then echo "unsafe_fixture_ancestor: $p" >&2; exit 1; fi
+done
+install -d -o root -g root -m 0755 /var/lib/source-ai-gpu-ci-stage
+if [ "$(readlink -f /usr/bin/node || true)" != "$nodebin" ]; then
+  if [ -e /usr/bin/node ] || [ -L /usr/bin/node ]; then
+    mv /usr/bin/node /usr/bin/node.source-ai-ci-backup
+    node_saved=1
+  fi
+  node_changed=1
+  install -o root -g root -m 0755 "$nodebin" /usr/bin/node
+fi
+test "$(/usr/bin/node -p 'process.versions.node.split(".")[0]')" = 22
+install -d -o root -g root -m 0755 /opt/source-ai-bootstrap
+for name in source-ai-root-snapshot.cjs source-ai-verify-bundle.cjs source-ai-host-preflight.cjs source-ai-reverse-proxy.cjs source-ai-install-disabled.cjs source-ai-gpu-proxy.service source-ai-pki.cjs source-ai-install-bundle.cjs; do
+  install -o root -g root -m 0644 "$root/infra/gpu/$name" "/opt/source-ai-bootstrap/$name"
+done
+
+test "$(cat /proc/1/comm)" = systemd
+systemd_version="$(systemctl show --property=Version --value)"
+printf "Ubuntu systemd version: %s\n" "$systemd_version"
+
+useradd --create-home --home-dir /var/lib/source-ai-gpu-ci-stage/operator --shell /bin/bash gpu-stage
+chmod 0700 /var/lib/source-ai-gpu-ci-stage/operator
+stage_uid="$(id -u gpu-stage)"
+
+bind_address=192.168.254.253
+ip link add sourceaici0 type veth peer name sourceaici1
+ip addr add "$bind_address/32" dev sourceaici0
+ip link set sourceaici0 up
+ip link set sourceaici1 up
+printf 'CI-only private interface ready\n'
+
+# Create independent server and client credentials. The configured pin is
+# the actual fingerprint of the authorized client certificate.
+runuser -u gpu-stage -- /usr/bin/node /opt/source-ai-bootstrap/source-ai-pki.cjs init-ca /var/lib/source-ai-gpu-ci-stage/operator/ca 365 >/dev/null
+runuser -u gpu-stage -- /usr/bin/node /opt/source-ai-bootstrap/source-ai-pki.cjs issue /var/lib/source-ai-gpu-ci-stage/operator/ca /var/lib/source-ai-gpu-ci-stage/operator/server server gpu.internal 30 >/dev/null
+client_json="$(runuser -u gpu-stage -- /usr/bin/node /opt/source-ai-bootstrap/source-ai-pki.cjs issue /var/lib/source-ai-gpu-ci-stage/operator/ca /var/lib/source-ai-gpu-ci-stage/operator/client-good client gpu-client.internal 30)"
+runuser -u gpu-stage -- /usr/bin/node /opt/source-ai-bootstrap/source-ai-pki.cjs issue /var/lib/source-ai-gpu-ci-stage/operator/ca /var/lib/source-ai-gpu-ci-stage/operator/client-wrong client gpu-wrong.internal 30 >/dev/null
+client_fingerprint="$(/usr/bin/node -e 'process.stdout.write(JSON.parse(process.argv[1]).fingerprint256)' "$client_json")"
+test "${#client_fingerprint}" -eq 64
+
+cat > /var/lib/source-ai-gpu-ci-stage/operator/gpu.env <<EOF
+SOURCE_AI_GPU_BIND_ADDRESS=$bind_address
+SOURCE_AI_GPU_TLS_PORT=18443
+SOURCE_AI_GPU_UPSTREAM_PORT=18080
+SOURCE_AI_GPU_MODEL=ci-model
+SOURCE_AI_GPU_CLIENT_SHA256=$client_fingerprint
+EOF
+chown gpu-stage:gpu-stage /var/lib/source-ai-gpu-ci-stage/operator/gpu.env
+chmod 0600 /var/lib/source-ai-gpu-ci-stage/operator/gpu.env
+
+stage_output="$(runuser -u gpu-stage -- /usr/bin/node /opt/source-ai-bootstrap/source-ai-install-bundle.cjs --stage /var/lib/source-ai-gpu-ci-stage/operator/gpu.env /var/lib/source-ai-gpu-ci-stage/operator/server /var/lib/source-ai-gpu-ci-stage/operator/bundle)"
+manifest_hash="$(/usr/bin/node -e 'process.stdout.write(JSON.parse(process.argv[1]).manifestSha256)' "$stage_output")"
+test "${#manifest_hash}" -eq 64
+
+install -d -o root -g root -m 0700 /var/lib/source-ai-gpu
+install -d -o root -g root -m 0700 /var/lib/source-ai-gpu/snapshots
+printf 'CI snapshot ancestor metadata:\n'
+stat -c '%n uid=%u gid=%g mode=%a' /opt /opt/source-ai-bootstrap /var/lib/source-ai-gpu-ci-stage /var/lib/source-ai-gpu-ci-stage/operator /var/lib/source-ai-gpu-ci-stage/operator/bundle /var/lib/source-ai-gpu /var/lib/source-ai-gpu/snapshots
+snapshot_output="$(/usr/bin/node /opt/source-ai-bootstrap/source-ai-root-snapshot.cjs --capture /var/lib/source-ai-gpu-ci-stage/operator/bundle "$stage_uid" /var/lib/source-ai-gpu/snapshots approved-gpu-ci "$manifest_hash")"
+snapshot="$(/usr/bin/node -e 'process.stdout.write(JSON.parse(process.argv[1]).snapshot)' "$snapshot_output")"
+printf 'Root snapshot capture verified\n'
+# Real local-only upstream used by the systemd-managed proxy.
+cat > /run/source-ai-test-upstream.cjs <<'UPSTREAM'
+'use strict';
+const http=require('node:http');
+http.createServer((req,res)=>{
+ const chunks=[];
+ req.on('data',c=>chunks.push(c));
+ req.on('end',()=>{
+  let body={};
+  try{body=chunks.length?JSON.parse(Buffer.concat(chunks).toString('utf8')):{};}catch{}
+  res.setHeader('Content-Type','application/json');
+  if(req.method==='GET'&&req.url==='/v1/models'){
+   res.end(JSON.stringify({data:[{id:'ci-model',object:'model'}]}));return;
+  }
+  if(req.method==='POST'&&req.url==='/v1/chat/completions'){
+   res.end(JSON.stringify({id:'ci-response',object:'chat.completion',model:body.model,choices:[{index:0,message:{role:'assistant',content:'{"ok":true}'},finish_reason:'stop'}]}));return;
+  }
+  res.statusCode=404;res.end('{"error":"not_found"}');
+ });
+}).listen(18080,'127.0.0.1');
+UPSTREAM
+systemd-run --unit=source-ai-test-upstream.service --property=Restart=no /usr/bin/node /run/source-ai-test-upstream.cjs >/dev/null
+ready=0
+for i in $(seq 1 30); do
+  if ss -H -ltn | grep -Eq '127\.0\.0\.1:18080([[:space:]]|$)'; then ready=1; break; fi
+  sleep 1
+done
+test "$ready" -eq 1
+
+/usr/bin/node /opt/source-ai-bootstrap/source-ai-install-disabled.cjs --install-disabled "$snapshot" "$manifest_hash"
+
+systemctl daemon-reload
+systemd-analyze verify /etc/systemd/system/source-ai-gpu-proxy.service
+enabled="$(systemctl is-enabled source-ai-gpu-proxy.service 2>/dev/null || true)"
+test "$enabled" = disabled
+if systemctl is-active --quiet source-ai-gpu-proxy.service; then echo "unexpected_active_service" >&2; exit 1; fi
+listeners="$(ss -H -ltn)"
+if grep -Eq "(:18443)([[:space:]]|$)" <<< "$listeners"; then echo "unexpected_proxy_listener" >&2; exit 1; fi
+printf "Disabled installation verified\n"
+
+printf "Starting systemd-managed proxy\n"
+systemctl start source-ai-gpu-proxy.service
+ready=0
+for i in $(seq 1 30); do
+  if systemctl is-active --quiet source-ai-gpu-proxy.service && ss -H -ltn | grep -Fq "$bind_address:18443"; then
+    ready=1; break
+  fi
+  sleep 1
+done
+if [ "$ready" -ne 1 ]; then
+  systemctl status --no-pager source-ai-gpu-proxy.service || true
+  journalctl -u source-ai-gpu-proxy.service --no-pager -n 80 || true
+  exit 1
+fi
+
+service_uid="$(id -u source-ai-gpu)"
+pid="$(systemctl show --property=MainPID --value source-ai-gpu-proxy.service)"
+test "$pid" -gt 1
+listeners="$(ss -H -ltn | awk '$4 ~ /:18443$/ {print $4}')"
+test "$listeners" = "$bind_address:18443"
+process_uid="$(awk '/^Uid:/ {print $2}' "/proc/$pid/status")"
+no_new_privs="$(awk '/^NoNewPrivs:/ {print $2}' "/proc/$pid/status")"
+cap_bnd="$(awk '/^CapBnd:/ {print $2}' "/proc/$pid/status")"
+test "$process_uid" = "$service_uid"
+test "$no_new_privs" = 1
+test "$cap_bnd" = 0000000000000000
+test "$(systemctl show --property=User --value source-ai-gpu-proxy.service)" = source-ai-gpu
+test "$(systemctl show --property=NoNewPrivileges --value source-ai-gpu-proxy.service)" = yes
+test "$(systemctl show --property=ProtectSystem --value source-ai-gpu-proxy.service)" = strict
+
+cat > /run/source-ai-test-client.cjs <<'CLIENT'
+'use strict';
+const assert=require('node:assert/strict');
+const https=require('node:https');
+const fs=require('node:fs');
+const ca=fs.readFileSync('/var/lib/source-ai-gpu-ci-stage/operator/ca/ca.crt');
+const bind=process.env.BIND_ADDRESS;
+function request({identity='good',method='GET',path='/v1/models',payload}={}){
+ const headers={};
+ let body;
+ if(payload!==undefined){
+  body=Buffer.from(JSON.stringify(payload));
+  headers['Content-Type']='application/json';
+  headers['Content-Length']=String(body.length);
+ }
+ const options={
+  agent:false,hostname:'gpu.internal',port:18443,path,method,headers,ca,
+  lookup:(hostname,opts,callback)=>{
+   if(opts.all)return callback(null,[{address:bind,family:4}]);
+   callback(null,bind,4);
+  }
+ };
+ if(identity==='good'){
+  options.cert=fs.readFileSync('/var/lib/source-ai-gpu-ci-stage/operator/client-good/client.crt');
+  options.key=fs.readFileSync('/var/lib/source-ai-gpu-ci-stage/operator/client-good/client.key');
+ }else if(identity==='wrong'){
+  options.cert=fs.readFileSync('/var/lib/source-ai-gpu-ci-stage/operator/client-wrong/client.crt');
+  options.key=fs.readFileSync('/var/lib/source-ai-gpu-ci-stage/operator/client-wrong/client.key');
+ }
+ return new Promise((resolve,reject)=>{
+  const req=https.request(options,res=>{
+   const chunks=[];res.on('error',reject);res.on('data',c=>chunks.push(c));res.on('end',()=>resolve({status:res.statusCode,body:Buffer.concat(chunks).toString('utf8')}));
+  });
+  req.setTimeout(5000,()=>req.destroy(new Error('client_timeout')));
+  req.on('error',reject);
+  if(body)req.write(body);
+  req.end();
+ });
+}
+(async()=>{
+ const models=await request();
+ assert.equal(models.status,200);
+ assert.equal(JSON.parse(models.body).data[0].id,'ci-model');
+
+ const payload={model:'ci-model',messages:[{role:'system',content:'Return JSON only.'},{role:'user',content:'health check'}],stream:false,temperature:0,max_tokens:2048,response_format:{type:'json_object'}};
+ const completion=await request({method:'POST',path:'/v1/chat/completions',payload});
+ assert.equal(completion.status,200);
+ assert.equal(JSON.parse(completion.body).choices[0].message.content,'{"ok":true}');
+
+ const invalid=await request({method:'POST',path:'/v1/chat/completions',payload:{...payload,model:'wrong-model'}});
+ assert.equal(invalid.status,400);
+
+ const wrong=await request({identity:'wrong'});
+ assert.equal(wrong.status,403);
+
+ let noCertificateRejected=false;
+ try{
+  const noCertificate=await request({identity:'none'});
+  noCertificateRejected=noCertificate.status===403;
+ }catch{noCertificateRejected=true;}
+ assert.equal(noCertificateRejected,true);
+
+ console.log('mTLS valid client, certificate pin, invalid request and missing-client rejection: PASS');
+})().catch(e=>{console.error(e);process.exitCode=1;});
+CLIENT
+
+BIND_ADDRESS="$bind_address" /usr/bin/node /run/source-ai-test-client.cjs
+old_pid="$pid"
+systemctl restart source-ai-gpu-proxy.service
+ready=0
+for i in $(seq 1 30); do
+  if systemctl is-active --quiet source-ai-gpu-proxy.service && ss -H -ltn | grep -Fq "$bind_address:18443"; then ready=1; break; fi
+  sleep 1
+done
+test "$ready" -eq 1
+new_pid="$(systemctl show --property=MainPID --value source-ai-gpu-proxy.service)"
+test "$new_pid" -gt 1
+test "$new_pid" != "$old_pid"
+BIND_ADDRESS="$bind_address" /usr/bin/node /run/source-ai-test-client.cjs
+
+systemctl stop source-ai-gpu-proxy.service
+ready=0
+for i in $(seq 1 20); do
+  if ! ss -H -ltn | grep -Fq "$bind_address:18443"; then ready=1; break; fi
+  sleep 1
+done
+test "$ready" -eq 1
+test "$(systemctl show --property=ActiveState --value source-ai-gpu-proxy.service)" = inactive
+systemctl stop source-ai-test-upstream.service
+
+printf "SOURCE-04AB-001 Ubuntu 24.04 systemd lifecycle and live mTLS acceptance: PASS\n"
+printf "systemd_pid1=verified\n"
+printf "service_user_and_sandbox=verified\n"
+printf "systemd_start_restart_stop=verified\n"
+printf "mTLS_client_pin_and_proxy_routes=verified\n"
+printf "service_enablement=disabled\n"
+printf "firewall_changes=not_performed\n"

@@ -3,9 +3,9 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
-# Run the privileged acceptance inside an ephemeral Debian/Ubuntu-compatible
+# Run the privileged acceptance inside an ephemeral Debian
 # container. No host /etc, /opt, users, services, firewall or GPU are modified.
-docker run --rm \
+output="$(docker run --rm -i \
   --volume "$ROOT:/workspace:ro" \
   --workdir /workspace \
   node:22-bookworm \
@@ -37,11 +37,11 @@ chmod 0700 /home/gpu-stage
 stage_uid="$(id -u gpu-stage)"
 stage_gid="$(id -g gpu-stage)"
 
-bind_address="$(node -e '"'"'const os=require("node:os");const xs=Object.values(os.networkInterfaces()).flat().filter(x=>x&&x.family==="IPv4"&&!x.internal&&/^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(x.address));if(!xs.length)process.exit(1);process.stdout.write(xs[0].address)'"'"')"
+bind_address="$(node -e 'const os=require("node:os");const xs=Object.values(os.networkInterfaces()).flat().filter(x=>x&&x.family==="IPv4"&&!x.internal&&/^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(x.address));if(!xs.length)process.exit(1);process.stdout.write(xs[0].address)')"
 test -n "$bind_address"
 
 # Simulate a local llama.cpp upstream listener, bound only to loopback.
-node -e '"'"'const net=require("node:net");const s=net.createServer(c=>c.end("test"));s.listen(18080,"127.0.0.1");process.on("SIGTERM",()=>s.close(()=>process.exit(0)))'"'"' >/run/source-ai-upstream.log 2>&1 &
+node -e 'const net=require("node:net");const s=net.createServer(c=>c.end("test"));s.listen(18080,"127.0.0.1");process.on("SIGTERM",()=>s.close(()=>process.exit(0)))' >/run/source-ai-upstream.log 2>&1 &
 upstream_pid=$!
 trap "kill $upstream_pid 2>/dev/null || true" EXIT
 ready=0
@@ -65,7 +65,7 @@ chown gpu-stage:gpu-stage /home/gpu-stage/gpu.env
 chmod 0600 /home/gpu-stage/gpu.env
 
 stage_output="$(runuser -u gpu-stage -- /usr/bin/node /workspace/infra/gpu/source-ai-install-bundle.cjs --stage /home/gpu-stage/gpu.env /home/gpu-stage/cert /home/gpu-stage/bundle)"
-manifest_hash="$(node -e '"'"'process.stdout.write(JSON.parse(process.argv[1]).manifestSha256)'"'"' "$stage_output")"
+manifest_hash="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).manifestSha256)' "$stage_output")"
 test "${#manifest_hash}" -eq 64
 
 # Provision a pinned, root-owned copy of the trusted runtime. Never execute
@@ -85,7 +85,7 @@ done
 install -d -o root -g root -m 0700 /var/lib/source-ai-gpu
 install -d -o root -g root -m 0700 /var/lib/source-ai-gpu/snapshots
 snapshot_output="$(/usr/bin/node /opt/source-ai-bootstrap/source-ai-root-snapshot.cjs --capture /home/gpu-stage/bundle "$stage_uid" /var/lib/source-ai-gpu/snapshots approved-gpu-ci "$manifest_hash")"
-snapshot="$(node -e '"'"'process.stdout.write(JSON.parse(process.argv[1]).snapshot)'"'"' "$snapshot_output")"
+snapshot="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).snapshot)' "$snapshot_output")"
 test -d "$snapshot"
 test "$(stat -c "%u:%g:%a" "$snapshot")" = "0:0:700"
 test "$(stat -c "%u:%g:%a" "$snapshot/tls")" = "0:0:700"
@@ -101,7 +101,7 @@ printf "%s\n" "$install_output" | grep -Fq "\"daemonReloaded\":false"
 service_uid="$(id -u source-ai-gpu)"
 service_gid="$(id -g source-ai-gpu)"
 passwd_entry="$(getent passwd source-ai-gpu)"
-printf "%s\n" "$passwd_entry" | awk -F: '"'"'$6=="/nonexistent" && $7=="/usr/sbin/nologin" {ok=1} END {exit !ok}'"'"'
+printf "%s\n" "$passwd_entry" | awk -F: '$6=="/nonexistent" && $7=="/usr/sbin/nologin" {ok=1} END {exit !ok}'
 test "$(stat -c "%u:%g:%a" /opt/source-ai-gpu)" = "0:0:755"
 test "$(stat -c "%u:%g:%a" /etc/source-ai-gpu)" = "0:$service_gid:750"
 test "$(stat -c "%u:%g:%a" /etc/source-ai-gpu/tls)" = "0:$service_gid:750"
@@ -147,3 +147,6 @@ printf "systemd_unit_syntax=verified\n"
 printf "service_activation=not_performed\n"
 printf "firewall_changes=not_performed\n"
 CONTAINER
+)"
+printf '%s\n' "$output"
+grep -Fxq 'SOURCE-04AA-001 isolated root install acceptance: PASS' <<< "$output"
