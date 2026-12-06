@@ -196,6 +196,73 @@ function applyUnlocked({config,approvedPolicySha256,confirmation,stateDir=DEFAUL
   return {status:'active',table:'inet source_ai_gpu',policySha256,tableSha256:active.tableSha256,persistent:false,rollbackRequired:true};
  }finally{cleanupPolicyFile(staged,io);}
 }
+
+// V2 first-install transaction core. Intentionally test-only until restore,
+// rollback and service lifecycle gates exist. Never call real nft from this API.
+const CONFIRM_V2='APPLY-SOURCE-AI-GPU-FIREWALL-V2';
+function applyV2Candidate({config,approvedPolicySha256,confirmation,stateDir},deps={}){
+ if(deps.rootRequired!==false||typeof deps.command!=='function'||typeof deps.auditV2Fn!=='function'||!stateDir||!deps.tempRoot)
+  throw fail('gpu_firewall_v2_activation_unavailable');
+ return withTransactionLock(deps,()=>applyV2Unlocked({config,approvedPolicySha256,confirmation,stateDir},deps));
+}
+function applyV2Unlocked({config,approvedPolicySha256,confirmation,stateDir},deps){
+ const io=deps.io||fs,uid=deps.uid??process.getuid?.(),command=deps.command,auditFn=deps.auditV2Fn,tempRoot=deps.tempRoot;
+ const policy=renderV2(config),policySha256=sha(policy);
+ if(!isDigest(approvedPolicySha256)||approvedPolicySha256!==policySha256)throw fail('gpu_firewall_policy_approval_mismatch');
+ if(confirmation!==CONFIRM_V2)throw fail('gpu_firewall_explicit_confirmation_required');
+ const prepared={version:2,status:'prepared',config:{...config},policySha256,previousTable:'absent'};
+ validateJournal(prepared,2);
+ const expected=expectedSnapshotV2(prepared.config);
+ const preflight=()=>{
+  const report=auditFn(prepared.config);
+  if(report?.status!=='READY_FOR_OPERATOR_REVIEW'||report.policyVersion!==2||report.proxyUid!==prepared.config.proxyUid||
+     report.applyAllowed!==false||!['proxy_identity','proxy_uid_idle','proxy_uid_return_route','existing_egress_interactions'].every(k=>report.checks?.[k]==='pass'))
+   throw fail('gpu_firewall_v2_preflight_requires_manual_review');
+ };
+ const absent=()=>{if(tableSnapshot(command)!==null)throw fail('gpu_firewall_dedicated_table_already_exists');};
+ // No migration or terminal journal replacement yet. Retain even a failed
+ // previous transaction; an authorized migration/recovery path is separate.
+ ensureStateDir(stateDir,uid,io);
+ const previous=path.join(stateDir,STATE_FILE);
+ try{io.lstatSync(previous);throw fail('gpu_firewall_transaction_already_exists');}
+ catch(e){if(e.code!=='ENOENT')throw e;}
+ preflight();
+ absent();
+ // Create table exclusively in the same atomic batch, rather than allowing
+ // nft's idempotent table declaration to append to a concurrently created table.
+ const batch='create table inet source_ai_gpu\n'+policy;
+ const staged=writePolicyFile(batch,tempRoot,io,uid);
+ try{
+  if(command(['--check','--file',staged.file]).status!==0)throw fail('gpu_firewall_nft_check_failed');
+  preflight();
+  absent();
+  writeState(stateDir,prepared,uid,io);
+  // Once a mutation is attempted, any uncertain result must remain visible.
+  let result,actual;
+  try{result=command(['--file',staged.file]);actual=tableSnapshot(command);}
+  catch{
+   writeState(stateDir,{...prepared,status:'recovery_required'},uid,io);
+   throw fail('gpu_firewall_v2_apply_state_unknown');
+  }
+  if(result?.status!==0){
+   writeState(stateDir,{...prepared,status:actual===null?'failed':'recovery_required'},uid,io);
+   throw fail('gpu_firewall_atomic_apply_failed');
+  }
+  if(actual!==expected){
+   writeState(stateDir,{...prepared,status:'recovery_required'},uid,io);
+   throw fail('gpu_firewall_post_apply_verification_failed');
+  }
+  const active={...prepared,status:'active',tableSha256:sha(actual)};
+  validateJournal(active,2);
+  try{writeState(stateDir,active,uid,io);}
+  catch{
+   // Never blindly delete a table if durable journal publication is uncertain.
+   try{writeState(stateDir,{...prepared,status:'recovery_required'},uid,io);}catch{}
+   throw fail('gpu_firewall_state_write_failed_recovery_required');
+  }
+  return {status:'active',version:2,table:'inet source_ai_gpu',policySha256,tableSha256:active.tableSha256,persistent:false,rollbackRequired:true};
+ }finally{cleanupPolicyFile(staged,io);}
+}
 function rollbackUnlocked({stateDir=DEFAULT_STATE_DIR}={},deps={}){
  const io=deps.io||fs,platform=deps.platform||process.platform,uid=deps.uid??process.getuid?.(),rootRequired=deps.rootRequired!==false,command=deps.command||nftCommand;
  assertRuntime(platform,uid,rootRequired);
@@ -281,4 +348,4 @@ function main(){
  throw fail('gpu_firewall_transaction_arguments_invalid');
 }
 if(require.main===module){try{console.log(JSON.stringify(main()));}catch(e){console.error(e.message&&/^gpu_firewall_/.test(e.message)?e.message:'gpu_firewall_transaction_failed');process.exitCode=2;}}
-module.exports={apply,restore,rollback,status,expectedSnapshot,expectedSnapshotV2,validateJournal,normalizeSnapshot,sha,CONFIRM,DEFAULT_STATE_DIR};
+module.exports={apply,applyV2Candidate,CONFIRM_V2,restore,rollback,status,expectedSnapshot,expectedSnapshotV2,validateJournal,normalizeSnapshot,sha,CONFIRM,DEFAULT_STATE_DIR};
