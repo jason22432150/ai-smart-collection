@@ -742,3 +742,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04AC-001 GPU 專用防火牆規則
 
 [唯讀 nftables ingress 規則產生與隔離實測](docs/architecture/source-04ac-gpu-firewall-policy.md)：尚未套用正式主機；需確認實際來源 IP、網路介面、既有服務與防火牆相容性。
+
+## SOURCE-04AC-002 GPU 主機防火牆唯讀衝突檢查
+
+[檢查 nftables、UFW、firewalld、iptables、Docker Port 與路由](docs/architecture/source-04ac-gpu-firewall-audit.md)：只讀、不套用規則；正式主機安裝仍須人工審核。

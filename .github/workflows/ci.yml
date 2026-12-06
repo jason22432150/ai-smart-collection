@@ -193,6 +193,8 @@ jobs:
           node-version: '22'
       - name: GPU firewall policy unit tests
         run: node --test tests/source-ai-gpu-firewall-policy.test.cjs
+      - name: SOURCE-04AC-002-R05 read-only host firewall conflict audit tests
+        run: node --test tests/source-ai-gpu-firewall-audit.test.cjs
       - name: Install nftables test dependency
         run: |
           sudo apt-get update -qq
