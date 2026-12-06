@@ -437,3 +437,139 @@ test('V2 unknown mutation outcome or failed active journal publication requires 
   }finally{f.cleanup();}
  }
 });
+
+const {restoreV2Candidate,rollbackV2Candidate,statusV2Candidate,CONFIRM_ROLLBACK_V2}=require('../infra/gpu/source-ai-firewall-transaction.cjs');
+const identityV2=()=>({policyVersion:2,proxyUid:v2.proxyUid,applyAllowed:false,checks:{proxy_identity:'pass'}});
+const idleV2=()=>({policyVersion:2,proxyUid:v2.proxyUid,applyAllowed:false,checks:{proxy_uid_idle:'pass'}});
+function lifecycleFixture(options={}){
+ const f=candidateFixture(options);
+ f.deps.identityV2Fn=identityV2;f.deps.idleV2Fn=idleV2;
+ return f;
+}
+const v2restore=f=>restoreV2Candidate({stateDir:f.stateDir},f.deps);
+const v2status=f=>statusV2Candidate({stateDir:f.stateDir},f.deps);
+const v2rollback=(f,confirmation=CONFIRM_ROLLBACK_V2)=>rollbackV2Candidate({stateDir:f.stateDir,confirmation},f.deps);
+function installJournal(f,state=journalV2){
+ fs.mkdirSync(f.stateDir,{mode:0o700});fs.writeFileSync(journalFile(f),JSON.stringify(state)+'\n',{mode:0o600});
+}
+test('V2 lifecycle remains explicitly test-only; missing journal status is read-only',()=>{
+ const f=lifecycleFixture();try{
+  for(const op of [restoreV2Candidate,rollbackV2Candidate,statusV2Candidate]){
+   assert.throws(()=>op({stateDir:f.stateDir}),/gpu_firewall_v2_activation_unavailable/);
+   assert.throws(()=>op({stateDir:f.stateDir},{...f.deps,rootRequired:true}),/gpu_firewall_v2_activation_unavailable/);
+  }
+  assert.deepEqual(v2status(f),{version:2,status:'not_installed',active:false});
+  assert.equal(fs.existsSync(f.stateDir),false);
+  f.table='foreign';assert.equal(v2status(f).status,'unmanaged_table');
+  assert.throws(()=>v2restore(f),/gpu_firewall_transaction_not_found/);
+  assert.throws(()=>v2rollback(f),/gpu_firewall_transaction_not_found/);
+  assert.ok(!f.calls.some(a=>a[0]==='--file'||a[0]==='delete'));
+ }finally{f.cleanup();}
+});
+test('V2 already-active restore and status revalidate identity, even without mutation',()=>{
+ const f=lifecycleFixture();try{
+  doV2(f);
+  assert.equal(v2status(f).status,'active');assert.equal(v2restore(f).alreadyActive,true);
+  for(const fn of [()=>({...identityV2(),proxyUid:'61003'}),()=>({...identityV2(),checks:{proxy_identity:'unknown'}}),()=>{throw Error('unavailable');}]){
+   f.deps.identityV2Fn=fn;
+   assert.equal(v2status(f).status,'identity_unverified');
+   assert.throws(()=>v2restore(f),/gpu_firewall_v2_identity_unverified/);
+   assert.throws(()=>v2rollback(f),/gpu_firewall_v2_identity_unverified/);
+  }
+  assert.equal(journal(f).status,'active');assert.equal(f.table,expectedSnapshotV2(v2));
+ }finally{f.cleanup();}
+});
+test('V2 restores missing approved table through repeated audit and exclusive batch',()=>{
+ const f=lifecycleFixture();try{
+  doV2(f);f.table=null;
+  assert.equal(v2status(f).status,'missing');
+  let reviews=0;f.deps.auditV2Fn=()=>{reviews++;return cleanV2();};
+  const orig=f.deps.command;
+  f.deps.command=args=>{
+   if(args[0]==='--file'){assert.equal(journal(f).status,'recovery_required');assert.equal(reviews,2);assert.equal(fs.readFileSync(args.at(-1),'utf8'),'create table inet source_ai_gpu\n'+renderV2(v2));}
+   return orig(args);
+  };
+  assert.equal(v2restore(f).restored,true);assert.equal(v2status(f).status,'active');
+  assert.equal(validateJournal(journal(f),2).status,'active');assert.ok(journal(f).restoredAt);
+ }finally{f.cleanup();}
+});
+test('V2 restore fails closed before mutation on preflight or syntax failure',()=>{
+ const f=lifecycleFixture();try{
+  doV2(f);f.table=null;f.calls.length=0;
+  f.deps.auditV2Fn=()=>({...cleanV2(),status:'REVIEW_REQUIRED'});
+  assert.throws(()=>v2restore(f),/gpu_firewall_v2_preflight_requires_manual_review/);
+  f.deps.auditV2Fn=cleanV2;const orig=f.deps.command;
+  f.deps.command=args=>args[0]==='--check'?{status:1,stdout:''}:orig(args);
+  assert.throws(()=>v2restore(f),/gpu_firewall_nft_check_failed/);
+  assert.equal(journal(f).status,'active');assert.equal(f.table,null);
+  assert.ok(!f.calls.some(a=>a[0]==='--file'));
+ }finally{f.cleanup();}
+});
+test('V2 restore leaves recovery journal on failed mutation, mismatch or lost identity',()=>{
+ for(const kind of ['failed','foreign','identity']){
+  const f=lifecycleFixture();try{
+   doV2(f);f.table=null;const orig=f.deps.command;
+   f.deps.command=args=>{
+    if(args[0]==='--file'){
+     if(kind==='failed')return {status:1,stdout:''};
+     if(kind==='foreign'){f.table='foreign';return {status:0,stdout:''};}
+     f.deps.identityV2Fn=()=>({...identityV2(),checks:{proxy_identity:'blocked'}});
+    }
+    return orig(args);
+   };
+   assert.throws(()=>v2restore(f),/gpu_firewall_(restore_apply_failed_recovery_required|restore_verification_failed|v2_identity_unverified)/);
+   assert.equal(journal(f).status,'recovery_required');assert.equal(v2status(f).active,false);
+   assert.throws(()=>v2restore(f),/gpu_firewall_restore_requires_active_transaction/);
+  }finally{f.cleanup();}
+ }
+});
+test('V2 rollback requires separate confirmation, quiescence, identity and matching table',()=>{
+ const f=lifecycleFixture();try{
+  doV2(f);
+  assert.throws(()=>v2rollback(f,CONFIRM_V2),/gpu_firewall_explicit_confirmation_required/);
+  f.deps.idleV2Fn=()=>({...idleV2(),checks:{proxy_uid_idle:'blocked'}});
+  assert.throws(()=>v2rollback(f),/gpu_firewall_v2_proxy_not_quiescent/);
+  f.deps.idleV2Fn=idleV2;f.table='foreign';
+  assert.throws(()=>v2rollback(f),/gpu_firewall_rollback_refused_drift/);
+  assert.equal(v2status(f).status,'drift');assert.ok(!f.calls.some(a=>a[0]==='delete'));
+  f.table=expectedSnapshotV2(v2);const orig=f.deps.command;
+  f.deps.command=args=>{if(args[0]==='delete')assert.equal(journal(f).status,'recovery_required');return orig(args);};
+  assert.equal(v2rollback(f).status,'rolled_back');assert.equal(f.table,null);assert.equal(v2status(f).status,'rolled_back');
+  assert.equal(v2rollback(f).alreadyRolledBack,true);assert.throws(()=>v2restore(f),/gpu_firewall_restore_requires_active_transaction/);
+  f.table=expectedSnapshotV2(v2);
+  assert.equal(v2status(f).status,'unexpected_table_after_rollback');
+  assert.throws(()=>v2rollback(f),/gpu_firewall_rollback_refused_drift/);
+ }finally{f.cleanup();}
+});
+test('V2 refuses rollback of ambiguous journals and preserves recovery after delete failure',()=>{
+ for(const state of ['prepared','failed','recovery_required']){
+  const f=lifecycleFixture();try{
+   const {tableSha256,...rest}=journalV2;installJournal(f,{...rest,status:state});f.table=expectedSnapshotV2(v2);
+   assert.equal(v2status(f).active,false);assert.throws(()=>v2rollback(f),/gpu_firewall_v2_rollback_requires_active_transaction/);
+   assert.ok(!f.calls.some(a=>a[0]==='delete'));
+  }finally{f.cleanup();}
+ }
+ const f=lifecycleFixture({deleteStatus:1});try{
+  doV2(f);assert.throws(()=>v2rollback(f),/gpu_firewall_rollback_verification_failed/);
+  assert.equal(journal(f).status,'recovery_required');assert.equal(v2status(f).active,false);
+ }finally{f.cleanup();}
+});
+test('V2 absent rollback keeps terminal evidence, and V1 journals cannot enter V2 lifecycle',()=>{
+ const f=lifecycleFixture();try{
+  doV2(f);f.table=null;
+  assert.equal(v2rollback(f).alreadyAbsent,true);assert.equal(journal(f).tableAlreadyAbsent,true);
+  assert.equal(v2status(f).status,'rolled_back');assert.ok(!f.calls.some(a=>a[0]==='delete'));
+ }finally{f.cleanup();}
+ const g=lifecycleFixture();try{
+  doApply(g);g.calls.length=0;
+  for(const op of [v2restore,v2rollback,v2status])assert.throws(()=>op(g),/gpu_firewall_state_invalid/);
+  assert.equal(g.calls.length,0);assert.equal(journal(g).version,1);
+ }finally{g.cleanup();}
+});
+test('V2 lifecycle shares lock with V1 and does not bypass a busy controller',()=>{
+ const f=lifecycleFixture();try{
+  doV2(f);fs.mkdirSync(lockPath(f),{mode:0o700});f.calls.length=0;
+  for(const op of [v2restore,v2rollback,v2status])assert.throws(()=>op(f),/gpu_firewall_transaction_busy/);
+  assert.equal(f.calls.length,0);assert.equal(journal(f).status,'active');
+ }finally{f.cleanup();}
+});
