@@ -40,6 +40,41 @@ test('rolls back only the unchanged dedicated table and preserves a journal',()=
 test('refuses rollback after the dedicated table has drifted',()=>{
  const f=fixture();try{doApply(f);f.table=f.table+'\nadd rule inet source_ai_gpu gpu_input tcp dport 18081 drop';assert.throws(()=>rollback({stateDir:f.stateDir},f.deps),/gpu_firewall_rollback_refused_drift/);assert.ok(f.table.includes('18081'));assert.ok(!f.calls.some(a=>a[0]==='delete'));}finally{f.cleanup();}
 });
+test('restores only an approved active transaction after the runtime table is absent',()=>{
+ const f=fixture();try{
+  doApply(f);const original=sha(f.table);f.table=null;
+  const r=require('../infra/gpu/source-ai-firewall-transaction.cjs').restore({stateDir:f.stateDir},f.deps);
+  assert.equal(r.status,'active');assert.equal(r.restored,true);assert.equal(sha(f.table),original);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(f.stateDir,'transaction.json'),'utf8')).status,'active');
+  assert.ok(f.calls.some(a=>a[0]==='--check'&&a[1]==='--file'));
+ }finally{f.cleanup();}
+});
+test('restore refuses an existing unmanaged or drifted dedicated table',()=>{
+ const f=fixture();try{
+  doApply(f);f.table=null;
+  const restore=require('../infra/gpu/source-ai-firewall-transaction.cjs').restore;
+  f.table='foreign table';
+  assert.throws(()=>restore({stateDir:f.stateDir},f.deps),/gpu_firewall_restore_refused_existing_table/);
+  assert.equal(f.table,'foreign table');
+ }finally{f.cleanup();}
+});
+test('restore requires fresh host preflight approval and leaves absent table untouched',()=>{
+ const f=fixture();try{
+  doApply(f);f.table=null;f.deps.auditFn=()=>({status:'REVIEW_REQUIRED'});
+  const restore=require('../infra/gpu/source-ai-firewall-transaction.cjs').restore;
+  assert.throws(()=>restore({stateDir:f.stateDir},f.deps),/gpu_firewall_restore_preflight_requires_manual_review/);
+  assert.equal(f.table,null);
+ }finally{f.cleanup();}
+});
+test('restore syntax check failure leaves the approved table absent',()=>{
+ const f=fixture();try{
+  doApply(f);f.table=null;
+  const original=f.deps.command;f.deps.command=args=>args[0]==='--check'?{status:1,stdout:''}:original(args);
+  const restore=require('../infra/gpu/source-ai-firewall-transaction.cjs').restore;
+  assert.throws(()=>restore({stateDir:f.stateDir},f.deps),/gpu_firewall_nft_check_failed/);
+  assert.equal(f.table,null);
+ }finally{f.cleanup();}
+});
 test('status reports drift rather than claiming an altered table is active',()=>{
  const f=fixture();try{doApply(f);f.table=f.table+'\nextra rule';const r=status({stateDir:f.stateDir},f.deps);assert.equal(r.status,'drift');assert.equal(r.active,false);}finally{f.cleanup();}
 });

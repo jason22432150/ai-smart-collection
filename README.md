@@ -750,3 +750,7 @@ Native QA 的 PR/push、自動 `development` 與手動 `all` 只選擇 Android �
 ## SOURCE-04AC-003 GPU 防火牆原子部署與復原
 
 [明確核准、nftables 原子套用、狀態日誌及防漂移回復](docs/architecture/source-04ac-gpu-firewall-transaction.md)：僅管理專用 `inet source_ai_gpu` table；CI 僅在隔離 Network Namespace 驗收，不會套用至正式 GPU 主機；開機持久化尚未啟用。
+
+## SOURCE-04AC-004 GPU 防火牆手動還原
+
+已核准的防火牆交易可在重開機後透過 `--restore` 手動重建專用規則；不安裝或啟用開機自動套用服務。詳見 `docs/architecture/source-04ac-gpu-firewall-transaction.md`。

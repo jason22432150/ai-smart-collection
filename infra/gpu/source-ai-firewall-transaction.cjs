@@ -132,6 +132,37 @@ function rollback({stateDir=DEFAULT_STATE_DIR}={},deps={}){
  writeState(stateDir,{...state,status:'rolled_back',rolledBackAt:new Date().toISOString()},uid,io);
  return {status:'rolled_back',table:'inet source_ai_gpu'};
 }
+function restore({stateDir=DEFAULT_STATE_DIR}={},deps={}){
+ const io=deps.io||fs,platform=deps.platform||process.platform,uid=deps.uid??process.getuid?.(),rootRequired=deps.rootRequired!==false,command=deps.command||nftCommand,auditFn=deps.auditFn||audit,tempRoot=deps.tempRoot||'/run';
+ assertRuntime(platform,uid,rootRequired);
+ validateStateDir(stateDir,uid,io);
+ const state=readState(stateDir,uid,io);
+ if(!state)throw fail('gpu_firewall_transaction_not_found');
+ if(state.status!=='active')throw fail('gpu_firewall_restore_requires_active_transaction');
+ const policy=render(state.config),policySha256=sha(policy);
+ if(policySha256!==state.policySha256)throw fail('gpu_firewall_policy_approval_mismatch');
+ const current=tableSnapshot(command);
+ if(current!==null){
+  if(current===expectedSnapshot(state.config)&&sha(current)===state.tableSha256)return {status:'active',alreadyActive:true,tableSha256:state.tableSha256};
+  throw fail('gpu_firewall_restore_refused_existing_table');
+ }
+ const report=auditFn(state.config);
+ if(report?.status!=='READY_FOR_OPERATOR_REVIEW')throw fail('gpu_firewall_restore_preflight_requires_manual_review');
+ const staged=writePolicyFile(policy,tempRoot,io,uid);
+ try{
+  if(command(['--check','--file',staged.file]).status!==0)throw fail('gpu_firewall_nft_check_failed');
+  const result=command(['--file',staged.file]);
+  if(result.status!==0)throw fail('gpu_firewall_restore_apply_failed');
+  const latest=tableSnapshot(command);
+  if(latest!==expectedSnapshot(state.config)){
+   writeState(stateDir,{...state,status:'recovery_required'},uid,io);
+   throw fail('gpu_firewall_restore_verification_failed');
+  }
+  const active={...state,status:'active',tableSha256:sha(latest),restoredAt:new Date().toISOString()};
+  writeState(stateDir,active,uid,io);
+  return {status:'active',restored:true,table:'inet source_ai_gpu',tableSha256:active.tableSha256};
+ }finally{cleanupPolicyFile(staged,io);}
+}
 function status({stateDir=DEFAULT_STATE_DIR}={},deps={}){
  const io=deps.io||fs,platform=deps.platform||process.platform,uid=deps.uid??process.getuid?.(),rootRequired=deps.rootRequired!==false,command=deps.command||nftCommand;
  assertRuntime(platform,uid,rootRequired);
@@ -150,8 +181,9 @@ function main(){
  const a=process.argv.slice(2);
  if(a[0]==='--apply'&&(a.length===8||a.length===9))return apply({config:{address:a[1],workerAddress:a[2],iface:a[3],tlsPort:a[4],upstreamPort:a[5]},approvedPolicySha256:a[6],confirmation:a[7],stateDir:a[8]||DEFAULT_STATE_DIR});
  if(a[0]==='--rollback'&&(a.length===1||a.length===2))return rollback({stateDir:a[1]||DEFAULT_STATE_DIR});
+ if(a[0]==='--restore'&&(a.length===1||a.length===2))return restore({stateDir:a[1]||DEFAULT_STATE_DIR});
  if(a[0]==='--status'&&(a.length===1||a.length===2))return status({stateDir:a[1]||DEFAULT_STATE_DIR});
  throw fail('gpu_firewall_transaction_arguments_invalid');
 }
 if(require.main===module){try{console.log(JSON.stringify(main()));}catch(e){console.error(e.message&&/^gpu_firewall_/.test(e.message)?e.message:'gpu_firewall_transaction_failed');process.exitCode=2;}}
-module.exports={apply,rollback,status,expectedSnapshot,normalizeSnapshot,sha,CONFIRM,DEFAULT_STATE_DIR};
+module.exports={apply,restore,rollback,status,expectedSnapshot,normalizeSnapshot,sha,CONFIRM,DEFAULT_STATE_DIR};

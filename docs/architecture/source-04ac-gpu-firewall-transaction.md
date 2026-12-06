@@ -38,3 +38,11 @@ Run the apply/rollback commands only on the reviewed GPU host as root, after ind
 ## Validation boundary
 
 CI exercises the real `nft --check`, atomic apply, live ingress behavior, drift refusal and rollback only inside disposable Linux network namespaces on a GitHub-hosted runner. Unit tests inject the command boundary for error paths. These tests do not install firewall rules on the user's GPU host, prove the user's actual NAT/WireGuard source address, or authorize production activation. iOS remains paused.
+
+## SOURCE-04AC-004 — Explicit boot-time runtime restore (disabled by default)
+
+The transaction CLI provides \`--restore [STATE_DIR]\` for a previously approved, journaled \`active\` transaction whose dedicated table is absent (for example, after reboot). It revalidates the stored policy digest, requires a fresh host audit result of \`READY_FOR_OPERATOR_REVIEW\`, stages the exact policy, runs \`nft --check\`, atomically applies only the dedicated table, verifies the stateless table snapshot and refreshes the active journal. An existing unmanaged/drifted table is never overwritten. A failed preflight or syntax check leaves the table absent. A post-apply mismatch becomes \`recovery_required\`.
+
+This command is a manually invoked restore primitive only. No systemd persistence unit is installed or enabled by the application; no boot-time activation, automatic retry, service ordering, firewall manager integration or production host activation is included. Operators must independently verify that the approved network/interface/source/ports remain unchanged after reboot and decide whether/when to invoke restore. Do not enable unattended boot restore until a separate service lifecycle and host-specific failure/recovery review is complete.
+
+CI simulates a reboot by deleting the dedicated table inside a disposable network namespace, then exercises \`--restore\`, active status and rollback. The user's GPU host remains untouched. iOS remains paused.
