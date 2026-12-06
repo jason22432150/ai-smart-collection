@@ -26,13 +26,13 @@ test('root snapshot handoff pins reviewed manifest and produces root-owned immut
    assert.equal(fs.statSync(path.join(result.snapshot,n)).mode&0o777,0o600);
    assert.equal(fs.statSync(path.join(result.snapshot,n)).uid,process.getuid());
   }
-  assert.throws(()=>createSnapshot({source:p('bundle'),sourceUid:process.getuid(),targetParent:parent,snapshotName:'bad-hash',approvedManifestHash:'0'.repeat(64),rootUid:process.getuid()}));
+  assert.throws(()=>createSnapshot({source:p('bundle'),sourceUid:process.getuid(),targetParent:parent,snapshotName:'bad-hash',approvedManifestHash:'0'.repeat(64),rootUid:process.getuid()}),e=>e.stage==='manifest_approval');
   assert.ok(!fs.existsSync(p('root-snapshots/bad-hash')));
   assert.throws(()=>createSnapshot({source:p('bundle'),sourceUid:process.getuid(),targetParent:parent,snapshotName:'approved-gpu-001',approvedManifestHash:staged.manifestSha256,rootUid:process.getuid(),rootGid:process.getgid()}));
   fs.symlinkSync(p('bundle'),p('bundle-link'));
-  assert.throws(()=>createSnapshot({source:p('bundle-link'),sourceUid:process.getuid(),targetParent:parent,snapshotName:'symlink',approvedManifestHash:staged.manifestSha256,rootUid:process.getuid(),rootGid:process.getgid()}));
+  assert.throws(()=>createSnapshot({source:p('bundle-link'),sourceUid:process.getuid(),targetParent:parent,snapshotName:'symlink',approvedManifestHash:staged.manifestSha256,rootUid:process.getuid(),rootGid:process.getgid()}),e=>e.stage==='source_ancestry');
   fs.appendFileSync(p('bundle/proxy.env'),'EXTRA=1\n');
-  assert.throws(()=>createSnapshot({source:p('bundle'),sourceUid:process.getuid(),targetParent:parent,snapshotName:'tampered',approvedManifestHash:staged.manifestSha256,rootUid:process.getuid(),rootGid:process.getgid()}));
+  assert.throws(()=>createSnapshot({source:p('bundle'),sourceUid:process.getuid(),targetParent:parent,snapshotName:'tampered',approvedManifestHash:staged.manifestSha256,rootUid:process.getuid(),rootGid:process.getgid()}),e=>e.stage==='source_capture');
   assert.ok(!fs.existsSync(p('root-snapshots/tampered')));
  }finally{fs.rmSync(d,{recursive:true,force:true});}
 });

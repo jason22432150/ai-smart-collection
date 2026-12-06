@@ -13,7 +13,7 @@ root="$(realpath "$1")"
 nodebin="$(realpath "$2")"
 test "$("$nodebin" -p 'process.versions.node.split(".")[0]')" = 22
 # Fail before modifying anything if fixed resources already exist.
-for p in /opt/source-ai-bootstrap /opt/source-ai-gpu /etc/source-ai-gpu /var/lib/source-ai-gpu /home/gpu-stage /etc/systemd/system/source-ai-gpu-proxy.service /run/source-ai-test-upstream.cjs /run/source-ai-test-client.cjs /usr/bin/node.source-ai-ci-backup; do
+for p in /opt/source-ai-bootstrap /opt/source-ai-gpu /etc/source-ai-gpu /var/lib/source-ai-gpu /var/lib/source-ai-gpu-ci-stage /etc/systemd/system/source-ai-gpu-proxy.service /run/source-ai-test-upstream.cjs /run/source-ai-test-client.cjs /usr/bin/node.source-ai-ci-backup; do
   if [ -e "$p" ] || [ -L "$p" ]; then echo "fixture_path_conflict" >&2; exit 1; fi
 done
 for u in gpu-stage source-ai-gpu; do
@@ -35,6 +35,9 @@ if grep -Fq '192.168.254.253/' <<< "$addresses" || grep -Eq ':(18080|18443)([[:s
 fi
 node_changed=0
 node_saved=0
+opt_changed=0
+opt_owner=''
+opt_mode=''
 cleanup() {
   rc=$?
   trap - EXIT
@@ -46,10 +49,34 @@ cleanup() {
   ip link del sourceaici0 >/dev/null 2>&1 || true
   if [ "$node_changed" = 1 ]; then rm -f /usr/bin/node; fi
   if [ "$node_saved" = 1 ]; then mv /usr/bin/node.source-ai-ci-backup /usr/bin/node; fi
+  if [ "$opt_changed" = 1 ]; then
+    chown "$opt_owner" /opt
+    chmod "$opt_mode" /opt
+  fi
   # Remaining fixture files/accounts are destroyed with this dedicated VM.
   exit "$rc"
 }
 trap cleanup EXIT
+# The production installer correctly rejects untrusted parent directories.
+# Hosted images can have developer-writable /opt; only on this disposable VM,
+# establish a root-controlled top-level /opt and restore its metadata on exit.
+test "$(realpath /opt)" = /opt
+test -d /opt
+opt_owner="$(stat -c '%u:%g' /opt)"
+opt_mode="$(stat -c '%a' /opt)"
+printf 'CI ancestor metadata before fixture setup:\n'
+stat -c '%n uid=%u gid=%g mode=%a' / /opt /var /var/lib /etc /etc/systemd /etc/systemd/system
+opt_changed=1
+chown root:root /opt
+chmod go-w /opt
+# Do not weaken the installer's checks or alter other shared directories.
+for p in / /opt /var /var/lib /etc /etc/systemd /etc/systemd/system; do
+  test "$(realpath "$p")" = "$p"
+  test "$(stat -c '%u' "$p")" = 0
+  mode="$(stat -c '%a' "$p")"
+  if (( (8#$mode & 022) != 0 )); then echo "unsafe_fixture_ancestor: $p" >&2; exit 1; fi
+done
+install -d -o root -g root -m 0755 /var/lib/source-ai-gpu-ci-stage
 if [ "$(readlink -f /usr/bin/node || true)" != "$nodebin" ]; then
   if [ -e /usr/bin/node ] || [ -L /usr/bin/node ]; then
     mv /usr/bin/node /usr/bin/node.source-ai-ci-backup
@@ -68,8 +95,8 @@ test "$(cat /proc/1/comm)" = systemd
 systemd_version="$(systemctl show --property=Version --value)"
 printf "Ubuntu systemd version: %s\n" "$systemd_version"
 
-useradd --create-home --home-dir /home/gpu-stage --shell /bin/bash gpu-stage
-chmod 0700 /home/gpu-stage
+useradd --create-home --home-dir /var/lib/source-ai-gpu-ci-stage/operator --shell /bin/bash gpu-stage
+chmod 0700 /var/lib/source-ai-gpu-ci-stage/operator
 stage_uid="$(id -u gpu-stage)"
 
 bind_address=192.168.254.253
@@ -81,31 +108,34 @@ printf 'CI-only private interface ready\n'
 
 # Create independent server and client credentials. The configured pin is
 # the actual fingerprint of the authorized client certificate.
-runuser -u gpu-stage -- /usr/bin/node /opt/source-ai-bootstrap/source-ai-pki.cjs init-ca /home/gpu-stage/ca 365 >/dev/null
-runuser -u gpu-stage -- /usr/bin/node /opt/source-ai-bootstrap/source-ai-pki.cjs issue /home/gpu-stage/ca /home/gpu-stage/server server gpu.internal 30 >/dev/null
-client_json="$(runuser -u gpu-stage -- /usr/bin/node /opt/source-ai-bootstrap/source-ai-pki.cjs issue /home/gpu-stage/ca /home/gpu-stage/client-good client gpu-client.internal 30)"
-runuser -u gpu-stage -- /usr/bin/node /opt/source-ai-bootstrap/source-ai-pki.cjs issue /home/gpu-stage/ca /home/gpu-stage/client-wrong client gpu-wrong.internal 30 >/dev/null
+runuser -u gpu-stage -- /usr/bin/node /opt/source-ai-bootstrap/source-ai-pki.cjs init-ca /var/lib/source-ai-gpu-ci-stage/operator/ca 365 >/dev/null
+runuser -u gpu-stage -- /usr/bin/node /opt/source-ai-bootstrap/source-ai-pki.cjs issue /var/lib/source-ai-gpu-ci-stage/operator/ca /var/lib/source-ai-gpu-ci-stage/operator/server server gpu.internal 30 >/dev/null
+client_json="$(runuser -u gpu-stage -- /usr/bin/node /opt/source-ai-bootstrap/source-ai-pki.cjs issue /var/lib/source-ai-gpu-ci-stage/operator/ca /var/lib/source-ai-gpu-ci-stage/operator/client-good client gpu-client.internal 30)"
+runuser -u gpu-stage -- /usr/bin/node /opt/source-ai-bootstrap/source-ai-pki.cjs issue /var/lib/source-ai-gpu-ci-stage/operator/ca /var/lib/source-ai-gpu-ci-stage/operator/client-wrong client gpu-wrong.internal 30 >/dev/null
 client_fingerprint="$(/usr/bin/node -e 'process.stdout.write(JSON.parse(process.argv[1]).fingerprint256)' "$client_json")"
 test "${#client_fingerprint}" -eq 64
 
-cat > /home/gpu-stage/gpu.env <<EOF
+cat > /var/lib/source-ai-gpu-ci-stage/operator/gpu.env <<EOF
 SOURCE_AI_GPU_BIND_ADDRESS=$bind_address
 SOURCE_AI_GPU_TLS_PORT=18443
 SOURCE_AI_GPU_UPSTREAM_PORT=18080
 SOURCE_AI_GPU_MODEL=ci-model
 SOURCE_AI_GPU_CLIENT_SHA256=$client_fingerprint
 EOF
-chown gpu-stage:gpu-stage /home/gpu-stage/gpu.env
-chmod 0600 /home/gpu-stage/gpu.env
+chown gpu-stage:gpu-stage /var/lib/source-ai-gpu-ci-stage/operator/gpu.env
+chmod 0600 /var/lib/source-ai-gpu-ci-stage/operator/gpu.env
 
-stage_output="$(runuser -u gpu-stage -- /usr/bin/node /opt/source-ai-bootstrap/source-ai-install-bundle.cjs --stage /home/gpu-stage/gpu.env /home/gpu-stage/server /home/gpu-stage/bundle)"
+stage_output="$(runuser -u gpu-stage -- /usr/bin/node /opt/source-ai-bootstrap/source-ai-install-bundle.cjs --stage /var/lib/source-ai-gpu-ci-stage/operator/gpu.env /var/lib/source-ai-gpu-ci-stage/operator/server /var/lib/source-ai-gpu-ci-stage/operator/bundle)"
 manifest_hash="$(/usr/bin/node -e 'process.stdout.write(JSON.parse(process.argv[1]).manifestSha256)' "$stage_output")"
 test "${#manifest_hash}" -eq 64
 
 install -d -o root -g root -m 0700 /var/lib/source-ai-gpu
 install -d -o root -g root -m 0700 /var/lib/source-ai-gpu/snapshots
-snapshot_output="$(/usr/bin/node /opt/source-ai-bootstrap/source-ai-root-snapshot.cjs --capture /home/gpu-stage/bundle "$stage_uid" /var/lib/source-ai-gpu/snapshots approved-gpu-ci "$manifest_hash")"
+printf 'CI snapshot ancestor metadata:\n'
+stat -c '%n uid=%u gid=%g mode=%a' /opt /opt/source-ai-bootstrap /var/lib/source-ai-gpu-ci-stage /var/lib/source-ai-gpu-ci-stage/operator /var/lib/source-ai-gpu-ci-stage/operator/bundle /var/lib/source-ai-gpu /var/lib/source-ai-gpu/snapshots
+snapshot_output="$(/usr/bin/node /opt/source-ai-bootstrap/source-ai-root-snapshot.cjs --capture /var/lib/source-ai-gpu-ci-stage/operator/bundle "$stage_uid" /var/lib/source-ai-gpu/snapshots approved-gpu-ci "$manifest_hash")"
 snapshot="$(/usr/bin/node -e 'process.stdout.write(JSON.parse(process.argv[1]).snapshot)' "$snapshot_output")"
+printf 'Root snapshot capture verified\n'
 # Real local-only upstream used by the systemd-managed proxy.
 cat > /run/source-ai-test-upstream.cjs <<'UPSTREAM'
 'use strict';
@@ -181,7 +211,7 @@ cat > /run/source-ai-test-client.cjs <<'CLIENT'
 const assert=require('node:assert/strict');
 const https=require('node:https');
 const fs=require('node:fs');
-const ca=fs.readFileSync('/home/gpu-stage/ca/ca.crt');
+const ca=fs.readFileSync('/var/lib/source-ai-gpu-ci-stage/operator/ca/ca.crt');
 const bind=process.env.BIND_ADDRESS;
 function request({identity='good',method='GET',path='/v1/models',payload}={}){
  const headers={};
@@ -199,11 +229,11 @@ function request({identity='good',method='GET',path='/v1/models',payload}={}){
   }
  };
  if(identity==='good'){
-  options.cert=fs.readFileSync('/home/gpu-stage/client-good/client.crt');
-  options.key=fs.readFileSync('/home/gpu-stage/client-good/client.key');
+  options.cert=fs.readFileSync('/var/lib/source-ai-gpu-ci-stage/operator/client-good/client.crt');
+  options.key=fs.readFileSync('/var/lib/source-ai-gpu-ci-stage/operator/client-good/client.key');
  }else if(identity==='wrong'){
-  options.cert=fs.readFileSync('/home/gpu-stage/client-wrong/client.crt');
-  options.key=fs.readFileSync('/home/gpu-stage/client-wrong/client.key');
+  options.cert=fs.readFileSync('/var/lib/source-ai-gpu-ci-stage/operator/client-wrong/client.crt');
+  options.key=fs.readFileSync('/var/lib/source-ai-gpu-ci-stage/operator/client-wrong/client.key');
  }
  return new Promise((resolve,reject)=>{
   const req=https.request(options,res=>{

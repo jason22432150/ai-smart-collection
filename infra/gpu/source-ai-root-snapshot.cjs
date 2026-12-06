@@ -4,6 +4,8 @@ const fs=require('node:fs'),path=require('node:path');
 const {createHash}=require('node:crypto');
 const {capture}=require('./source-ai-verify-bundle.cjs');
 const fail=()=>Error('gpu_root_snapshot_rejected');
+const stages=['trusted_runtime','source_ancestry','source_permissions','target_ancestry','target_permissions','destination','source_capture','manifest_approval','publication'];
+function checkpoint(stage,fn){try{return fn();}catch{const e=fail();e.stage=stage;throw e;}}
 const trusted=['source-ai-root-snapshot.cjs','source-ai-verify-bundle.cjs','source-ai-host-preflight.cjs','source-ai-reverse-proxy.cjs','source-ai-install-disabled.cjs','source-ai-gpu-proxy.service'];
 const sha=b=>createHash('sha256').update(b).digest('hex');
 function ancestors(p,owner,{allowSourceOwner=false}={}){
@@ -37,17 +39,21 @@ function writeNew(dir,name,b,owner,group){
 }
 function createSnapshot({source,sourceUid,targetParent,snapshotName,approvedManifestHash,rootUid=process.getuid(),rootGid=process.getgid()}){
  if(!Number.isSafeInteger(sourceUid)||sourceUid<=0||!Number.isSafeInteger(rootUid)||rootUid<0||!Number.isSafeInteger(rootGid)||rootGid<0||!/^[a-z0-9][a-z0-9-]{0,63}$/.test(snapshotName)||!/^[0-9a-f]{64}$/.test(approvedManifestHash))throw fail();
- assertTrustedRuntime(rootUid);
- ancestors(source,sourceUid,{allowSourceOwner:true});
- const ss=fs.lstatSync(source);
- if(ss.uid!==sourceUid||(ss.mode&0o777)!==0o700)throw fail();
- ancestors(targetParent,rootUid);
- const ps=fs.lstatSync(targetParent);
- if(ps.uid!==rootUid||(ps.mode&0o777)!==0o700)throw fail();
+ checkpoint('trusted_runtime',()=>assertTrustedRuntime(rootUid));
+ checkpoint('source_ancestry',()=>ancestors(source,sourceUid,{allowSourceOwner:true}));
+ checkpoint('source_permissions',()=>{
+  const ss=fs.lstatSync(source);
+  if(ss.uid!==sourceUid||(ss.mode&0o777)!==0o700)throw fail();
+ });
+ checkpoint('target_ancestry',()=>ancestors(targetParent,rootUid));
+ checkpoint('target_permissions',()=>{
+  const ps=fs.lstatSync(targetParent);
+  if(ps.uid!==rootUid||(ps.mode&0o777)!==0o700)throw fail();
+ });
  const target=path.join(targetParent,snapshotName);
- try{fs.lstatSync(target);throw fail();}catch(e){if(e.code!=='ENOENT')throw e;}
- const captured=capture(source,{uid:sourceUid});
- if(captured.manifestHash!==approvedManifestHash)throw fail();
+ checkpoint('destination',()=>{try{fs.lstatSync(target);throw fail();}catch(e){if(e.code!=='ENOENT')throw e;}});
+ const captured=checkpoint('source_capture',()=>capture(source,{uid:sourceUid}));
+ checkpoint('manifest_approval',()=>{if(captured.manifestHash!==approvedManifestHash)throw fail();});
  const assets=captured.assets;
  const files={
   'source-ai-reverse-proxy.cjs':assets['source-ai-reverse-proxy.cjs'],
@@ -58,7 +64,7 @@ function createSnapshot({source,sourceUid,targetParent,snapshotName,approvedMani
   'tls/server.crt':assets['tls/server.crt'],
   'tls/server.key':assets['tls/server.key']
  };
- fs.mkdirSync(target,{mode:0o700});
+ checkpoint('destination',()=>fs.mkdirSync(target,{mode:0o700}));
  try{
   fs.chownSync(target,rootUid,rootGid);fs.chmodSync(target,0o700);
   fs.mkdirSync(path.join(target,'tls'),{mode:0o700});
@@ -74,7 +80,7 @@ function createSnapshot({source,sourceUid,targetParent,snapshotName,approvedMani
   return {captured:true,activated:false,files:6,manifestSha256:checked.manifestHash,snapshot:target};
  }catch(e){
   try{fs.rmSync(target,{recursive:true,force:true});}catch{}
-  throw fail();
+  const rejected=fail();rejected.stage='publication';throw rejected;
  }
 }
 if(require.main===module){
@@ -83,6 +89,6 @@ if(require.main===module){
   if(process.platform!=='linux'||process.getuid?.()!==0||a.length!==6||a[0]!=='--capture')throw fail();
   const result=createSnapshot({source:a[1],sourceUid:Number(a[2]),targetParent:a[3],snapshotName:a[4],approvedManifestHash:a[5],rootUid:0,rootGid:0});
   console.log(JSON.stringify(result));
- }catch{console.error('gpu_root_snapshot_rejected');process.exitCode=1;}
+ }catch(e){console.error('gpu_root_snapshot_rejected'+(stages.includes(e.stage)?':'+e.stage:''));process.exitCode=1;}
 }
 module.exports={createSnapshot,assertTrustedRuntime};
