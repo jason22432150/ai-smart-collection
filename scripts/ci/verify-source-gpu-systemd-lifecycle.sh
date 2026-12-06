@@ -379,10 +379,6 @@ mkdir -p "$fw_override_dir" "$proxy_override_dir"
 cat > "$fw_override_dir/ci.conf" <<EOF
 [Service]
 NetworkNamespacePath=/run/netns/$fw_ns
-Environment=SOURCE_AI_GPU_DEBUG_RESTORE_PREFLIGHT=1
-Environment=SOURCE_AI_GPU_DEBUG_AUDIT=1
-ExecStartPre=/usr/bin/node /opt/source-ai-gpu/source-ai-firewall-audit.cjs --audit 192.168.252.1 192.168.252.2 $fw_host 18443 18080
-ExecStartPre=/usr/bin/flock --exclusive --nonblock --conflict-exit-code 75 /run/source-ai-gpu/maintenance.lock /usr/bin/node /opt/source-ai-gpu/source-ai-firewall-audit.cjs --audit 192.168.252.1 192.168.252.2 $fw_host 18443 18080
 EOF
 cat > "$proxy_override_dir/ci.conf" <<EOF
 [Service]

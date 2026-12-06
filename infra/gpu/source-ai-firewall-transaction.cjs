@@ -269,11 +269,7 @@ function restoreUnlocked({stateDir=DEFAULT_STATE_DIR}={},deps={}){
   throw fail('gpu_firewall_restore_refused_existing_table');
  }
  const report=auditFn(state.config);
- if(report?.status!=='READY_FOR_OPERATOR_REVIEW'){
-  if(process.env.SOURCE_AI_GPU_DEBUG_RESTORE_PREFLIGHT==='1')
-   console.error(JSON.stringify({restorePreflight:{config:state.config,report}}));
-  throw fail('gpu_firewall_restore_preflight_requires_manual_review');
- }
+ if(report?.status!=='READY_FOR_OPERATOR_REVIEW')throw fail('gpu_firewall_restore_preflight_requires_manual_review');
  const staged=writePolicyFile(policy,tempRoot,io,uid);
  try{
   if(command(['--check','--file',staged.file]).status!==0)throw fail('gpu_firewall_nft_check_failed');
