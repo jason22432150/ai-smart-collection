@@ -67,6 +67,38 @@ function validateStateParent(dir,uid,io){
  try{p=io.lstatSync(parent);}catch{throw fail('gpu_firewall_state_parent_unavailable');}
  if(!p.isDirectory()||p.isSymbolicLink()||p.uid!==uid||(p.mode&0o700)!==0o700||(p.mode&0o022)!==0||io.realpathSync(parent)!==parent)throw fail('gpu_firewall_state_parent_unsafe');
 }
+
+// A single host-runtime lock, independent of journal path, protects all
+// cooperating controller operations. mkdir is atomic; a crash deliberately
+// leaves a stale lock for operator recovery instead of guessing PID liveness.
+const LOCK_NAME='source-ai-gpu-firewall.lock';
+function withTransactionLock(deps,fn){
+ const io=deps.io||fs,uid=deps.uid??process.getuid?.(),rootRequired=deps.rootRequired!==false;
+ assertRuntime(deps.platform||process.platform,uid,rootRequired);
+ // Only the existing injected non-production test boundary may redirect it.
+ const lockRoot=rootRequired?'/run':deps.tempRoot;
+ if(typeof lockRoot!=='string'||!path.isAbsolute(lockRoot)||path.resolve(lockRoot)!==lockRoot)throw fail('gpu_firewall_lock_root_unsafe');
+ const lock=path.join(lockRoot,LOCK_NAME);
+ try{validateStateParent(lock,uid,io);}catch{throw fail('gpu_firewall_lock_root_unsafe');}
+ try{io.mkdirSync(lock,{mode:0o700});}
+ catch(e){throw fail(e.code==='EEXIST'?'gpu_firewall_transaction_busy':'gpu_firewall_lock_create_failed');}
+ // Never repair or remove a path whose identity cannot be verified.
+ let acquired;
+ try{
+  acquired=io.lstatSync(lock);
+  if(!acquired.isDirectory()||acquired.isSymbolicLink()||acquired.uid!==uid||(acquired.mode&0o777)!==0o700||io.realpathSync(lock)!==lock)throw Error();
+ }catch{throw fail('gpu_firewall_lock_unsafe');}
+ try{return fn();}
+ finally{
+  try{
+   const current=io.lstatSync(lock);
+   if(!current.isDirectory()||current.isSymbolicLink()||current.uid!==uid||(current.mode&0o777)!==0o700||
+      current.dev!==acquired.dev||current.ino!==acquired.ino||io.realpathSync(lock)!==lock)throw Error();
+   // No recursive deletion: an unexpected entry must remain for investigation.
+   io.rmdirSync(lock);
+  }catch{throw fail('gpu_firewall_lock_release_failed');}
+ }
+}
 function validateStateDir(dir,uid,io=fs){
  validateStateParent(dir,uid,io);
  let s;try{s=io.lstatSync(dir);}catch{throw fail('gpu_firewall_state_directory_unavailable');}
@@ -129,7 +161,7 @@ function writePolicyFile(policy,tempRoot,io=fs,uid=0){
  }catch{try{io.rmSync(dir,{recursive:true,force:true});}catch{}throw fail('gpu_firewall_policy_stage_failed');}
 }
 function cleanupPolicyFile(staged,io=fs){if(staged?.dir)try{io.rmSync(staged.dir,{recursive:true,force:true});}catch{}}
-function apply({config,approvedPolicySha256,confirmation,stateDir=DEFAULT_STATE_DIR},deps={}){
+function applyUnlocked({config,approvedPolicySha256,confirmation,stateDir=DEFAULT_STATE_DIR},deps={}){
  const io=deps.io||fs,platform=deps.platform||process.platform,uid=deps.uid??process.getuid?.(),rootRequired=deps.rootRequired!==false,command=deps.command||nftCommand,auditFn=deps.auditFn||audit,tempRoot=deps.tempRoot||'/run';
  assertRuntime(platform,uid,rootRequired);
  assertV1Config(config);
@@ -164,7 +196,7 @@ function apply({config,approvedPolicySha256,confirmation,stateDir=DEFAULT_STATE_
   return {status:'active',table:'inet source_ai_gpu',policySha256,tableSha256:active.tableSha256,persistent:false,rollbackRequired:true};
  }finally{cleanupPolicyFile(staged,io);}
 }
-function rollback({stateDir=DEFAULT_STATE_DIR}={},deps={}){
+function rollbackUnlocked({stateDir=DEFAULT_STATE_DIR}={},deps={}){
  const io=deps.io||fs,platform=deps.platform||process.platform,uid=deps.uid??process.getuid?.(),rootRequired=deps.rootRequired!==false,command=deps.command||nftCommand;
  assertRuntime(platform,uid,rootRequired);
  try{validateStateDir(stateDir,uid,io);}catch(e){if(e.message==='gpu_firewall_state_directory_unavailable')throw fail('gpu_firewall_transaction_not_found');throw e;}
@@ -178,7 +210,7 @@ function rollback({stateDir=DEFAULT_STATE_DIR}={},deps={}){
  writeState(stateDir,{...state,status:'rolled_back',rolledBackAt:new Date().toISOString()},uid,io);
  return {status:'rolled_back',table:'inet source_ai_gpu'};
 }
-function restore({stateDir=DEFAULT_STATE_DIR}={},deps={}){
+function restoreUnlocked({stateDir=DEFAULT_STATE_DIR}={},deps={}){
  const io=deps.io||fs,platform=deps.platform||process.platform,uid=deps.uid??process.getuid?.(),rootRequired=deps.rootRequired!==false,command=deps.command||nftCommand,auditFn=deps.auditFn||audit,tempRoot=deps.tempRoot||'/run';
  assertRuntime(platform,uid,rootRequired);
  validateStateDir(stateDir,uid,io);
@@ -221,7 +253,7 @@ function restore({stateDir=DEFAULT_STATE_DIR}={},deps={}){
   return {status:'active',restored:true,table:'inet source_ai_gpu',tableSha256:active.tableSha256};
  }finally{cleanupPolicyFile(staged,io);}
 }
-function status({stateDir=DEFAULT_STATE_DIR}={},deps={}){
+function statusUnlocked({stateDir=DEFAULT_STATE_DIR}={},deps={}){
  const io=deps.io||fs,platform=deps.platform||process.platform,uid=deps.uid??process.getuid?.(),rootRequired=deps.rootRequired!==false,command=deps.command||nftCommand;
  assertRuntime(platform,uid,rootRequired);
  let stateDirExists=true;try{io.lstatSync(stateDir);}catch(e){if(e.code==='ENOENT')stateDirExists=false;else throw e;}
@@ -235,6 +267,11 @@ function status({stateDir=DEFAULT_STATE_DIR}={},deps={}){
  if(state.status==='rolled_back')return {status:'unexpected_table_after_rollback',active:false};
  return {status:'recovery_required',active:false,transaction:state.status};
 }
+// All public entry points share the same lock; unlocked helpers remain private.
+function apply(options,deps={}){return withTransactionLock(deps,()=>applyUnlocked(options,deps));}
+function restore(options={},deps={}){return withTransactionLock(deps,()=>restoreUnlocked(options,deps));}
+function rollback(options={},deps={}){return withTransactionLock(deps,()=>rollbackUnlocked(options,deps));}
+function status(options={},deps={}){return withTransactionLock(deps,()=>statusUnlocked(options,deps));}
 function main(){
  const a=process.argv.slice(2);
  if(a[0]==='--apply'&&(a.length===8||a.length===9))return apply({config:{address:a[1],workerAddress:a[2],iface:a[3],tlsPort:a[4],upstreamPort:a[5]},approvedPolicySha256:a[6],confirmation:a[7],stateDir:a[8]||DEFAULT_STATE_DIR});
