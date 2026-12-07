@@ -321,3 +321,30 @@ test('restore snapshot refuses active exited, failed, pending and ambiguous stat
   assert.throws(()=>verifyRestoreStopped(()=>r),/maintenance_restore_unverified/);
  }
 });
+
+test('exclusive inspection refuses unsafe lock identity and detects replacement',()=>{
+ if(process.platform!=='linux')return;
+ const {inspectUnderExclusiveLease,probeExclusiveLease}=require('./source-ai-gpu-maintenance-coordinator.support.cjs');
+ for(const kind of ['mode','directory-mode','symlink','hardlink','replacement']){
+  const f=fixture();try{
+   const file=prepareMaintenanceLock(f.deps),dir=path.dirname(file),other=path.join(f.root,'other');
+   if(kind==='mode')fs.chmodSync(file,0o660);
+   if(kind==='directory-mode')fs.chmodSync(dir,0o770);
+   if(kind==='symlink'){fs.renameSync(file,other);fs.symlinkSync(other,file);}
+   if(kind==='hardlink')fs.linkSync(file,other);
+   if(kind==='replacement'){
+    assert.throws(()=>inspectUnderExclusiveLease(file,()=>{
+     fs.renameSync(file,other);
+     fs.writeFileSync(file,'',{mode:0o640});
+     fs.chmodSync(file,0o640);
+     return true;
+    }),/maintenance_probe_failed/);
+    assert.equal(probeExclusiveLease(file),'verified');
+    assert.ok(fs.existsSync(other));
+   }else{
+    assert.throws(()=>inspectUnderExclusiveLease(file,()=>assert.fail('unsafe path inspected')),/maintenance_probe_failed/);
+    assert.throws(()=>probeExclusiveLease(file),/maintenance_probe_failed/);
+   }
+  }finally{fs.rmSync(f.root,{recursive:true,force:true});}
+ }
+});

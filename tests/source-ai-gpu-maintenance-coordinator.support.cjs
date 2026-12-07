@@ -13,34 +13,47 @@ function coordinateMaintenance({stop,attempt,delay,maxAttempts=5}){
  }
  throw Error('maintenance_busy');
 }
-// Only a fixed, read-only probe is executed under the lease in this slice.
-// Exit 75 is reserved for flock contention; the probe cannot return it.
-function probeExclusiveLease(lockPath){
- const {spawnSync}=require('node:child_process');
- if(process.platform!=='linux'||!require('node:path').isAbsolute(lockPath))throw Error('maintenance_invalid_probe');
- const r=spawnSync('/usr/bin/flock',['--exclusive','--nonblock','--conflict-exit-code','75','--no-fork',lockPath,'/usr/bin/true'],{encoding:'utf8',timeout:3000});
- if(r.error||r.signal||r.status===null)throw Error('maintenance_probe_failed');
- if(r.status===75)return 'busy';
- if(r.status===0)return 'verified';
- throw Error('maintenance_probe_failed');
-}
-// CI-only: retain the open file description in this process throughout
-// synchronous inspection. Never use this as production authorization.
+// CI-only: validate the existing lock without creating or repairing it.
+// Match the production prepare-lock layout; non-root fixtures use their own
+// UID/GID. This is not a production trust boundary against arbitrary root.
 function inspectUnderExclusiveLease(lockPath,inspect){
  const fs=require('node:fs'),path=require('node:path');
  const {spawnSync}=require('node:child_process');
- if(process.platform!=='linux'||typeof lockPath!=='string'||!path.isAbsolute(lockPath)||typeof inspect!=='function')throw Error('maintenance_invalid_probe');
- const fd=fs.openSync(lockPath,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+ if(process.platform!=='linux'||typeof lockPath!=='string'||!path.isAbsolute(lockPath)||path.resolve(lockPath)!==lockPath||typeof inspect!=='function')throw Error('maintenance_invalid_probe');
+ const dir=path.dirname(lockPath),parent=path.dirname(dir),uid=process.getuid();
+ let fd,initial;
+ const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino;
+ function snapshot(){
+  const p=fs.lstatSync(parent),d=fs.lstatSync(dir),f=fs.lstatSync(lockPath);
+  if(path.basename(dir)!=='source-ai-gpu'||path.basename(lockPath)!=='maintenance.lock'||
+     fs.realpathSync(lockPath)!==lockPath||!p.isDirectory()||p.uid!==uid||(p.mode&0o022)!==0||
+     !d.isDirectory()||d.uid!==uid||(d.mode&0o7777)!==0o750||
+     !f.isFile()||f.uid!==uid||f.gid!==d.gid||f.nlink!==1||(f.mode&0o7777)!==0o640||
+     fs.readdirSync(dir).join(',')!=='maintenance.lock')throw Error('maintenance_probe_failed');
+  return [p,d,f];
+ }
+ function verify(){
+  try{
+   const current=snapshot(),opened=fs.fstatSync(fd),f=current[2];
+   if(!current.every((v,i)=>same(v,initial[i]))||!same(f,opened)||!opened.isFile()||
+      opened.uid!==f.uid||opened.gid!==f.gid||opened.nlink!==1||(opened.mode&0o7777)!==0o640)throw Error();
+  }catch{throw Error('maintenance_probe_failed');}
+ }
  try{
-  if(!fs.fstatSync(fd).isFile())throw Error('maintenance_probe_failed');
+  try{initial=snapshot();fd=fs.openSync(lockPath,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);}catch{throw Error('maintenance_probe_failed');}
+  verify();
   const r=spawnSync('/usr/bin/flock',['--exclusive','--nonblock','--conflict-exit-code','75','3'],{stdio:['ignore','pipe','pipe',fd],timeout:3000});
   if(r.error||r.signal||r.status===null)throw Error('maintenance_probe_failed');
+  verify();
   if(r.status===75)return 'busy';
   if(r.status!==0)throw Error('maintenance_probe_failed');
   if(inspect()!==true)throw Error('maintenance_unverified');
+  verify();
   return 'verified';
- }finally{fs.closeSync(fd);}
+ }finally{if(fd!==undefined)fs.closeSync(fd);}
 }
+// Use the same descriptor validation for a fixed read-only probe.
+function probeExclusiveLease(lockPath){return inspectUnderExclusiveLease(lockPath,()=>true);}
 // Strict read-only snapshot of the installed proxy unit. Call under the
 // exclusive lease; a stopped unit alone does not prove UID/socket quiescence.
 function verifyProxyStopped(command=require('node:child_process').spawnSync){
