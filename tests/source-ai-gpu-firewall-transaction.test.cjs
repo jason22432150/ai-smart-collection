@@ -584,3 +584,38 @@ test('V2 lifecycle shares lock with V1 and does not bypass a busy controller',()
   assert.equal(f.calls.length,0);assert.equal(journal(f).status,'active');
  }finally{f.cleanup();}
 });
+
+test('V2 first-install candidate holds maintenance and transaction locks throughout commands and journal publication',()=>{
+ if(process.platform!=='linux'||process.getuid()===0)return;
+ const {applyV2UnderMaintenance}=require('./source-ai-gpu-firewall-v2-transaction.support.cjs');
+ const {probeExclusiveLease}=require('./source-ai-gpu-maintenance-coordinator.support.cjs');
+ const {prepareMaintenanceLock}=require('../infra/gpu/source-ai-firewall-transaction.cjs').__testSupport;
+ const f=candidateFixture();
+ try{
+  const uid=process.getuid(),gid=process.getgid();
+  const passwd='source-ai-gpu:x:'+uid+':'+gid+'::/nonexistent:/usr/sbin/nologin',group='source-ai-gpu:x:'+gid+':';
+  const file=prepareMaintenanceLock({platform:'linux',uid,rootRequired:false,runDir:f.root,command(name,args){
+   if(name==='/usr/bin/getent')return {status:0,stdout:(args[0]==='passwd'?passwd:group)+'\n'};
+   if(name==='/usr/bin/id')return {status:0,stdout:String(gid)+'\n'};
+   return {status:126,stdout:''};
+  }});
+  const options={config:v2,approvedPolicySha256:sha(renderV2(v2)),confirmation:CONFIRM_V2,stateDir:f.stateDir};
+  const inspection={
+   systemdCommand:(_name,args)=>{const unit=args.at(-1);return {status:0,stderr:'',stdout:'Id='+unit+'\nLoadState=loaded\nActiveState=inactive\nSubState=dead\nMainPID=0\nControlPID=0\nJob=\n'+(unit.includes('restore')?'Result=success\n':'')};},
+   uidProbe:{platform:'linux',command(name,args){if(name==='ps')return {status:0,stdout:'0 0 0 0 1\n'};return {status:0,stdout:args[0]==='passwd'?'source-ai-gpu:x:'+v2.proxyUid+':24002::/nonexistent:/usr/sbin/nologin\n':'source-ai-gpu:x:24002:\n'};}},
+   socketCommand:()=>({status:0,stdout:'',stderr:''})
+  };
+  const locked=()=>{assert.equal(probeExclusiveLease(file),'busy');assert.ok(fs.statSync(lockPath(f)).isDirectory());};
+  const command=f.deps.command;
+  f.deps.command=args=>{locked();if(args[0]==='--file')assert.equal(journal(f).status,'prepared');return command(args);};
+  f.deps.auditV2Fn=()=>{locked();return cleanV2();};
+  fs.mkdirSync(lockPath(f),{mode:0o700});
+  assert.throws(()=>applyV2UnderMaintenance(file,options,f.deps,inspection),/gpu_firewall_transaction_busy/);
+  assert.equal(f.calls.length,0);assert.equal(probeExclusiveLease(file),'verified');
+  fs.rmdirSync(lockPath(f));
+  const result=applyV2UnderMaintenance(file,options,f.deps,inspection);
+  assert.equal(result.status,'active');assert.equal(journal(f).status,'active');
+  assert.equal(f.table,expectedSnapshotV2(v2));
+  assert.equal(fs.existsSync(lockPath(f)),false);assert.equal(probeExclusiveLease(file),'verified');
+ }finally{f.cleanup();}
+});

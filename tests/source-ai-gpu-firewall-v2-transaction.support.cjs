@@ -220,4 +220,27 @@ function restoreV2Candidate(options,deps={}){return withV2Lifecycle(options,deps
 function rollbackV2Candidate(options,deps={}){return withV2Lifecycle(options,deps,'rollback');}
 function statusV2Candidate(options,deps={}){return withV2Lifecycle(options,deps,'status');}
 
-module.exports={applyV2Candidate,restoreV2Candidate,rollbackV2Candidate,statusV2Candidate,CONFIRM_V2,CONFIRM_ROLLBACK_V2,expectedSnapshotV2,validateJournal,normalizeSnapshot,sha};
+// First-install integration in a non-root, private CI fixture only.
+// The existing V2 entry acquires its own transaction lock exactly once.
+// No unlocked transaction API or caller-selected lock bypass is exported.
+function applyV2UnderMaintenance(lockPath,options,deps,inspection){
+ const {withVerifiedMaintenance}=require('./source-ai-gpu-maintenance-coordinator.support.cjs');
+ if(process.platform!=='linux'||process.getuid()===0||deps?.rootRequired!==false||
+    typeof lockPath!=='string'||!options?.config||
+    deps.uid!==process.getuid()||deps.tempRoot!==path.dirname(path.dirname(lockPath))||
+    options.stateDir!==path.join(deps.tempRoot,'state')||
+    deps.io!==undefined)throw fail('gpu_firewall_v2_activation_unavailable');
+ let result;
+ const outcome=withVerifiedMaintenance(lockPath,options.config,checkpoint=>{
+  // Revalidate the maintenance lease on each synchronous transaction command
+  // and audit, including the final preflight before mutation.
+  const guarded={...deps,
+   command(args){checkpoint();const r=deps.command(args);checkpoint();return r;},
+   auditV2Fn(config){checkpoint();const r=deps.auditV2Fn(config);checkpoint();return r;}
+  };
+  result=applyV2Candidate(options,guarded);
+  return result?.status==='active'&&result.version===2;
+ },inspection);
+ return outcome==='busy'?{status:'busy'}:result;
+}
+module.exports={applyV2UnderMaintenance,applyV2Candidate,restoreV2Candidate,rollbackV2Candidate,statusV2Candidate,CONFIRM_V2,CONFIRM_ROLLBACK_V2,expectedSnapshotV2,validateJournal,normalizeSnapshot,sha};
