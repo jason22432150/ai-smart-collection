@@ -154,13 +154,13 @@ test('systemd snapshot requires loaded inactive dead proxy with zero PIDs and no
  const good='Id=source-ai-gpu-proxy.service\nLoadState=loaded\nActiveState=inactive\nSubState=dead\nMainPID=0\nControlPID=0\nJob=\n';
  const command=(name,args,opts)=>{
   assert.equal(name,'/usr/bin/systemctl');assert.equal(args.at(-1),'source-ai-gpu-proxy.service');assert.equal(opts.timeout,3000);
-  return {status:0,stdout:good};
+  return {status:0,stdout:good,stderr:''};
  };
  assert.equal(verifyProxyStopped(command),true);
  for(const bad of [good.replace('MainPID=0','MainPID=42'),good.replace('ControlPID=0','ControlPID=42'),good.replace('ActiveState=inactive','ActiveState=activating'),good.replace('SubState=dead','SubState=stop-sigterm'),good.replace('LoadState=loaded','LoadState=not-found'),good.replace('Job=','Job=17'),good.replace('Job=\n',''),good+'MainPID=0\n',good.replace('Id=source-ai-gpu-proxy.service','Id=other.service')]){
-  assert.throws(()=>verifyProxyStopped(()=>({status:0,stdout:bad})),/maintenance_(systemd_unverified|proxy_not_stopped)/);
+  assert.throws(()=>verifyProxyStopped(()=>({status:0,stdout:bad,stderr:''})),/maintenance_(systemd_unverified|proxy_not_stopped)/);
  }
- for(const failure of [{status:1,stdout:good},{status:null,signal:'SIGTERM',stdout:good},{status:0,error:Error('timeout'),stdout:good}]){
+ for(const failure of [{status:1,stdout:good,stderr:''},{status:null,signal:'SIGTERM',stdout:good,stderr:''},{status:0,error:Error('timeout'),stdout:good,stderr:''},{status:0,stdout:good,stderr:'warning'},{status:0,stdout:good},{status:0,stdout:good,stderr:null},{status:0,stdout:undefined,stderr:''},{status:0,stdout:good.replace('Job=\n',''),stderr:''},null]){
   assert.throws(()=>verifyProxyStopped(()=>failure),/maintenance_systemd_unverified/);
  }
 });
@@ -239,6 +239,18 @@ test('combined quiescence inspects systemd UID and sockets under one real exclus
   calls.length=0;
   assert.throws(()=>inspectProxyQuiescence(file,config,{...options,socketCommand:()=>{locked();return {status:0,stdout:'LISTEN',stderr:''};}}),/maintenance_socket_busy/);
   assert.deepEqual(calls,['systemd','restore','ps']);assert.equal(probeExclusiveLease(file),'verified');
+  calls.length=0;
+  let attempts=0;
+  assert.throws(()=>coordinateMaintenance({stop:()=>{},attempt:()=>{
+   attempts++;
+   return inspectProxyQuiescence(file,config,{...options,systemdCommand:(name,args)=>{
+    const r=options.systemdCommand(name,args);
+    return {...r,stderr:'unexpected systemctl diagnostic'};
+   }});
+  },delay:()=>assert.fail('unexpected retry')}),/maintenance_systemd_unverified/);
+  assert.equal(attempts,1);
+  assert.deepEqual(calls,['systemd']);
+  assert.equal(probeExclusiveLease(file),'verified');
   calls.length=0;
   let restoreChecks=0;
   assert.throws(()=>inspectProxyQuiescence(file,config,{...options,systemdCommand:(name,args)=>{
