@@ -175,3 +175,34 @@ test('failed systemd inspection under a real exclusive lease releases it without
   assert.equal(attempts,1);assert.equal(probeExclusiveLease(file),'verified');
  }finally{fs.rmSync(f.root,{recursive:true,force:true});}
 });
+
+test('UID quiescence requires verified identity and all four process UID fields idle',()=>{
+ const {verifyProxyUidIdle}=require('./source-ai-gpu-maintenance-coordinator.support.cjs');
+ const config={version:2,proxyUid:'24001',address:'10.20.0.2',workerAddress:'10.20.0.3',iface:'eth0',tlsPort:'18443',upstreamPort:'18080'};
+ const passwd='source-ai-gpu:x:24001:24002::/nonexistent:/usr/sbin/nologin\n',group='source-ai-gpu:x:24002:\n';
+ const probe=(processes,identity=passwd)=>({platform:'linux',command(name,args){
+  if(name==='getent')return {status:0,stdout:args[0]==='passwd'?identity:group};
+  assert.equal(name,'ps');assert.deepEqual(args,['-eo','ruid=,euid=,suid=,fuid=,pid=']);
+  return {status:0,stdout:processes};
+ }});
+ assert.equal(verifyProxyUidIdle(config,probe('0 0 0 0 1\n')),true);
+ for(let i=0;i<4;i++){
+  const row=['0','0','0','0','42'];row[i]='24001';
+  assert.throws(()=>verifyProxyUidIdle(config,probe(row.join(' ')+'\n')),/maintenance_uid_busy/);
+ }
+ for(const invalid of ['', '0 0 0 1\n','0 0 unknown 0 1\n']){
+  assert.throws(()=>verifyProxyUidIdle(config,probe(invalid)),/maintenance_uid_unverified/);
+ }
+ assert.throws(()=>verifyProxyUidIdle(config,probe('0 0 0 0 1\n',passwd.replace('24001','24003'))),/maintenance_uid_identity_unverified/);
+ assert.throws(()=>verifyProxyUidIdle(config,{platform:'darwin',command:()=>assert.fail('unexpected command')}),/maintenance_uid_identity_unverified/);
+ if(process.platform==='linux'){
+  const f=fixture();try{
+   const file=prepareMaintenanceLock(f.deps);
+   const p=probe('0 24001 0 0 42\n');
+   const command=p.command;
+   p.command=(name,args)=>{assert.equal(require('./source-ai-gpu-maintenance-coordinator.support.cjs').probeExclusiveLease(file),'busy');return command(name,args);};
+   assert.throws(()=>require('./source-ai-gpu-maintenance-coordinator.support.cjs').inspectUnderExclusiveLease(file,()=>verifyProxyUidIdle(config,p)),/maintenance_uid_busy/);
+   assert.equal(require('./source-ai-gpu-maintenance-coordinator.support.cjs').probeExclusiveLease(file),'verified');
+  }finally{fs.rmSync(f.root,{recursive:true,force:true});}
+ }
+});

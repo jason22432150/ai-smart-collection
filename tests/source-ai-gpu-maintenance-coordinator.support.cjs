@@ -57,4 +57,15 @@ function verifyProxyStopped(command=require('node:child_process').spawnSync){
  if(keys.some(k=>seen.get(k)!==expected[k]))throw Error('maintenance_proxy_not_stopped');
  return true;
 }
-module.exports={coordinateMaintenance,probeExclusiveLease,inspectUnderExclusiveLease,verifyProxyStopped};
+// Reuse the existing read-only V2 identity and idle audits. A positive
+// result is only point-in-time evidence in the visible PID/NSS namespace.
+function verifyProxyUidIdle(config,probe){
+ const {auditV2Identity,auditV2Idle}=require('../infra/gpu/source-ai-firewall-audit.cjs');
+ const identity=auditV2Identity(config,probe);
+ if(identity.checks.proxy_identity!=='pass'||identity.findings.length)throw Error('maintenance_uid_identity_unverified');
+ const idle=auditV2Idle(config,probe);
+ if(idle.checks.proxy_uid_idle==='blocked')throw Error('maintenance_uid_busy');
+ if(idle.checks.proxy_uid_idle!=='pass'||idle.findings.length)throw Error('maintenance_uid_unverified');
+ return true;
+}
+module.exports={coordinateMaintenance,probeExclusiveLease,inspectUnderExclusiveLease,verifyProxyStopped,verifyProxyUidIdle};
