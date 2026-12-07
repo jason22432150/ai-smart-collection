@@ -70,3 +70,30 @@ test('a live shared proxy lease blocks exclusive maintenance until process exit'
   fs.rmSync(f.root,{recursive:true,force:true});
  }
 });
+
+/* CI-only coordination contract; no production entry point. */
+function coordinateMaintenance({stop,attempt,delay,maxAttempts=5}){
+ if(!Number.isSafeInteger(maxAttempts)||maxAttempts<1||maxAttempts>10)throw Error('maintenance_invalid_attempts');
+ stop();
+ for(let i=0;i<maxAttempts;i++){
+  const result=attempt();
+  if(result==='verified')return;
+  if(result!=='busy')throw Error('maintenance_unverified');
+  if(i+1<maxAttempts)delay();
+ }
+ throw Error('maintenance_busy');
+}
+test('coordination retries only contention and stops before acquiring',()=>{
+ const calls=[];let count=0;
+ coordinateMaintenance({stop:()=>calls.push('stop'),attempt:()=>{calls.push('attempt');return ++count===3?'verified':'busy';},delay:()=>calls.push('delay')});
+ assert.deepEqual(calls,['stop','attempt','delay','attempt','delay','attempt']);
+});
+test('coordination fails closed on exhausted contention or inspection error',()=>{
+ let attempts=0,delays=0;
+ assert.throws(()=>coordinateMaintenance({stop:()=>{},attempt:()=>{attempts++;return 'busy';},delay:()=>delays++,maxAttempts:3}),/maintenance_busy/);
+ assert.equal(attempts,3);assert.equal(delays,2);
+ attempts=0;
+ assert.throws(()=>coordinateMaintenance({stop:()=>{},attempt:()=>{attempts++;return 'unverified';},delay:()=>assert.fail('unexpected retry')}),/maintenance_unverified/);
+ assert.equal(attempts,1);
+ assert.throws(()=>coordinateMaintenance({stop:()=>{throw Error('stop_failed');},attempt:()=>assert.fail('unexpected attempt'),delay:()=>{}}),/stop_failed/);
+});
