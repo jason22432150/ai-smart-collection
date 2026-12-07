@@ -377,3 +377,156 @@ This R03 proposal selects neither an implemented journal-selector format
 nor an implemented health supervisor. Both need operator design approval
 and real acceptance. No production source, installer, service or target
 host changes are made. iOS remains paused.
+
+
+## R04 — Proposed version selection and bounded health-probe design
+
+R03 passed CI #486 (eight existing jobs) on
+`67bfabb0ad84c35629ccbe3d22de41a24769de13`. No migration tests or
+production implementation are implied by this regression result.
+
+### Prefer a single durable selection record
+
+Propose one root-owned enrolled state record as the sole authority for
+both the maintenance phase and selected generation. Do not introduce a
+second independently writable current-version pointer or select the
+newest file by timestamps. The fixed legacy path
+`/var/lib/source-ai-gpu-firewall/transaction.json` remains unchanged;
+its contents alone cannot authorize an enrolled service. A target
+generation is staged separately, with a version-aware lifecycle contract
+that distinguishes migration from first install. Existing V1/V2 readers
+and journal formats are not modified by this proposal.
+
+A proposed record binds enrollment/schema version, generation, phase,
+selected policy version, exact journal byte digest and policy digest,
+expected table digest, installed compatible controller/service bundle
+identity, migration ID and reviewed evidence references. Use a fixed
+generation-derived filename grammar, no arbitrary path from JSON, no
+symlink or fallback to a previous generation. The referenced generation
+must be complete and durable before publishing its selection by atomic
+replace and parent-directory fsync. A selected generation must remain
+immutable; future journal updates need an explicitly designed new
+generation publication protocol. Do not treat this single-file commit
+point as atomic with kernel nft or process state. Reject missing,
+unknown, inconsistent or corrupt data and incomplete durable writes.
+
+The root-owned record and journal must not become writable by the
+unprivileged proxy. A proposed narrow trusted admission gate can pass
+a minimal generation-bound readiness result to the proxy; no raw
+root-only files, unrestricted privileged command execution or reusable
+authorization token is needed. Precisely how admission acquires and
+transfers a full-lifetime lock descriptor remains a prototype requirement.
+Neither an environment variable nor a stale readiness file is authority.
+
+Before enrollment, establish an independently verified installation
+compatibility gate. The current V1 executable supports explicit state
+directories and the current restore unit uses ConditionPathExists and
+RemainAfterExit=yes; old binaries and already-active oneshots could
+bypass a new selection rule. Enrollment, update, downgrade, removal
+and legacy CLI invocation need coordinated refusal/transition design.
+Do not delete the V1 journal or rely on a missing file to disable a
+legacy service. Until those entry paths are proved, do not enroll or
+activate a target host.
+
+### Prefer a disposable probe over live process promotion
+
+To avoid transferring a running privileged authorization between
+maintenance and ordinary service modes, propose a bounded separate
+probe that is stopped and fully quiesced before publishing NORMAL.
+Do not promote the probe process into the ordinary proxy service.
+
+The current proxy runs as source-ai-gpu, has no ambient capabilities,
+uses Type=simple, and restarts on failure. The restore service is a
+root CAP_NET_ADMIN oneshot with RemainAfterExit=yes. Its active state
+does not prove current journal generation or live table readiness.
+The proposed enrolled normal startup must revalidate the selected
+generation and fresh restore evidence before binding, including when
+a previously active restore unit would otherwise be reused. Reject
+legacy condition-skipped restore in enrolled mode.
+
+For a prototype only, evaluate a coordinator service with a fixed,
+non-enabled, generation-bound probe service using BindsTo= and After=
+on the coordinator, Restart=no, bounded RuntimeMaxSec/TimeoutStopSec,
+and KillMode=control-group. The probe must run under the same
+unprivileged identity and equivalent network/security restrictions as
+the normal proxy; no automatic start, arbitrary root commands or
+production bypass flag. Its activation must be confined to the
+authorized migration and the supervisor's actual live ownership;
+dependency directives are lifecycle tools, not instantaneous locks
+or authentication. See systemd.unit(5), systemd.service(5) and
+systemd.kill(5); validate behavior on the actual Ubuntu 24.04 runner.
+
+Proposed sequence:
+
+1. Under durable HOLD, verify the exact target selection, kernel
+   snapshot and identity. Publish HANDOFF_PENDING durably and record
+   the approved probe identity, generation and bounded attempt.
+2. To permit a shared-admission probe, release the transaction and
+   exclusive admission locks in reverse order while retaining the
+   maintenance coordinator lock. Ordinary startup still refuses
+   HANDOFF_PENDING. All cooperating mutation paths must also refuse
+   this phase, including recovery until the probe is stopped. The
+   probe acquires and retains its own shared admission before binding
+   and independently checks the selected generation and supervisor
+   ownership. The actual authorization channel is an open design gate.
+3. Exercise authenticated mTLS and a bounded llama.cpp request from
+   the approved worker route. Check actual response semantics, not
+   only open TCP. Record a generation-bound result without credentials,
+   tokens, user prompt contents or response contents. Do not permit
+   the probe to publish NORMAL.
+4. Stop the probe, confirm its cgroup and all descendants are gone,
+   its socket is closed and no matching UID processes survive.
+   Reacquire exclusive admission and transaction locks in order,
+   re-read the generation, verify the same live policy and identity,
+   and verify that no start or mutation can intervene. Any failed
+   check leaves HANDOFF_PENDING/HOLD; investigate, never auto-retry.
+5. Only the coordinator may durably publish NORMAL with acceptance
+   evidence for the selected generation, after all migration checks
+   and probe teardown. Release locks in reverse order. Start the
+   ordinary service through its independently guarded admission.
+   Report service availability separately from migration commit:
+   a crash after durable NORMAL may leave service stopped, but must
+   not falsely report availability. A later normal start must repeat
+   generation/readiness validation. If post-commit service health
+   fails, enter HOLD through the coordinated protocol and report
+   failure; no automatic rollback or ruleset mutation.
+
+If the coordinator dies before NORMAL, the durable phase blocks all
+ordinary starts. systemd dependency teardown may take time; do not
+claim zero-duration listener shutdown. A surviving probe retains
+shared admission, preventing exclusive mutation; if that cannot be
+proved, deployment remains blocked. Recovery must verify teardown
+and acquire exclusive admission, not infer safety from the coordinator
+PID or unit result alone. A reboot invalidates runtime probe ownership.
+Do not reuse old health evidence to authorize an unresolved attempt.
+
+### Proposed acceptance slices (not yet implemented)
+
+| Slice | Evidence required |
+| --- | --- |
+| A — selection | Pure bounded parser, exact generation/digest checks, rejected old/foreign paths and partial publication; preserved legacy bytes |
+| B — durable publication | Temp/file/parent fsync and rename failure injection; old or new complete selection only, uncertain result blocks mutation |
+| C — admission | Real shared/exclusive contention, full descriptor lifetime, stop/start races and old controller/oneshot bypass checks |
+| D — probe lifecycle | Actual disposable systemd services, supervisor SIGKILL, expiry, stop timeout, failed mTLS/HTTP, cgroup/socket cleanup; no NORMAL on unresolved attempts |
+| E — migration | Real isolated nft replacement, V1/V2 historical journal regression, crash matrix and foreign rules unchanged |
+| F — integrated acceptance | Complete end-to-end generation handoff, ordinary restart and reboot-equivalent recovery; all required CI jobs on exact commit |
+
+Acceptance slices A and B may be prototyped in test-only code after
+approval, without wiring any production CLI. C through F depend on
+previous slices and reviewed implementation decisions. Real power-loss
+durability and actual target-host audit are separate from CI. A failed
+or skipped mandatory test cannot be accepted as success.
+
+### R04 decision gate
+
+The recommended candidate is a single durable selection/phase record
+plus a disposable, supervised health probe (no live promotion).
+This reduces independent publication points and avoids transferring a
+running probe's authorization. It adds a required trusted admission
+channel, enrollment compatibility checks, and generation-aware
+journal lifecycle. Exact schemas and service integration are not
+approved or implemented. Obtain explicit architecture approval before
+implementation, then separate target-host activation approval. Stop
+expanding speculative design beyond this decision gate unless review
+finds a concrete defect. The existing V1-only deployment hold, PR merge
+hold and iOS pause remain unchanged.
