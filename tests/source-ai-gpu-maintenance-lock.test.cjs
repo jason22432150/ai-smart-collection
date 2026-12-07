@@ -71,18 +71,7 @@ test('a live shared proxy lease blocks exclusive maintenance until process exit'
  }
 });
 
-/* CI-only coordination contract; no production entry point. */
-function coordinateMaintenance({stop,attempt,delay,maxAttempts=5}){
- if(!Number.isSafeInteger(maxAttempts)||maxAttempts<1||maxAttempts>10)throw Error('maintenance_invalid_attempts');
- stop();
- for(let i=0;i<maxAttempts;i++){
-  const result=attempt();
-  if(result==='verified')return;
-  if(result!=='busy')throw Error('maintenance_unverified');
-  if(i+1<maxAttempts)delay();
- }
- throw Error('maintenance_busy');
-}
+const {coordinateMaintenance}=require('./source-ai-gpu-maintenance-coordinator.support.cjs');
 test('coordination retries only contention and stops before acquiring',()=>{
  const calls=[];let count=0;
  coordinateMaintenance({stop:()=>calls.push('stop'),attempt:()=>{calls.push('attempt');return ++count===3?'verified':'busy';},delay:()=>calls.push('delay')});
@@ -96,4 +85,16 @@ test('coordination fails closed on exhausted contention or inspection error',()=
  assert.throws(()=>coordinateMaintenance({stop:()=>{},attempt:()=>{attempts++;return 'unverified';},delay:()=>assert.fail('unexpected retry')}),/maintenance_unverified/);
  assert.equal(attempts,1);
  assert.throws(()=>coordinateMaintenance({stop:()=>{throw Error('stop_failed');},attempt:()=>assert.fail('unexpected attempt'),delay:()=>{}}),/stop_failed/);
+});
+
+test('invalid retry budget or adapter never stops the service',()=>{
+ for(const maxAttempts of [0,11,1.5,NaN,Infinity]){
+  assert.throws(()=>coordinateMaintenance({stop:()=>assert.fail('unexpected stop'),attempt:()=>{},delay:()=>{},maxAttempts}),/maintenance_invalid_attempts/);
+ }
+ assert.throws(()=>coordinateMaintenance({stop:()=>assert.fail('unexpected stop'),attempt:null,delay:()=>{}}),/maintenance_invalid_adapter/);
+});
+test('unexpected adapter exceptions are not retried',()=>{
+ const error=Error('inspection_failed');let count=0;
+ assert.throws(()=>coordinateMaintenance({stop:()=>{},attempt:()=>{count++;throw error;},delay:()=>assert.fail('unexpected delay')}),e=>e===error);
+ assert.equal(count,1);
 });
