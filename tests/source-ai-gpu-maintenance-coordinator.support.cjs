@@ -80,14 +80,33 @@ function verifyProxySocketIdle(config,command=require('node:child_process').spaw
  if(r.stdout.trim())throw Error('maintenance_socket_busy');
  return true;
 }
+// CI-only: require the restore unit to be stopped cleanly, not merely unlocked.
+// A successful active/exited oneshot must be stopped explicitly before maintenance.
+function verifyRestoreStopped(command=require('node:child_process').spawnSync){
+ const expected={Id:'source-ai-gpu-firewall-restore.service',LoadState:'loaded',ActiveState:'inactive',SubState:'dead',Result:'success',MainPID:'0',ControlPID:'0',Job:''};
+ const keys=Object.keys(expected);
+ const r=command('/usr/bin/systemctl',['show','--no-pager',...keys.map(k=>'--property='+k),expected.Id],{encoding:'utf8',timeout:3000,maxBuffer:65536});
+ if(!r||r.error||r.signal||r.status!==0||typeof r.stdout!=='string'||typeof r.stderr!=='string'||r.stderr.trim())throw Error('maintenance_restore_unverified');
+ const seen=new Map();
+ for(const line of r.stdout.trimEnd().split('\n')){
+  const i=line.indexOf('='),key=line.slice(0,i);
+  if(i<1||!keys.includes(key)||seen.has(key))throw Error('maintenance_restore_unverified');
+  seen.set(key,line.slice(i+1));
+ }
+ if(keys.some(k=>!seen.has(k)))throw Error('maintenance_restore_unverified');
+ if(keys.some(k=>seen.get(k)!==expected[k]))throw Error('maintenance_restore_not_stopped');
+ return true;
+}
 function inspectProxyQuiescence(lockPath,config,{systemdCommand,uidProbe,socketCommand}={}){
  require('../infra/gpu/source-ai-firewall-policy.cjs').renderV2(config);
  return inspectUnderExclusiveLease(lockPath,()=>{
   verifyProxyStopped(systemdCommand);
+  verifyRestoreStopped(systemdCommand);
   verifyProxyUidIdle(config,uidProbe);
   verifyProxySocketIdle(config,socketCommand);
   // Recheck unit state after the other point-in-time inspections.
-  return verifyProxyStopped(systemdCommand);
+  verifyProxyStopped(systemdCommand);
+  return verifyRestoreStopped(systemdCommand);
  });
 }
-module.exports={coordinateMaintenance,probeExclusiveLease,inspectUnderExclusiveLease,verifyProxyStopped,verifyProxyUidIdle,verifyProxySocketIdle,inspectProxyQuiescence};
+module.exports={coordinateMaintenance,probeExclusiveLease,inspectUnderExclusiveLease,verifyProxyStopped,verifyProxyUidIdle,verifyProxySocketIdle,verifyRestoreStopped,inspectProxyQuiescence};

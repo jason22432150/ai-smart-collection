@@ -229,16 +229,25 @@ test('combined quiescence inspects systemd UID and sockets under one real exclus
   const file=prepareMaintenanceLock(f.deps),calls=[];
   const locked=()=>assert.equal(probeExclusiveLease(file),'busy');
   const options={
-   systemdCommand:()=>{locked();calls.push('systemd');return {status:0,stdout:'Id=source-ai-gpu-proxy.service\nLoadState=loaded\nActiveState=inactive\nSubState=dead\nMainPID=0\nControlPID=0\nJob=\n'};},
+   systemdCommand:(_name,args)=>{locked();const unit=args.at(-1),restore=unit==='source-ai-gpu-firewall-restore.service';calls.push(restore?'restore':'systemd');return {status:0,stderr:'',stdout:'Id='+unit+'\nLoadState=loaded\nActiveState=inactive\nSubState=dead\nMainPID=0\nControlPID=0\nJob=\n'+(restore?'Result=success\n':'')};},
    uidProbe:{platform:'linux',command(name,args){locked();if(name==='ps'){calls.push('ps');return {status:0,stdout:'0 0 0 0 1\n'};}return {status:0,stdout:args[0]==='passwd'?'source-ai-gpu:x:24001:24002::/nonexistent:/usr/sbin/nologin\n':'source-ai-gpu:x:24002:\n'};}},
    socketCommand:()=>{locked();calls.push('socket');return {status:0,stdout:'',stderr:''};}
   };
   assert.equal(inspectProxyQuiescence(file,config,options),'verified');
-  assert.deepEqual(calls,['systemd','ps','socket','systemd']);
+  assert.deepEqual(calls,['systemd','restore','ps','socket','systemd','restore']);
   assert.equal(probeExclusiveLease(file),'verified');
   calls.length=0;
   assert.throws(()=>inspectProxyQuiescence(file,config,{...options,socketCommand:()=>{locked();return {status:0,stdout:'LISTEN',stderr:''};}}),/maintenance_socket_busy/);
-  assert.deepEqual(calls,['systemd','ps']);assert.equal(probeExclusiveLease(file),'verified');
+  assert.deepEqual(calls,['systemd','restore','ps']);assert.equal(probeExclusiveLease(file),'verified');
+  calls.length=0;
+  let restoreChecks=0;
+  assert.throws(()=>inspectProxyQuiescence(file,config,{...options,systemdCommand:(name,args)=>{
+   const r=options.systemdCommand(name,args);
+   if(args.at(-1)==='source-ai-gpu-firewall-restore.service'&&++restoreChecks===2)return {...r,stdout:r.stdout.replace('Result=success','Result=exit-code')};
+   return r;
+  }}),/maintenance_restore_not_stopped/);
+  assert.deepEqual(calls,['systemd','restore','ps','socket','systemd','restore']);
+  assert.equal(probeExclusiveLease(file),'verified');
  }finally{fs.rmSync(f.root,{recursive:true,force:true});}
 });
 
@@ -284,4 +293,19 @@ test('real Linux TCP listeners and established connections block exclusive inspe
    }
   }
  }finally{fs.rmSync(f.root,{recursive:true,force:true});}
+});
+
+test('restore snapshot refuses active exited, failed, pending and ambiguous states',()=>{
+ const {verifyRestoreStopped}=require('./source-ai-gpu-maintenance-coordinator.support.cjs');
+ const good='Id=source-ai-gpu-firewall-restore.service\nLoadState=loaded\nActiveState=inactive\nSubState=dead\nResult=success\nMainPID=0\nControlPID=0\nJob=\n';
+ const clean={status:0,stderr:'',stdout:good};
+ assert.equal(verifyRestoreStopped((name,args,opts)=>{
+  assert.equal(name,'/usr/bin/systemctl');assert.equal(args.at(-1),'source-ai-gpu-firewall-restore.service');assert.equal(opts.timeout,3000);return clean;
+ }),true);
+ for(const stdout of [good.replace('ActiveState=inactive','ActiveState=active').replace('SubState=dead','SubState=exited'),good.replace('Result=success','Result=exit-code'),good.replace('ActiveState=inactive','ActiveState=failed'),good.replace('ActiveState=inactive','ActiveState=activating'),good.replace('MainPID=0','MainPID=42'),good.replace('ControlPID=0','ControlPID=42'),good.replace('Job=','Job=17'),good.replace('LoadState=loaded','LoadState=not-found')]){
+  assert.throws(()=>verifyRestoreStopped(()=>({...clean,stdout})),/maintenance_restore_not_stopped/);
+ }
+ for(const r of [{...clean,stdout:good.replace('Result=success\n','')},{...clean,stdout:good+'Result=success\n'},{...clean,stderr:'warning'},{...clean,status:1},{...clean,error:Error('timeout')}]){
+  assert.throws(()=>verifyRestoreStopped(()=>r),/maintenance_restore_unverified/);
+ }
 });
