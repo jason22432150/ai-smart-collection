@@ -392,3 +392,43 @@ test('transaction-shaped maintenance callback stays inside same exclusive lease 
   assert.equal(probeExclusiveLease(file),'verified');
  }finally{fs.rmSync(f.root,{recursive:true,force:true});}
 });
+
+test('candidate takes maintenance then transaction lock and releases in reverse order',()=>{
+ if(process.platform!=='linux')return;
+ const {withCandidateTransactionLocks,probeExclusiveLease}=require('./source-ai-gpu-maintenance-coordinator.support.cjs');
+ const {withTransactionLock}=require('../infra/gpu/source-ai-firewall-transaction.cjs').__testSupport;
+ const f=fixture();
+ const config={version:2,proxyUid:'24001',address:'10.20.0.2',workerAddress:'10.20.0.3',iface:'eth0',tlsPort:'18443',upstreamPort:'18080'};
+ try{
+  const file=prepareMaintenanceLock(f.deps),tx=path.join(f.root,'source-ai-gpu-firewall.lock');
+  const deps={platform:'linux',uid:f.uid,rootRequired:false,tempRoot:f.root};
+  const options={
+   systemdCommand:(_name,args)=>{assert.equal(probeExclusiveLease(file),'busy');const unit=args.at(-1);return {status:0,stderr:'',stdout:'Id='+unit+'\nLoadState=loaded\nActiveState=inactive\nSubState=dead\nMainPID=0\nControlPID=0\nJob=\n'+(unit.includes('restore')?'Result=success\n':'')};},
+   uidProbe:{platform:'linux',command(name,args){if(name==='ps')return {status:0,stdout:'0 0 0 0 1\n'};return {status:0,stdout:args[0]==='passwd'?'source-ai-gpu:x:24001:24002::/nonexistent:/usr/sbin/nologin\n':'source-ai-gpu:x:24002:\n'};}},
+   socketCommand:()=>({status:0,stdout:'',stderr:''})
+  };
+  const both=()=>{
+   assert.equal(probeExclusiveLease(file),'busy');
+   assert.ok(fs.statSync(tx).isDirectory());
+   assert.throws(()=>withTransactionLock(deps,()=>assert.fail('nested transaction')),/gpu_firewall_transaction_busy/);
+   return true;
+  };
+  assert.equal(withCandidateTransactionLocks(file,config,both,options),'verified');
+  assert.equal(fs.existsSync(tx),false);assert.equal(probeExclusiveLease(file),'verified');
+  assert.throws(()=>withCandidateTransactionLocks(file,config,()=>{both();throw Error('candidate_failed');},options),/candidate_failed/);
+  assert.equal(fs.existsSync(tx),false);assert.equal(probeExclusiveLease(file),'verified');
+  withTransactionLock(deps,()=>{
+   assert.throws(()=>withCandidateTransactionLocks(file,config,()=>assert.fail('transaction busy'),options),/gpu_firewall_transaction_busy/);
+   assert.equal(probeExclusiveLease(file),'verified');
+   assert.ok(fs.existsSync(tx));
+  });
+  assert.equal(fs.existsSync(tx),false);
+  const fd=fs.openSync(file,'r');
+  try{
+   assert.equal(spawnSync('/usr/bin/flock',['--shared','--nonblock','3'],{stdio:['ignore','pipe','pipe',fd],timeout:3000}).status,0);
+   assert.equal(withCandidateTransactionLocks(file,config,()=>assert.fail('maintenance busy'),options),'busy');
+   assert.equal(fs.existsSync(tx),false);
+  }finally{fs.closeSync(fd);}
+  assert.equal(probeExclusiveLease(file),'verified');
+ }finally{fs.rmSync(f.root,{recursive:true,force:true});}
+});

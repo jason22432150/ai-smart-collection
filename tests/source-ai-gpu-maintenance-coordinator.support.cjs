@@ -162,4 +162,20 @@ function withVerifiedMaintenance(lockPath,config,operation,{systemdCommand,uidPr
 function inspectProxyQuiescence(lockPath,config,options){
  return withVerifiedMaintenance(lockPath,config,()=>true,options);
 }
-module.exports={coordinateMaintenance,probeExclusiveLease,inspectUnderExclusiveLease,verifyProxyStopped,verifyProxyUidIdle,verifyProxySocketIdle,verifyRestoreStopped,inspectProxyQuiescence,withVerifiedMaintenance};
+// CI-only double-lock fixture: never select the installed transaction directory.
+// The existing transaction lock is acquired exactly once inside maintenance.
+function withCandidateTransactionLocks(lockPath,config,operation,options){
+ const path=require('node:path');
+ if(process.env.SOURCE_AI_GPU_TEST_SUPPORT!=='1'||process.getuid()===0||
+    typeof lockPath!=='string'||typeof operation!=='function'||
+    lockPath==='/run/source-ai-gpu/maintenance.lock')throw Error('maintenance_invalid_adapter');
+ const {withTransactionLock}=require('../infra/gpu/source-ai-firewall-transaction.cjs').__testSupport;
+ const tempRoot=path.dirname(path.dirname(lockPath));
+ return withVerifiedMaintenance(lockPath,config,()=>withTransactionLock({
+  platform:process.platform,uid:process.getuid(),rootRequired:false,tempRoot
+ },()=>{
+  if(operation()!==true)throw Error('maintenance_operation_unverified');
+  return true;
+ }),options);
+}
+module.exports={coordinateMaintenance,probeExclusiveLease,inspectUnderExclusiveLease,verifyProxyStopped,verifyProxyUidIdle,verifyProxySocketIdle,verifyRestoreStopped,inspectProxyQuiescence,withVerifiedMaintenance,withCandidateTransactionLocks};
