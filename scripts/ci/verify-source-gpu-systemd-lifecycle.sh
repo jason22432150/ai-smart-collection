@@ -466,6 +466,34 @@ test "$(systemctl show --property=ActiveState --value source-ai-gpu-proxy.servic
 systemctl stop source-ai-gpu-firewall-restore.service
 assert_restore_terminal inactive dead success
 
+# R21: run the actual CI-only coordinator in the proxy network namespace.
+# A conservative TIME-WAIT result may persist after live mTLS; retry only
+# that socket condition, never a failed service or an ambiguous inspection.
+run_quiescence() {
+  ip netns exec "$fw_ns" /usr/bin/node - "$root" "$maintenance_lock" "$service_uid" "$fw_host" "$1" <<'NODE'
+const assert=require('node:assert/strict');
+const [root,lock,uid,iface,expected]=process.argv.slice(2);
+const {inspectProxyQuiescence,probeExclusiveLease}=require(root+'/tests/source-ai-gpu-maintenance-coordinator.support.cjs');
+const config={version:2,proxyUid:uid,address:'192.168.252.1',workerAddress:'192.168.252.2',iface,tlsPort:'18443',upstreamPort:'18080'};
+if(expected==='verified'){
+ assert.equal(inspectProxyQuiescence(lock,config),'verified');
+}else{
+ assert.throws(()=>inspectProxyQuiescence(lock,config),e=>e.message===expected);
+}
+assert.equal(probeExclusiveLease(lock),'verified');
+NODE
+}
+# The earlier live mTLS session can leave a TIME-WAIT socket for about a
+# minute. Wait for the actual kernel port filter to become empty, bounded.
+ready=0
+for i in $(seq 1 90); do
+  rows="$(ip netns exec "$fw_ns" /usr/bin/ss -H -n -t -a state all sport = :18443)"
+  if [ -z "$rows" ]; then ready=1; break; fi
+  sleep 1
+done
+test "$ready" -eq 1
+run_quiescence verified
+
 # A drifted dedicated table must make the restore dependency fail. The
 # proxy must not open its listener, and restore must leave the drift untouched.
 ip netns exec "$fw_ns" nft add rule inet source_ai_gpu gpu_input counter drop
@@ -478,6 +506,9 @@ test "$(systemctl show --property=ActiveState --value source-ai-gpu-firewall-res
 test "$(systemctl show --property=Result --value source-ai-gpu-firewall-restore.service)" = exit-code
 test "$(systemctl show --property=ExecMainStatus --value source-ai-gpu-firewall-restore.service)" = 2
 assert_restore_terminal failed failed exit-code
+# The coordinator must refuse the actual failed restore even with a free lock.
+test "$(systemctl show --property=ActiveState --value source-ai-gpu-proxy.service)" = inactive
+run_quiescence maintenance_restore_not_stopped
 # A released lock alone must not be mistaken for a successful restore.
 /usr/bin/flock --exclusive --nonblock --conflict-exit-code 75 "$maintenance_lock" /usr/bin/true
 if systemctl is-active --quiet source-ai-gpu-proxy.service; then echo "proxy_active_after_restore_failure" >&2; exit 1; fi
@@ -498,6 +529,7 @@ printf "SOURCE-04AC-005 disabled-by-default systemd firewall restore acceptance:
 printf "SOURCE-04AC-010 proxy firewall restore dependency lifecycle acceptance: PASS\n"
 printf "SOURCE-04AC-011-R01 maintenance lock lifecycle acceptance: PASS\n"
 printf "SOURCE-04AC-011-R18 restore oneshot terminal states: PASS\n"
+printf "SOURCE-04AC-011-R21 native coordinator inspection: PASS\n"
 
 printf "SOURCE-04AB-001 Ubuntu 24.04 systemd lifecycle and live mTLS acceptance: PASS\n"
 printf "systemd_pid1=verified\n"
