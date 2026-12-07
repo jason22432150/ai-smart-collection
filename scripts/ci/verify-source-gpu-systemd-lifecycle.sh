@@ -557,6 +557,58 @@ NODE
 assert_restore_terminal inactive dead success
 printf "SOURCE-04AC-011-R22 native maintenance contention and recovery: PASS\n"
 
+# R23: deterministic kernel flock contention, with both services stopped.
+# Hold an independent open file description and release it only on a chosen
+# retry boundary; no scheduler-dependent sleeps are needed.
+ip netns exec "$fw_ns" /usr/bin/node - "$root" "$maintenance_lock" "$service_uid" "$fw_host" <<'NODE'
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const {spawnSync}=require('node:child_process');
+const [root,lock,uid,iface]=process.argv.slice(2);
+const {coordinateMaintenance,probeExclusiveLease,inspectProxyQuiescence}=require(root+'/tests/source-ai-gpu-maintenance-coordinator.support.cjs');
+const config={version:2,proxyUid:uid,address:'192.168.252.1',workerAddress:'192.168.252.2',iface,tlsPort:'18443',upstreamPort:'18080'};
+function scenario(releaseAfter){
+ let fd=fs.openSync(lock,'r');
+ let attempts=0,delays=0,stops=0;
+ const outcomes=[];
+ try{
+  const held=spawnSync('/usr/bin/flock',['--exclusive','--nonblock','3'],{stdio:['ignore','pipe','pipe',fd],timeout:3000});
+  assert.equal(held.status,0,held.stderr?.toString());
+  const run=()=>coordinateMaintenance({
+   stop(){
+    stops++;
+    for(const unit of ['source-ai-gpu-proxy.service','source-ai-gpu-firewall-restore.service']){
+     const r=spawnSync('/usr/bin/systemctl',['stop',unit],{encoding:'utf8',timeout:45000});
+     assert.equal(r.status,0,r.stderr);
+    }
+   },
+   attempt(){attempts++;const outcome=inspectProxyQuiescence(lock,config);outcomes.push(outcome);return outcome;},
+   delay(){
+    delays++;
+    if(delays===releaseAfter){fs.closeSync(fd);fd=undefined;}
+   },
+   maxAttempts:3
+  });
+  if(releaseAfter===2){
+   run();
+   assert.deepEqual(outcomes,['busy','busy','verified']);
+  }else{
+   assert.throws(run,e=>e.message==='maintenance_busy');
+   assert.deepEqual(outcomes,['busy','busy','busy']);
+   assert.equal(probeExclusiveLease(lock),'busy');
+  }
+  assert.equal(stops,1);assert.equal(attempts,3);assert.equal(delays,2);
+ }finally{if(fd!==undefined)fs.closeSync(fd);}
+ assert.equal(probeExclusiveLease(lock),'verified');
+ assert.equal(inspectProxyQuiescence(lock,config),'verified');
+}
+scenario(2);
+scenario(null);
+NODE
+assert_restore_terminal inactive dead success
+printf "SOURCE-04AC-011-R23 bounded native maintenance retries: PASS\n"
+
+
 # A drifted dedicated table must make the restore dependency fail. The
 # proxy must not open its listener, and restore must leave the drift untouched.
 ip netns exec "$fw_ns" nft add rule inet source_ai_gpu gpu_input counter drop
