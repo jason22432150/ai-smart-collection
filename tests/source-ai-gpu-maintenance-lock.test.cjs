@@ -361,3 +361,34 @@ test('shared maintenance identity validator rejects ambiguous NSS records and su
   }
  }finally{fs.rmSync(f.root,{recursive:true,force:true});}
 });
+
+test('transaction-shaped maintenance callback stays inside same exclusive lease and fails closed',()=>{
+ if(process.platform!=='linux')return;
+ const {withVerifiedMaintenance,probeExclusiveLease}=require('./source-ai-gpu-maintenance-coordinator.support.cjs');
+ const f=fixture();
+ const config={version:2,proxyUid:'24001',address:'10.20.0.2',workerAddress:'10.20.0.3',iface:'eth0',tlsPort:'18443',upstreamPort:'18080'};
+ try{
+  const file=prepareMaintenanceLock(f.deps),calls=[];
+  const locked=()=>assert.equal(probeExclusiveLease(file),'busy');
+  const options={
+   systemdCommand:(_name,args)=>{locked();const unit=args.at(-1);calls.push(unit.includes('restore')?'restore':'proxy');return {status:0,stderr:'',stdout:'Id='+unit+'\nLoadState=loaded\nActiveState=inactive\nSubState=dead\nMainPID=0\nControlPID=0\nJob=\n'+(unit.includes('restore')?'Result=success\n':'')};},
+   uidProbe:{platform:'linux',command(name,args){locked();if(name==='ps'){calls.push('ps');return {status:0,stdout:'0 0 0 0 1\n'};}return {status:0,stdout:args[0]==='passwd'?'source-ai-gpu:x:24001:24002::/nonexistent:/usr/sbin/nologin\n':'source-ai-gpu:x:24002:\n'};}},
+   socketCommand:()=>{locked();calls.push('socket');return {status:0,stdout:'',stderr:''};}
+  };
+  const operation=()=>{locked();calls.push('operation');return true;};
+  assert.equal(withVerifiedMaintenance(file,config,operation,options),'verified');
+  assert.deepEqual(calls,['proxy','restore','ps','socket','proxy','restore','operation']);
+  assert.equal(probeExclusiveLease(file),'verified');
+  assert.throws(()=>withVerifiedMaintenance(file,config,()=>{locked();throw Error('operation_failed');},options),/operation_failed/);
+  assert.equal(probeExclusiveLease(file),'verified');
+  assert.throws(()=>withVerifiedMaintenance(file,config,()=>false,options),/maintenance_operation_unverified/);
+  assert.equal(probeExclusiveLease(file),'verified');
+  assert.throws(()=>withVerifiedMaintenance(file,config,()=>assert.fail('unsafe operation'),{...options,socketCommand:()=>({status:0,stdout:'LISTEN',stderr:''})}),/maintenance_socket_busy/);
+  const fd=fs.openSync(file,'r');
+  try{
+   assert.equal(spawnSync('/usr/bin/flock',['--shared','--nonblock','3'],{stdio:['ignore','pipe','pipe',fd],timeout:3000}).status,0);
+   assert.equal(withVerifiedMaintenance(file,config,()=>assert.fail('operation during contention'),options),'busy');
+  }finally{fs.closeSync(fd);}
+  assert.equal(probeExclusiveLease(file),'verified');
+ }finally{fs.rmSync(f.root,{recursive:true,force:true});}
+});

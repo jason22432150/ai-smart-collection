@@ -70,11 +70,14 @@ function inspectUnderExclusiveLease(lockPath,inspect){
   verify();
   if(r.status===75)return 'busy';
   if(r.status!==0)throw Error('maintenance_probe_failed');
-  if(inspect()!==true)throw Error('maintenance_unverified');
-  verify();
-  const latest=trustedIdentity();
-  if(latest.uid!==identity.uid||latest.gid!==identity.gid)throw Error('maintenance_probe_failed');
-  verify();
+  const checkpoint=()=>{
+   verify();
+   const latest=trustedIdentity();
+   if(latest.uid!==identity.uid||latest.gid!==identity.gid)throw Error('maintenance_probe_failed');
+   verify();
+  };
+  if(inspect(checkpoint)!==true)throw Error('maintenance_unverified');
+  checkpoint();
   return 'verified';
  }finally{if(fd!==undefined)fs.closeSync(fd);}
 }
@@ -137,16 +140,26 @@ function verifyRestoreStopped(command=require('node:child_process').spawnSync){
  if(keys.some(k=>seen.get(k)!==expected[k]))throw Error('maintenance_restore_not_stopped');
  return true;
 }
-function inspectProxyQuiescence(lockPath,config,{systemdCommand,uidProbe,socketCommand}={}){
+// CI-only synchronous transaction-shaped candidate. The operation is invoked
+// only after inspection and identity revalidation, inside the same lease.
+// No production transaction, journal or nft command is wired here.
+function withVerifiedMaintenance(lockPath,config,operation,{systemdCommand,uidProbe,socketCommand}={}){
+ if(typeof operation!=='function')throw Error('maintenance_invalid_adapter');
  require('../infra/gpu/source-ai-firewall-policy.cjs').renderV2(config);
- return inspectUnderExclusiveLease(lockPath,()=>{
+ return inspectUnderExclusiveLease(lockPath,(checkpoint)=>{
   verifyProxyStopped(systemdCommand);
   verifyRestoreStopped(systemdCommand);
   verifyProxyUidIdle(config,uidProbe);
   verifyProxySocketIdle(config,socketCommand);
-  // Recheck unit state after the other point-in-time inspections.
   verifyProxyStopped(systemdCommand);
-  return verifyRestoreStopped(systemdCommand);
+  verifyRestoreStopped(systemdCommand);
+  checkpoint();
+  if(operation()!==true)throw Error('maintenance_operation_unverified');
+  checkpoint();
+  return true;
  });
 }
-module.exports={coordinateMaintenance,probeExclusiveLease,inspectUnderExclusiveLease,verifyProxyStopped,verifyProxyUidIdle,verifyProxySocketIdle,verifyRestoreStopped,inspectProxyQuiescence};
+function inspectProxyQuiescence(lockPath,config,options){
+ return withVerifiedMaintenance(lockPath,config,()=>true,options);
+}
+module.exports={coordinateMaintenance,probeExclusiveLease,inspectUnderExclusiveLease,verifyProxyStopped,verifyProxyUidIdle,verifyProxySocketIdle,verifyRestoreStopped,inspectProxyQuiescence,withVerifiedMaintenance};
