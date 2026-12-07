@@ -17,6 +17,19 @@ fw_peer=sourceaifw1
 fw_listener_pid=''
 fw_state_created=0
 fw_override_dir=/run/systemd/system/source-ai-gpu-firewall-restore.service.d
+# R18: assert the actual restore unit terminal snapshot, not only lock availability.
+assert_restore_terminal() {
+  local expected_active="$1" expected_sub="$2" expected_result="$3"
+  local unit=source-ai-gpu-firewall-restore.service snapshot
+  snapshot="$(systemctl show --no-pager --property=ActiveState,SubState,Result,MainPID,ControlPID,Job "$unit")"
+  for expected in "ActiveState=$expected_active" "SubState=$expected_sub" "Result=$expected_result" "MainPID=0" "ControlPID=0" "Job="; do
+    if ! grep -Fxq "$expected" <<< "$snapshot"; then
+      printf 'Unexpected restore terminal state: expected %s\n%s\n' "$expected" "$snapshot" >&2
+      return 1
+    fi
+  done
+}
+
 proxy_override_dir=/run/systemd/system/source-ai-gpu-proxy.service.d
 test "$("$nodebin" -p 'process.versions.node.split(".")[0]')" = 22
 # Fail before modifying anything if fixed resources already exist.
@@ -198,6 +211,7 @@ printf "Disabled installation verified\n"
 printf "Starting systemd-managed proxy\n"
 systemctl start source-ai-gpu-proxy.service
 test "$(systemctl show --property=ConditionResult --value source-ai-gpu-firewall-restore.service)" = no
+assert_restore_terminal inactive dead success
 test "$(systemctl show --property=ActiveState --value source-ai-gpu-firewall-restore.service)" = inactive
 ready=0
 for i in $(seq 1 30); do
@@ -419,6 +433,7 @@ if [ "$ready" -ne 1 ]; then
   exit 1
 fi
 test "$(systemctl show --property=Result --value source-ai-gpu-firewall-restore.service)" = success
+assert_restore_terminal active exited success
 systemctl is-active --quiet source-ai-gpu-firewall-restore.service
 test "$(systemctl is-enabled source-ai-gpu-firewall-restore.service 2>/dev/null || true)" = disabled
 restore_enter="$(systemctl show --property=ActiveEnterTimestampMonotonic --value source-ai-gpu-firewall-restore.service)"
@@ -450,7 +465,8 @@ test "$(systemctl show --property=ActiveState --value source-ai-gpu-proxy.servic
 /usr/bin/flock --exclusive --nonblock --conflict-exit-code 75 "$maintenance_lock" /usr/bin/true
 systemctl stop source-ai-gpu-firewall-restore.service
 
-# A drifted dedicated table must make the restore dependency fail. The
+# A drifted dedicated table must make the restore dependency fail.
+ The
 # proxy must not open its listener, and restore must leave the drift untouched.
 ip netns exec "$fw_ns" nft add rule inet source_ai_gpu gpu_input counter drop
 ip netns exec "$fw_ns" nft --stateless list table inet source_ai_gpu > /run/source-ai-firewall-drift-before
@@ -461,6 +477,9 @@ fi
 test "$(systemctl show --property=ActiveState --value source-ai-gpu-firewall-restore.service)" = failed
 test "$(systemctl show --property=Result --value source-ai-gpu-firewall-restore.service)" = exit-code
 test "$(systemctl show --property=ExecMainStatus --value source-ai-gpu-firewall-restore.service)" = 2
+assert_restore_terminal failed failed exit-code
+# A released lock alone must not be mistaken for a successful restore.
+/usr/bin/flock --exclusive --nonblock --conflict-exit-code 75 "$maintenance_lock" /usr/bin/true
 if systemctl is-active --quiet source-ai-gpu-proxy.service; then echo "proxy_active_after_restore_failure" >&2; exit 1; fi
 if ip netns exec "$fw_ns" ss -H -ltn | grep -Fq "$fw_bind_address:18443"; then echo "proxy_listener_open_after_restore_failure" >&2; exit 1; fi
 ip netns exec "$fw_ns" nft --stateless list table inet source_ai_gpu > /run/source-ai-firewall-drift-after
@@ -471,12 +490,14 @@ printf "Drifted firewall restore refused; proxy remained stopped and nftables un
 
 systemctl stop source-ai-gpu-proxy.service source-ai-gpu-firewall-restore.service >/dev/null 2>&1 || true
 systemctl reset-failed source-ai-gpu-proxy.service source-ai-gpu-firewall-restore.service >/dev/null 2>&1 || true
+assert_restore_terminal inactive dead success
 rm -rf -- "$fw_override_dir" "$proxy_override_dir"
 rm -f /run/source-ai-firewall-proxy.env /run/source-ai-firewall-drift-before /run/source-ai-firewall-drift-after
 systemctl daemon-reload
 printf "SOURCE-04AC-005 disabled-by-default systemd firewall restore acceptance: PASS\n"
 printf "SOURCE-04AC-010 proxy firewall restore dependency lifecycle acceptance: PASS\n"
 printf "SOURCE-04AC-011-R01 maintenance lock lifecycle acceptance: PASS\n"
+printf "SOURCE-04AC-011-R18 restore oneshot terminal states: PASS\n"
 
 printf "SOURCE-04AB-001 Ubuntu 24.04 systemd lifecycle and live mTLS acceptance: PASS\n"
 printf "systemd_pid1=verified\n"
