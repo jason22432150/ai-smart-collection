@@ -796,7 +796,12 @@ test('V1 and V2 journal/table reconciliation refuses cross-version ownership wit
    const incompatible=version===1?expectedSnapshotV2(v2):expectedSnapshot(config);
    const own=()=>version===1?status({stateDir:f.stateDir},f.deps):v2status(f);
    const other=()=>version===1?v2status(f):status({stateDir:f.stateDir},f.deps);
-   if(version===1)f.deps.identityV2Fn=identityV2;
+   if(version===1){
+    // Exercise journal-version rejection with the test-only V2 gate satisfied.
+    // The public V2 activation guard must remain unchanged.
+    f.deps.auditV2Fn=cleanV2;
+    f.deps.identityV2Fn=identityV2;
+   }
    for(const [table,want] of [[matching,'active'],[incompatible,'drift'],[null,'missing']]){
     f.table=table;f.calls.length=0;
     const result=own();assert.equal(result.status,want);assert.equal(result.active,want==='active');
