@@ -98,3 +98,26 @@ test('unexpected adapter exceptions are not retried',()=>{
  assert.throws(()=>coordinateMaintenance({stop:()=>{},attempt:()=>{count++;throw error;},delay:()=>assert.fail('unexpected delay')}),e=>e===error);
  assert.equal(count,1);
 });
+
+test('real exclusive probe retries contention and releases after shared holder exits',()=>{
+ if(process.platform!=='linux')return;
+ const {probeExclusiveLease}=require('./source-ai-gpu-maintenance-coordinator.support.cjs');
+ const f=fixture();
+ try{
+  const file=prepareMaintenanceLock(f.deps);
+  // A flock on an inherited descriptor persists while this parent keeps it open.
+  const fd=fs.openSync(file,'r');
+  try{
+   const held=spawnSync('/usr/bin/flock',['--shared','--nonblock','3'],{stdio:['ignore','pipe','pipe',fd],timeout:3000});
+   assert.equal(held.status,0,held.stderr?.toString());
+   assert.equal(probeExclusiveLease(file),'busy');
+   let attempts=0;
+   assert.throws(()=>coordinateMaintenance({stop:()=>{},attempt:()=>{attempts++;return probeExclusiveLease(file);},delay:()=>{},maxAttempts:3}),/maintenance_busy/);
+   assert.equal(attempts,3);
+  }finally{fs.closeSync(fd);}
+  let attempts=0;
+  coordinateMaintenance({stop:()=>{},attempt:()=>{attempts++;return probeExclusiveLease(file);},delay:()=>assert.fail('unexpected retry')});
+  assert.equal(attempts,1);
+  assert.throws(()=>probeExclusiveLease(path.join(f.root,'missing','lock')),/maintenance_probe_failed/);
+ }finally{fs.rmSync(f.root,{recursive:true,force:true});}
+});

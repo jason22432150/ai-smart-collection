@@ -13,4 +13,15 @@ function coordinateMaintenance({stop,attempt,delay,maxAttempts=5}){
  }
  throw Error('maintenance_busy');
 }
-module.exports={coordinateMaintenance};
+// Only a fixed, read-only probe is executed under the lease in this slice.
+// Exit 75 is reserved for flock contention; the probe cannot return it.
+function probeExclusiveLease(lockPath){
+ const {spawnSync}=require('node:child_process');
+ if(process.platform!=='linux'||!require('node:path').isAbsolute(lockPath))throw Error('maintenance_invalid_probe');
+ const r=spawnSync('/usr/bin/flock',['--exclusive','--nonblock','--conflict-exit-code','75','--no-fork',lockPath,'/usr/bin/true'],{encoding:'utf8',timeout:3000});
+ if(r.error||r.signal||r.status===null)throw Error('maintenance_probe_failed');
+ if(r.status===75)return 'busy';
+ if(r.status===0)return 'verified';
+ throw Error('maintenance_probe_failed');
+}
+module.exports={coordinateMaintenance,probeExclusiveLease};
