@@ -121,3 +121,30 @@ test('real exclusive probe retries contention and releases after shared holder e
   assert.throws(()=>probeExclusiveLease(path.join(f.root,'missing','lock')),/maintenance_probe_failed/);
  }finally{fs.rmSync(f.root,{recursive:true,force:true});}
 });
+
+test('exclusive lease persists throughout synchronous inspection and releases on all outcomes',()=>{
+ if(process.platform!=='linux')return;
+ const {inspectUnderExclusiveLease,probeExclusiveLease}=require('./source-ai-gpu-maintenance-coordinator.support.cjs');
+ const f=fixture();
+ try{
+  const file=prepareMaintenanceLock(f.deps);
+  const inspect=()=>{
+   const competing=spawnSync('/usr/bin/flock',['--shared','--nonblock','--conflict-exit-code','75',file,'/usr/bin/true'],{timeout:3000});
+   assert.equal(competing.status,75);
+   assert.equal(probeExclusiveLease(file),'busy');
+   return true;
+  };
+  assert.equal(inspectUnderExclusiveLease(file,inspect),'verified');
+  assert.equal(probeExclusiveLease(file),'verified');
+  assert.throws(()=>inspectUnderExclusiveLease(file,()=>{inspect();throw Error('inspection_failed');}),/inspection_failed/);
+  assert.equal(probeExclusiveLease(file),'verified');
+  assert.throws(()=>inspectUnderExclusiveLease(file,()=>false),/maintenance_unverified/);
+  assert.equal(probeExclusiveLease(file),'verified');
+  const fd=fs.openSync(file,'r');
+  try{
+   assert.equal(spawnSync('/usr/bin/flock',['--shared','--nonblock','3'],{stdio:['ignore','pipe','pipe',fd],timeout:3000}).status,0);
+   assert.equal(inspectUnderExclusiveLease(file,()=>assert.fail('inspection during contention')),'busy');
+  }finally{fs.closeSync(fd);}
+  assert.equal(inspectUnderExclusiveLease(file,inspect),'verified');
+ }finally{fs.rmSync(f.root,{recursive:true,force:true});}
+});

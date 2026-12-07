@@ -24,4 +24,21 @@ function probeExclusiveLease(lockPath){
  if(r.status===0)return 'verified';
  throw Error('maintenance_probe_failed');
 }
-module.exports={coordinateMaintenance,probeExclusiveLease};
+// CI-only: retain the open file description in this process throughout
+// synchronous inspection. Never use this as production authorization.
+function inspectUnderExclusiveLease(lockPath,inspect){
+ const fs=require('node:fs'),path=require('node:path');
+ const {spawnSync}=require('node:child_process');
+ if(process.platform!=='linux'||typeof lockPath!=='string'||!path.isAbsolute(lockPath)||typeof inspect!=='function')throw Error('maintenance_invalid_probe');
+ const fd=fs.openSync(lockPath,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+ try{
+  if(!fs.fstatSync(fd).isFile())throw Error('maintenance_probe_failed');
+  const r=spawnSync('/usr/bin/flock',['--exclusive','--nonblock','--conflict-exit-code','75','3'],{stdio:['ignore','pipe','pipe',fd],timeout:3000});
+  if(r.error||r.signal||r.status===null)throw Error('maintenance_probe_failed');
+  if(r.status===75)return 'busy';
+  if(r.status!==0)throw Error('maintenance_probe_failed');
+  if(inspect()!==true)throw Error('maintenance_unverified');
+  return 'verified';
+ }finally{fs.closeSync(fd);}
+}
+module.exports={coordinateMaintenance,probeExclusiveLease,inspectUnderExclusiveLease};
