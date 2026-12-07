@@ -447,3 +447,68 @@ test('candidate takes maintenance then transaction lock and releases in reverse 
   assert.equal(probeExclusiveLease(file),'verified');
  }finally{fs.rmSync(f.root,{recursive:true,force:true});}
 });
+
+
+// R39: isolated persistent startup-interlock candidate. Positive clearance
+// is required even when the transaction journal is absent. This helper is
+// deliberately not installed or called by either production systemd unit.
+// The caller supplies a private fixture directory, never a production path.
+// This is a read-only classification, not a lease or permission to start.
+function inspectPersistentStartupFixture(root){
+ const fs=require('node:fs'),path=require('node:path');
+ try{
+  const dir=fs.lstatSync(root);
+  if(!dir.isDirectory()||dir.uid!==process.getuid()||(dir.mode&0o7777)!==0o700||
+     fs.realpathSync(root)!==root)return 'blocked';
+  const file=path.join(root,'startup-interlock.json'),before=fs.lstatSync(file);
+  if(!before.isFile()||before.uid!==process.getuid()||before.nlink!==1||
+     (before.mode&0o7777)!==0o600||before.size<2||before.size>256)return 'blocked';
+  const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+  try{
+   const opened=fs.fstatSync(fd);
+   if(!opened.isFile()||opened.uid!==before.uid||opened.nlink!==1||
+      (opened.mode&0o7777)!==0o600||opened.dev!==before.dev||opened.ino!==before.ino||
+      opened.size!==before.size)return 'blocked';
+   const bytes=Buffer.alloc(257),count=fs.readSync(fd,bytes,0,bytes.length,null);
+   const after=fs.lstatSync(file),end=fs.fstatSync(fd),currentDir=fs.lstatSync(root);
+   if(count!==opened.size||count>256||after.dev!==opened.dev||after.ino!==opened.ino||
+      end.size!==opened.size||end.mtimeMs!==opened.mtimeMs||end.ctimeMs!==opened.ctimeMs||
+      after.uid!==opened.uid||after.nlink!==1||(after.mode&0o7777)!==0o600||
+      currentDir.dev!==dir.dev||currentDir.ino!==dir.ino||currentDir.uid!==dir.uid||
+      (currentDir.mode&0o7777)!==0o700)return 'blocked';
+   // Exact canonical encoding also rejects duplicate keys and unknown fields.
+   if(bytes.subarray(0,count).equals(Buffer.from('{"version":1,"state":"clear"}\n')))return 'clear';
+   return 'blocked';
+  }finally{fs.closeSync(fd);}
+ }catch{return 'blocked';}
+}
+test('R39 persistent startup interlock fixture fails closed across fresh processes and journal changes',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'gpu-persistent-interlock-'));
+ const file=path.join(root,'startup-interlock.json'),journal=path.join(root,'transaction.json');
+ const clear='{"version":1,"state":"clear"}\n',hold='{"version":1,"state":"hold"}\n';
+ const write=value=>{fs.writeFileSync(file,value,{mode:0o600});fs.chmodSync(file,0o600);};
+ const fresh=()=>{
+  const child=spawnSync(process.execPath,['-e','const inspect='+inspectPersistentStartupFixture.toString()+';process.stdout.write(inspect(process.argv[1]));',root],{encoding:'utf8',timeout:5000});
+  assert.equal(child.status,0,child.stderr);return child.stdout;
+ };
+ try{
+  assert.equal(fresh(),'blocked');
+  write(clear);assert.equal(fresh(),'clear');
+  write(hold);
+  for(const value of [null,'not json','{"version":1}','{"version":2}']){
+   if(value===null)fs.rmSync(journal,{force:true});else fs.writeFileSync(journal,value,{mode:0o600});
+   assert.equal(fresh(),'blocked');
+   assert.equal(fs.readFileSync(file,'utf8'),hold);
+  }
+  for(const value of ['', '{', '{"version":2,"state":"clear"}\n','{"version":1,"state":"hold","state":"clear"}\n','{"version":1,"state":"clear","extra":true}\n','x'.repeat(257)]){
+   write(value);assert.equal(fresh(),'blocked');assert.equal(fs.readFileSync(file,'utf8'),value);
+  }
+  write(clear);fs.chmodSync(file,0o644);assert.equal(fresh(),'blocked');
+  fs.chmodSync(file,0o600);fs.chmodSync(root,0o755);assert.equal(fresh(),'blocked');fs.chmodSync(root,0o700);
+  const other=path.join(root,'other');fs.renameSync(file,other);fs.symlinkSync(other,file);
+  assert.equal(fresh(),'blocked');assert.ok(fs.lstatSync(file).isSymbolicLink());
+  fs.unlinkSync(file);fs.linkSync(other,file);assert.equal(fresh(),'blocked');
+  fs.unlinkSync(file);fs.unlinkSync(other);fs.mkdirSync(file,{mode:0o700});assert.equal(fresh(),'blocked');
+  fs.rmdirSync(file);assert.equal(fresh(),'blocked');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
