@@ -721,8 +721,7 @@ test('V2 shared maintenance status permits a live shared holder and never mutate
  }finally{if(fd!==undefined)fs.closeSync(fd);f.cleanup();}
 });
 
-test('V2 maintenance lease replacement around mutation preserves uncertain journal and forbids blind recovery',()=>{
- if(process.platform!=='linux'||process.getuid()===0)return;
+test('V2 maintenance lease replacement around mutation preserves uncertain journal and forbids blind recovery',{skip:process.platform!=='linux'||process.getuid()===0},()=>{
  const {applyV2UnderMaintenance,restoreV2UnderMaintenance,rollbackV2UnderMaintenance,statusV2UnderMaintenance}=require('./source-ai-gpu-firewall-v2-transaction.support.cjs');
  const {probeExclusiveLease}=require('./source-ai-gpu-maintenance-coordinator.support.cjs');
  const {prepareMaintenanceLock}=require('../infra/gpu/source-ai-firewall-transaction.cjs').__testSupport;
@@ -780,6 +779,31 @@ test('V2 maintenance lease replacement around mutation preserves uncertain journ
     assert.throws(()=>restoreV2UnderMaintenance(file,options,f.deps,inspection),/gpu_firewall_restore_requires_active_transaction/);
     assert.throws(()=>rollbackV2UnderMaintenance(file,{...options,confirmation:CONFIRM_ROLLBACK_V2},f.deps,inspection),/gpu_firewall_v2_rollback_requires_active_transaction/);
     assert.equal(fs.readFileSync(journalFile(f),'utf8'),before);assert.equal(f.table,table);
+   }
+  }finally{f.cleanup();}
+ }
+});
+
+// Cross-version status must never treat an incompatible journal or table as
+// an active transaction. Keep the existing V1 semantics and V2 test-only gate.
+test('V1 and V2 journal/table reconciliation refuses cross-version ownership without mutation',()=>{
+ for(const version of [1,2]){
+  const f=version===1?fixture():lifecycleFixture();
+  try{
+   if(version===1)doApply(f);else doV2(f);
+   const before=fs.readFileSync(journalFile(f),'utf8');
+   const matching=version===1?expectedSnapshot(config):expectedSnapshotV2(v2);
+   const incompatible=version===1?expectedSnapshotV2(v2):expectedSnapshot(config);
+   const own=()=>version===1?status({stateDir:f.stateDir},f.deps):v2status(f);
+   const other=()=>version===1?v2status(f):status({stateDir:f.stateDir},f.deps);
+   if(version===1)f.deps.identityV2Fn=identityV2;
+   for(const [table,want] of [[matching,'active'],[incompatible,'drift'],[null,'missing']]){
+    f.table=table;f.calls.length=0;
+    const result=own();assert.equal(result.status,want);assert.equal(result.active,want==='active');
+    assert.throws(other,/gpu_firewall_state_invalid/);
+    assert.equal(fs.readFileSync(journalFile(f),'utf8'),before);assert.equal(f.table,table);
+    assert.ok(f.calls.every(args=>args[0]==='--json'||args[0]==='--stateless'));
+    assert.equal(fs.existsSync(lockPath(f)),false);
    }
   }finally{f.cleanup();}
  }
