@@ -148,3 +148,30 @@ test('exclusive lease persists throughout synchronous inspection and releases on
   assert.equal(inspectUnderExclusiveLease(file,inspect),'verified');
  }finally{fs.rmSync(f.root,{recursive:true,force:true});}
 });
+
+test('systemd snapshot requires loaded inactive dead proxy with zero PIDs and no queued job',()=>{
+ const {verifyProxyStopped}=require('./source-ai-gpu-maintenance-coordinator.support.cjs');
+ const good='Id=source-ai-gpu-proxy.service\nLoadState=loaded\nActiveState=inactive\nSubState=dead\nMainPID=0\nControlPID=0\nJob=\n';
+ const command=(name,args,opts)=>{
+  assert.equal(name,'/usr/bin/systemctl');assert.equal(args.at(-1),'source-ai-gpu-proxy.service');assert.equal(opts.timeout,3000);
+  return {status:0,stdout:good};
+ };
+ assert.equal(verifyProxyStopped(command),true);
+ for(const bad of [good.replace('MainPID=0','MainPID=42'),good.replace('ControlPID=0','ControlPID=42'),good.replace('ActiveState=inactive','ActiveState=activating'),good.replace('SubState=dead','SubState=stop-sigterm'),good.replace('LoadState=loaded','LoadState=not-found'),good.replace('Job=','Job=17'),good.replace('Job=\n',''),good+'MainPID=0\n',good.replace('Id=source-ai-gpu-proxy.service','Id=other.service')]){
+  assert.throws(()=>verifyProxyStopped(()=>({status:0,stdout:bad})),/maintenance_(systemd_unverified|proxy_not_stopped)/);
+ }
+ for(const failure of [{status:1,stdout:good},{status:null,signal:'SIGTERM',stdout:good},{status:0,error:Error('timeout'),stdout:good}]){
+  assert.throws(()=>verifyProxyStopped(()=>failure),/maintenance_systemd_unverified/);
+ }
+});
+test('failed systemd inspection under a real exclusive lease releases it without retry',()=>{
+ if(process.platform!=='linux')return;
+ const {verifyProxyStopped,inspectUnderExclusiveLease,probeExclusiveLease}=require('./source-ai-gpu-maintenance-coordinator.support.cjs');
+ const f=fixture();try{
+  const file=prepareMaintenanceLock(f.deps);let attempts=0;
+  assert.throws(()=>coordinateMaintenance({stop:()=>{},attempt:()=>{attempts++;return inspectUnderExclusiveLease(file,()=>verifyProxyStopped(()=>{
+   assert.equal(probeExclusiveLease(file),'busy');return {status:1,stdout:''};
+  }));},delay:()=>assert.fail('unexpected retry')}),/maintenance_systemd_unverified/);
+  assert.equal(attempts,1);assert.equal(probeExclusiveLease(file),'verified');
+ }finally{fs.rmSync(f.root,{recursive:true,force:true});}
+});

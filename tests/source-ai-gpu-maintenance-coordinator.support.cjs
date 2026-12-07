@@ -41,4 +41,20 @@ function inspectUnderExclusiveLease(lockPath,inspect){
   return 'verified';
  }finally{fs.closeSync(fd);}
 }
-module.exports={coordinateMaintenance,probeExclusiveLease,inspectUnderExclusiveLease};
+// Strict read-only snapshot of the installed proxy unit. Call under the
+// exclusive lease; a stopped unit alone does not prove UID/socket quiescence.
+function verifyProxyStopped(command=require('node:child_process').spawnSync){
+ const expected={Id:'source-ai-gpu-proxy.service',LoadState:'loaded',ActiveState:'inactive',SubState:'dead',MainPID:'0',ControlPID:'0',Job:''};
+ const keys=Object.keys(expected);
+ const r=command('/usr/bin/systemctl',['show','--no-pager',...keys.map(k=>'--property='+k),'source-ai-gpu-proxy.service'],{encoding:'utf8',timeout:3000,maxBuffer:65536});
+ if(!r||r.error||r.signal||r.status!==0||typeof r.stdout!=='string')throw Error('maintenance_systemd_unverified');
+ const seen=new Map();
+ for(const line of r.stdout.trimEnd().split('\n')){
+  const i=line.indexOf('='),key=line.slice(0,i);
+  if(i<1||!keys.includes(key)||seen.has(key))throw Error('maintenance_systemd_unverified');
+  seen.set(key,line.slice(i+1));
+ }
+ if(keys.some(k=>seen.get(k)!==expected[k]))throw Error('maintenance_proxy_not_stopped');
+ return true;
+}
+module.exports={coordinateMaintenance,probeExclusiveLease,inspectUnderExclusiveLease,verifyProxyStopped};
