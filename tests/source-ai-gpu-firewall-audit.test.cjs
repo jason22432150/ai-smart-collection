@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {audit}=require('../infra/gpu/source-ai-firewall-audit.cjs');
+const {audit,auditV2}=require('../infra/gpu/source-ai-firewall-audit.cjs');
 const cfg={address:'192.168.250.1',workerAddress:'192.168.250.2',iface:'gpuin0',tlsPort:'18443',upstreamPort:'18080'};
 const empty={nftables:[]};
 function probe(patch={}){
@@ -110,4 +110,116 @@ test('fails closed when ruleset or listener inspection is unavailable',()=>{
 });
 test('rejects unsafe or ambiguous arguments',()=>{
  for(const patch of [{address:'8.8.8.8'},{workerAddress:'192.168.250.1'},{iface:'gpuin0;flush'},{iface:'a'.repeat(16)},{tlsPort:'22'},{tlsPort:'018443'},{upstreamPort:'18080;drop'}])assert.throws(()=>audit({...cfg,...patch},probe()),/invalid_gpu_firewall_audit_arguments/);
+});
+
+const v2={...cfg,version:2,proxyUid:'61001'};
+const passwd='source-ai-gpu:x:61001:61002::/nonexistent:/usr/sbin/nologin\n';
+const group='source-ai-gpu:x:61002:\n';
+function v2Probe(patch={}){
+ const base=probe(patch.base);
+ const responses={
+  'getent passwd source-ai-gpu':{status:0,stdout:passwd},
+  'getent passwd 61001':{status:0,stdout:passwd},
+  'getent passwd':{status:0,stdout:'root:x:0:0:root:/root:/bin/bash\n'+passwd},
+  'getent group source-ai-gpu':{status:0,stdout:group},
+  'getent group 61002':{status:0,stdout:group},
+  'getent group':{status:0,stdout:'root:x:0:\n'+group},
+  'ps -eo ruid=,euid=,suid=,fuid=,pid=':{status:0,stdout:'0 0 0 0 1\n1000 1000 1000 1000 100\n'},
+  'ip -j route get 192.168.250.2 from 192.168.250.1 uid 61001':{status:0,stdout:JSON.stringify([{dst:cfg.workerAddress,from:cfg.address,dev:cfg.iface,uid:61001}])},
+  ...patch.responses
+ };
+ return {platform:'linux',calls:base.calls,command(name,args){
+  const key=[name,...args].join(' ');
+  if(Object.hasOwn(responses,key)){base.calls.push([name,args]);return responses[key];}
+  return base.command(name,args);
+ }};
+}
+test('v2 requires exact identity, no live UID processes, direct route and clean ruleset; never applies',()=>{
+ const p=v2Probe(),r=auditV2(v2,p);
+ assert.equal(r.status,'READY_FOR_OPERATOR_REVIEW');
+ assert.equal(r.policyVersion,2);assert.equal(r.proxyUid,'61001');
+ assert.equal(r.applyAllowed,false);assert.equal(r.manualReviewRequired,true);
+ for(const k of ['proxy_identity','proxy_uid_idle','proxy_uid_return_route','existing_egress_interactions'])assert.equal(r.checks[k],'pass');
+ assert.equal(p.calls.filter(([name])=>name==='nft').length,1);
+ const old=probe();audit(cfg,old);assert.ok(old.calls.every(([name])=>!['getent','ps'].includes(name)));
+});
+test('v2 detects duplicate or changed UID and shared group, unsafe shell and explicit group members',()=>{
+ const patches=[
+  {'getent passwd':{status:0,stdout:passwd+'duplicate:x:61001:61003::/nonexistent:/usr/sbin/nologin\n'}},
+  {'getent passwd':{status:0,stdout:passwd+'other:x:61003:61002::/nonexistent:/usr/sbin/nologin\n'}},
+  {'getent passwd source-ai-gpu':{status:0,stdout:passwd.replace('61001','61003')}},
+  {'getent passwd source-ai-gpu':{status:0,stdout:passwd.replace('/usr/sbin/nologin','/bin/bash')}},
+  {'getent group source-ai-gpu':{status:0,stdout:group.trimEnd()+'other\n'}},
+  {'getent group':{status:0,stdout:group+'duplicate:x:61002:\n'}}
+ ];
+ for(const responses of patches){
+  const r=auditV2(v2,v2Probe({responses}));
+  assert.equal(r.status,'BLOCKED');assert.equal(r.checks.proxy_identity,'blocked');
+ }
+});
+test('v2 fails closed for missing identity, malformed enumeration or inaccessible process list',()=>{
+ for(const responses of [
+  {'getent passwd 61001':{status:2,stdout:''}},
+  {'getent passwd':{status:0,stdout:'unparseable\n'}},
+  {'ps -eo ruid=,euid=,suid=,fuid=,pid=':{status:126,stdout:''}}
+ ]){
+  const r=auditV2(v2,v2Probe({responses}));assert.equal(r.status,'INCOMPLETE');assert.equal(r.readyForOperatorReview,false);
+ }
+});
+test('v2 refuses any visible real, effective, saved or filesystem UID match',()=>{
+ for(let i=0;i<4;i++){
+  const cols=['1000','1000','1000','1000','123'];cols[i]='61001';
+  const r=auditV2(v2,v2Probe({responses:{'ps -eo ruid=,euid=,suid=,fuid=,pid=':{status:0,stdout:cols.join(' ')+'\n'}}}));
+  assert.equal(r.status,'BLOCKED');assert.equal(r.checks.proxy_uid_idle,'blocked');
+ }
+});
+test('v2 requires reviewed direct source route for the pinned UID',()=>{
+ const key='ip -j route get 192.168.250.2 from 192.168.250.1 uid 61001';
+ for(const patch of [{dev:'eth0'},{uid:61003},{from:'192.168.250.4'},{gateway:'192.168.250.254'},{type:'blackhole'}]){
+  const route={dst:cfg.workerAddress,from:cfg.address,dev:cfg.iface,uid:61001,...patch};
+  const r=auditV2(v2,v2Probe({responses:{[key]:{status:0,stdout:JSON.stringify([route])}}}));
+  assert.equal(r.status,'BLOCKED');assert.equal(r.checks.proxy_uid_return_route,'blocked');
+ }
+});
+test('v2 requires manual review of existing output, raw, NAT and indirect rules and legacy backend',()=>{
+ for(const object of [
+  {chain:{family:'inet',table:'f',name:'out',hook:'output',policy:'drop'}},
+  {rule:{family:'ip',table:'raw',chain:'p',expr:[{notrack:null}]}},
+  {rule:{family:'ip',table:'nat',chain:'p',expr:[{dnat:{addr:'192.168.250.9'}}]}},
+  {rule:{family:'inet',table:'f',chain:'indirect',expr:[{drop:null}]}}
+ ]){
+  const r=auditV2(v2,v2Probe({base:{nft:{status:0,stdout:JSON.stringify({nftables:[object]})}}}));
+  assert.equal(r.status,'REVIEW_REQUIRED');assert.equal(r.checks.existing_egress_interactions,'review');assert.equal(r.applyAllowed,false);
+ }
+ const legacy=auditV2(v2,v2Probe({base:{iptables:{status:0,stdout:'iptables v1.8.9 (legacy)'},iptablesSave:{status:0,stdout:''},ip6tablesSave:{status:0,stdout:''}}}));
+ assert.equal(legacy.status,'REVIEW_REQUIRED');assert.equal(legacy.checks.legacy_egress_review,'review');
+});
+test('v2 validates arguments before inspecting the host',()=>{
+ for(const patch of [{version:1},{proxyUid:'0'},{proxyUid:'61001;drop'},{proxyUid:61001}]){
+  const p=v2Probe();assert.throws(()=>auditV2({...v2,...patch},p),/invalid_gpu_firewall_policy/);assert.equal(p.calls.length,0);
+ }
+});
+
+const {auditV2Identity,auditV2Idle}=require('../infra/gpu/source-ai-firewall-audit.cjs');
+test('V2 identity-only audit does not inspect the table or process-idle state',()=>{
+ const p=v2Probe(),r=auditV2Identity(v2,p);
+ assert.equal(r.checks.proxy_identity,'pass');assert.equal(r.proxyUid,v2.proxyUid);assert.equal(r.applyAllowed,false);
+ assert.ok(p.calls.length>0&&p.calls.every(([name])=>name==='getent'));
+ const drift=v2Probe({responses:{'getent passwd source-ai-gpu':{status:0,stdout:passwd.replace('61001','61003')}}});
+ assert.equal(auditV2Identity(v2,drift).checks.proxy_identity,'blocked');
+ const unavailable=v2Probe({responses:{'getent passwd 61001':{status:2,stdout:''}}});
+ assert.equal(auditV2Identity(v2,unavailable).checks.proxy_identity,'unknown');
+});
+test('V2 idle-only audit inspects process UIDs independently of existing table',()=>{
+ const p=v2Probe();
+ assert.equal(auditV2Idle(v2,p).checks.proxy_uid_idle,'pass');
+ assert.deepEqual(p.calls,[['ps',['-eo','ruid=,euid=,suid=,fuid=,pid=']]]);
+ const busy=v2Probe({responses:{'ps -eo ruid=,euid=,suid=,fuid=,pid=':{status:0,stdout:'0 0 61001 0 99\n'}}});
+ assert.equal(auditV2Idle(v2,busy).checks.proxy_uid_idle,'blocked');
+ const unknown=v2Probe({responses:{'ps -eo ruid=,euid=,suid=,fuid=,pid=':{status:1,stdout:''}}});
+ assert.equal(auditV2Idle(v2,unknown).checks.proxy_uid_idle,'unknown');
+ for(const fn of [auditV2Identity,auditV2Idle]){
+  const q=v2Probe();q.platform='darwin';
+  assert.equal(fn(v2,q).findings[0].severity,'unknown');assert.equal(q.calls.length,0);
+ }
 });

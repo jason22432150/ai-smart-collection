@@ -10,7 +10,7 @@ const binaries={
  ip:'/usr/sbin/ip',nft:'/usr/sbin/nft',ss:'/usr/bin/ss',
  ufw:'/usr/sbin/ufw',firewalld:'/usr/bin/firewall-cmd',
  iptables:'/usr/sbin/iptables',iptablesSave:'/usr/sbin/iptables-save',ip6tablesSave:'/usr/sbin/ip6tables-save',
- docker:'/usr/bin/docker'
+ docker:'/usr/bin/docker',getent:'/usr/bin/getent',ps:'/usr/bin/ps'
 };
 function command(name,args){
  const file=binaries[name];if(!file)throw Error('unknown_audit_command');
@@ -189,12 +189,127 @@ function audit(config,probe={command,platform:process.platform}){
   findings
  };
 }
+
+// V2 first-install review only. No identity creation, service start or firewall mutation.
+// NSS enumeration and process inspection are point-in-time evidence, not a guarantee
+// against later UID reuse, delegated sockets or non-enumerable identity providers.
+// Identity-only inspection is valid even when the proxy is running or the
+// dedicated table exists. It does not certify routing or live process ownership.
+function auditV2Identity(config,probe={command,platform:process.platform}){
+ require('./source-ai-firewall-policy.cjs').renderV2(config);
+ const account='source-ai-gpu',uid=config.proxyUid,checks={},findings=[];
+ const set=(key,state,code,detail)=>{checks[key]=state;if(state!=='pass')findings.push({code,severity:state==='blocked'?'blocker':'unknown',detail});};
+ const run=(name,args)=>{try{return probe.command(name,args);}catch{return {status:126,stdout:''};}};
+ if(probe.platform!=='linux')set('proxy_identity','unknown','unsupported_platform','Linux is required');
+ else{
+ const rows=(name,args,fields)=>{
+  const r=run(name,args);
+  if(r?.status!==0||typeof r.stdout!=='string')throw Error();
+  const data=r.stdout.trimEnd().split('\n').map(x=>x.split(':'));
+  if(!data.length||data.some(x=>x.length!==fields||!x[0]))throw Error();
+  return data;
+ };
+ const numeric=v=>typeof v==='string'&&/^[1-9]\d{0,9}$/.test(v)&&Number(v)<=4294967294&&v!=='65534';
+ let identityOk=false;
+ try{
+  const byName=rows('getent',['passwd',account],7);
+  const byUid=rows('getent',['passwd',uid],7);
+  const all=rows('getent',['passwd'],7);
+  const groups=rows('getent',['group',account],4);
+  const u=byName[0],g=groups[0],gid=u[3];
+  const matches=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  const byGid=rows('getent',['group',gid],4);
+  const allGroups=rows('getent',['group'],4);
+  identityOk=byName.length===1&&byUid.length===1&&groups.length===1&&byGid.length===1&&
+   u[0]===account&&u[2]===uid&&numeric(gid)&&u[5]==='/nonexistent'&&u[6]==='/usr/sbin/nologin'&&
+   g[0]===account&&g[2]===gid&&g[3]===''&&matches(u,byUid[0])&&matches(g,byGid[0])&&
+   all.filter(x=>x[0]===account||x[2]===uid||x[3]===gid).length===1&&all.some(x=>matches(x,u))&&
+   allGroups.filter(x=>x[0]===account||x[2]===gid).length===1&&allGroups.some(x=>matches(x,g));
+  set('proxy_identity',identityOk?'pass':'blocked','proxy_identity_mismatch','Dedicated account, pinned UID, private primary group, non-login shell or enumerated uniqueness does not match');
+ }catch{
+  set('proxy_identity','unknown','proxy_identity_inspection_unavailable','Could not verify dedicated NSS account and group by name, numeric ID and enumeration');
+ }
+ }
+ return {policyVersion:2,proxyUid:uid,checks,findings,applyAllowed:false};
+}
+// Quiescence-only inspection is used before deleting an approved table.
+function auditV2Idle(config,probe={command,platform:process.platform}){
+ require('./source-ai-firewall-policy.cjs').renderV2(config);
+ const uid=config.proxyUid,checks={},findings=[];
+ const set=(key,state,code,detail)=>{checks[key]=state;if(state!=='pass')findings.push({code,severity:state==='blocked'?'blocker':'unknown',detail});};
+ const run=(name,args)=>{try{return probe.command(name,args);}catch{return {status:126,stdout:''};}};
+ if(probe.platform!=='linux')set('proxy_uid_idle','unknown','unsupported_platform','Linux is required');
+ else{
+ try{
+  const r=run('ps',['-eo','ruid=,euid=,suid=,fuid=,pid=']);
+  if(r?.status!==0||typeof r.stdout!=='string')throw Error();
+  const data=r.stdout.trim().split('\n').map(x=>x.trim().split(/\s+/));
+  if(!data.length||data.some(x=>x.length!==5||x.some(v=>!/^\d+$/.test(v))))throw Error();
+  const busy=data.some(x=>x.slice(0,4).includes(uid));
+  set('proxy_uid_idle',busy?'blocked':'pass','proxy_uid_in_use','At least one visible process already uses the dedicated UID; stop and review before first-install');
+ }catch{
+  set('proxy_uid_idle','unknown','proxy_process_inspection_unavailable','Could not inspect visible process UID identities');
+ }
+ }
+ return {policyVersion:2,proxyUid:uid,checks,findings,applyAllowed:false};
+}
+function auditV2(config,probe={command,platform:process.platform}){
+ require('./source-ai-firewall-policy.cjs').renderV2(config);
+ const uid=config.proxyUid;
+ let nftResult;
+ const report=audit(config,{platform:probe.platform,command(name,args){
+  const result=probe.command(name,args);
+  if(name==='nft')nftResult=result;
+  return result;
+ }});
+ const {checks,findings}=report;
+ const set=(key,state,code,detail)=>{
+  checks[key]=state;
+  if(state!=='pass')findings.push({code,severity:state==='blocked'?'blocker':state==='review'?'review':'unknown',detail});
+ };
+ const run=(name,args)=>{try{return probe.command(name,args);}catch{return {status:126,stdout:''};}};
+ const identity=auditV2Identity(config,probe);
+ Object.assign(checks,identity.checks);
+ findings.push(...identity.findings);
+ const idle=auditV2Idle(config,probe);
+ Object.assign(checks,idle.checks);
+ findings.push(...idle.findings);
+ try{
+  const routes=parseJson(run('ip',['-j','route','get',config.workerAddress,'from',config.address,'uid',uid]));
+  const route=routes[0];
+  const ok=Array.isArray(routes)&&routes.length===1&&route.dst===config.workerAddress&&route.from===config.address&&
+   route.dev===config.iface&&String(route.uid)===uid&&!route.gateway&&!route.via&&(!route.type||route.type==='unicast');
+  set('proxy_uid_return_route',ok?'pass':'blocked','proxy_uid_return_route_mismatch','UID-specific return route is not the reviewed direct IPv4 interface and source');
+ }catch{
+  set('proxy_uid_return_route','unknown','proxy_uid_route_inspection_unavailable','Could not verify the UID-specific direct return route');
+ }
+ try{
+  const data=parseJson(nftResult);
+  if(!Array.isArray(data.nftables)||data.nftables.some(x=>!x||typeof x!=='object'))throw Error();
+  // Initial profile deliberately requires review of any existing IP-family rules,
+  // including forwarding, NAT, output, raw and indirect regular chains.
+  const family=x=>['inet','ip','ip6','netdev','bridge'].includes(x?.family);
+  const risk=data.nftables.some(x=>(family(x.rule))||(family(x.chain)&&x.chain.policy&&x.chain.policy!=='accept'));
+  set('existing_egress_interactions',risk?'review':'pass','existing_egress_firewall','Existing IP/bridge/netdev rules or non-accept policies require manual routing, NAT, conntrack and output review');
+ }catch{
+  set('existing_egress_interactions','unknown','egress_rules_inspection_unavailable','Could not inspect rules for egress interactions');
+ }
+ if(checks.iptables_backend==='legacy_clean'||checks.iptables_backend==='review'){
+  set('legacy_egress_review','review','legacy_egress_firewall','Legacy iptables must receive separate output, raw and NAT integration review');
+ }
+ const blockers=findings.some(x=>x.severity==='blocker'),unknown=findings.some(x=>x.severity==='unknown'),review=findings.some(x=>x.severity==='review');
+ return {...report,status:blockers?'BLOCKED':unknown?'INCOMPLETE':review?'REVIEW_REQUIRED':'READY_FOR_OPERATOR_REVIEW',
+  readyForOperatorReview:!blockers&&!unknown,policyVersion:2,proxyUid:uid,applyAllowed:false};
+}
 function main(){
  const a=process.argv.slice(2);
- if(a.length!==6||a[0]!=='--audit')throw fail();
- const report=audit({address:a[1],workerAddress:a[2],iface:a[3],tlsPort:a[4],upstreamPort:a[5]});
+ const config={address:a[1],workerAddress:a[2],iface:a[3],tlsPort:a[4],upstreamPort:a[5]};
+ let report;
+ if(a.length===6&&a[0]==='--audit')report=audit(config);
+ else if(a.length===7&&a[0]==='--audit-v2')report=auditV2({...config,version:2,proxyUid:a[6]});
+ else throw fail();
  console.log(JSON.stringify(report));
  if(!report.readyForOperatorReview)process.exitCode=2;
 }
 if(require.main===module){try{main();}catch{console.error('gpu_firewall_audit_failed');process.exitCode=2;}}
-module.exports={audit,endpointPort,targetDport};
+module.exports={audit,auditV2,auditV2Identity,auditV2Idle,endpointPort,targetDport};

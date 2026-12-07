@@ -197,6 +197,8 @@ jobs:
         run: node --test tests/source-ai-gpu-firewall-audit.test.cjs
       - name: SOURCE-04AC-004-R03 firewall transaction and runtime restore tests
         run: node --test tests/source-ai-gpu-firewall-transaction.test.cjs
+      - name: SOURCE-04AC-009 V2 production deployment gate tests
+        run: node --test tests/source-ai-gpu-firewall-v2-deployment.test.cjs
       - name: Install nftables test dependency
         run: |
           sudo apt-get update -qq
@@ -214,6 +216,12 @@ jobs:
           set -o pipefail
           sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="${{ runner.environment }}" bash scripts/ci/verify-source-gpu-egress.sh "$PWD" "$(command -v node)" | tee "$RUNNER_TEMP/gpu-egress-acceptance.log"
           grep -Fxq 'SOURCE-04AC-008 isolated nftables UID egress and live mTLS acceptance: PASS' "$RUNNER_TEMP/gpu-egress-acceptance.log"
+      - name: SOURCE-04AC-009 real isolated V2 transaction lifecycle
+        timeout-minutes: 3
+        run: |
+          set -o pipefail
+          sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="${{ runner.environment }}" bash scripts/ci/verify-source-gpu-v2-transaction.sh "$PWD" "$(command -v node)" | tee "$RUNNER_TEMP/gpu-v2-transaction-acceptance.log"
+          grep -Fxq 'SOURCE-04AC-009 isolated nftables V2 transaction acceptance: PASS' "$RUNNER_TEMP/gpu-v2-transaction-acceptance.log"
   gpu-systemd:
     name: GPU / native Ubuntu systemd lifecycle
     runs-on: ubuntu-24.04
@@ -227,12 +235,13 @@ jobs:
           node-version: '22'
       - name: SOURCE-04AC-005 disabled firewall restore unit tests
         run: node --test tests/source-ai-gpu-service.test.cjs
-      - name: SOURCE-04AB-001-R04 native Ubuntu systemd and mTLS acceptance
+      - name: SOURCE-04AB-001-R05 + SOURCE-04AC-010 proxy dependency lifecycle acceptance
         run: |
           set -o pipefail
           sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="${{ runner.environment }}" bash scripts/ci/verify-source-gpu-systemd-lifecycle.sh "$PWD" "$(command -v node)" | tee "$RUNNER_TEMP/gpu-systemd-acceptance.log"
           grep -Fxq 'SOURCE-04AB-001 Ubuntu 24.04 systemd lifecycle and live mTLS acceptance: PASS' "$RUNNER_TEMP/gpu-systemd-acceptance.log"
           grep -Fxq 'SOURCE-04AC-005 disabled-by-default systemd firewall restore acceptance: PASS' "$RUNNER_TEMP/gpu-systemd-acceptance.log"
+          grep -Fxq 'SOURCE-04AC-010 proxy firewall restore dependency lifecycle acceptance: PASS' "$RUNNER_TEMP/gpu-systemd-acceptance.log"
   api-integration:
     name: NestJS + PostgreSQL E2E
     runs-on: ubuntu-latest
