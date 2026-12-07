@@ -345,7 +345,7 @@ if(process.env.SOURCE_AI_GPU_TEST_SUPPORT==='1'){
  Object.defineProperty(exported,'__testSupport',{enumerable:false,value:Object.freeze({
   fail,sha,normalizeSnapshot,withTransactionLock,validateStateDir,ensureStateDir,
   readState,writeState,tableSnapshot,writePolicyFile,cleanupPolicyFile,
-  DEFAULT_STATE_DIR,STATE_FILE,prepareMaintenanceLock,runMaintenanceLocked,assertFlockParent
+  DEFAULT_STATE_DIR,STATE_FILE,maintenanceIdentity,prepareMaintenanceLock,runMaintenanceLocked,assertFlockParent
  })});
 }
 module.exports=exported;

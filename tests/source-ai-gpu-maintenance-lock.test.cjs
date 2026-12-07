@@ -348,3 +348,16 @@ test('exclusive inspection refuses unsafe lock identity and detects replacement'
   }finally{fs.rmSync(f.root,{recursive:true,force:true});}
  }
 });
+
+test('shared maintenance identity validator rejects ambiguous NSS records and supplementary groups',()=>{
+ const {maintenanceIdentity}=require('../infra/gpu/source-ai-firewall-transaction.cjs').__testSupport;
+ const f=fixture();
+ try{
+  assert.deepEqual(maintenanceIdentity(f.deps.command),{uid:f.uid,gid:f.gid});
+  for(const options of [{duplicateUid:true},{duplicateGid:true},{supplementary:true}]){
+   const bad=fixture(options);
+   try{assert.throws(()=>maintenanceIdentity(bad.deps.command),/gpu_firewall_maintenance_identity_unverified/);}
+   finally{fs.rmSync(bad.root,{recursive:true,force:true});}
+  }
+ }finally{fs.rmSync(f.root,{recursive:true,force:true});}
+});

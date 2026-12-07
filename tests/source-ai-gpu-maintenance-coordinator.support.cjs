@@ -21,13 +21,36 @@ function inspectUnderExclusiveLease(lockPath,inspect){
  const {spawnSync}=require('node:child_process');
  if(process.platform!=='linux'||typeof lockPath!=='string'||!path.isAbsolute(lockPath)||path.resolve(lockPath)!==lockPath||typeof inspect!=='function')throw Error('maintenance_invalid_probe');
  const dir=path.dirname(lockPath),parent=path.dirname(dir),uid=process.getuid();
+ // Native CI uses the actual dedicated NSS identity. Temporary non-root
+ // fixtures remain isolated and cannot select the installed runtime path.
+ const installed=lockPath==='/run/source-ai-gpu/maintenance.lock';
+ if(!installed&&uid===0)throw Error('maintenance_probe_failed');
+ let identity;
+ function trustedIdentity(){
+  if(!installed)return {uid,gid:process.getgid()};
+  if(uid!==0)throw Error('maintenance_probe_failed');
+  // Reuse the existing pure validator without calling prepare-lock (which
+  // could create files). Enable only the existing CI test export.
+  const old=process.env.SOURCE_AI_GPU_TEST_SUPPORT;
+  try{
+   process.env.SOURCE_AI_GPU_TEST_SUPPORT='1';
+   const validator=require('../infra/gpu/source-ai-firewall-transaction.cjs').__testSupport?.maintenanceIdentity;
+   if(typeof validator!=='function')throw Error();
+   return validator((name,args)=>{
+    const r=spawnSync(name,args,{encoding:'utf8',timeout:5000,maxBuffer:2*1024*1024,env:{PATH:'/usr/sbin:/usr/bin:/sbin:/bin',LANG:'C',LC_ALL:'C'}});
+    if(r.error||r.signal||r.status!==0||typeof r.stdout!=='string'||typeof r.stderr!=='string'||r.stderr.trim())throw Error();
+    return r;
+   });
+  }catch{throw Error('maintenance_probe_failed');}
+  finally{if(old===undefined)delete process.env.SOURCE_AI_GPU_TEST_SUPPORT;else process.env.SOURCE_AI_GPU_TEST_SUPPORT=old;}
+ }
  let fd,initial;
  const same=(a,b)=>a.dev===b.dev&&a.ino===b.ino;
  function snapshot(){
   const p=fs.lstatSync(parent),d=fs.lstatSync(dir),f=fs.lstatSync(lockPath);
   if(path.basename(dir)!=='source-ai-gpu'||path.basename(lockPath)!=='maintenance.lock'||
-     fs.realpathSync(lockPath)!==lockPath||!p.isDirectory()||p.uid!==uid||(p.mode&0o022)!==0||
-     !d.isDirectory()||d.uid!==uid||(d.mode&0o7777)!==0o750||
+     fs.realpathSync(lockPath)!==lockPath||!p.isDirectory()||p.uid!==uid||p.gid!==(installed?0:process.getgid())||(p.mode&0o022)!==0||
+     !d.isDirectory()||d.uid!==uid||d.gid!==identity.gid||(d.mode&0o7777)!==0o750||
      !f.isFile()||f.uid!==uid||f.gid!==d.gid||f.nlink!==1||(f.mode&0o7777)!==0o640||
      fs.readdirSync(dir).join(',')!=='maintenance.lock')throw Error('maintenance_probe_failed');
   return [p,d,f];
@@ -40,7 +63,7 @@ function inspectUnderExclusiveLease(lockPath,inspect){
   }catch{throw Error('maintenance_probe_failed');}
  }
  try{
-  try{initial=snapshot();fd=fs.openSync(lockPath,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);}catch{throw Error('maintenance_probe_failed');}
+  try{identity=trustedIdentity();initial=snapshot();fd=fs.openSync(lockPath,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);}catch{throw Error('maintenance_probe_failed');}
   verify();
   const r=spawnSync('/usr/bin/flock',['--exclusive','--nonblock','--conflict-exit-code','75','3'],{stdio:['ignore','pipe','pipe',fd],timeout:3000});
   if(r.error||r.signal||r.status===null)throw Error('maintenance_probe_failed');
@@ -48,6 +71,9 @@ function inspectUnderExclusiveLease(lockPath,inspect){
   if(r.status===75)return 'busy';
   if(r.status!==0)throw Error('maintenance_probe_failed');
   if(inspect()!==true)throw Error('maintenance_unverified');
+  verify();
+  const latest=trustedIdentity();
+  if(latest.uid!==identity.uid||latest.gid!==identity.gid)throw Error('maintenance_probe_failed');
   verify();
   return 'verified';
  }finally{if(fd!==undefined)fs.closeSync(fd);}
