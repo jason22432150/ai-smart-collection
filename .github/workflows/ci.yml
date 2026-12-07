@@ -245,6 +245,10 @@ jobs:
           grep -Fxq 'SOURCE-04AC-005 disabled-by-default systemd firewall restore acceptance: PASS' "$RUNNER_TEMP/gpu-systemd-acceptance.log"
           grep -Fxq 'SOURCE-04AC-010 proxy firewall restore dependency lifecycle acceptance: PASS' "$RUNNER_TEMP/gpu-systemd-acceptance.log"
           grep -Fxq 'SOURCE-04AC-011-R01 maintenance lock lifecycle acceptance: PASS' "$RUNNER_TEMP/gpu-systemd-acceptance.log"
+          grep -Fxq 'SOURCE-04AC-011-R18 restore oneshot terminal states: PASS' "$RUNNER_TEMP/gpu-systemd-acceptance.log"
+          grep -Fxq 'SOURCE-04AC-011-R21 native coordinator inspection: PASS' "$RUNNER_TEMP/gpu-systemd-acceptance.log"
+          grep -Fxq 'SOURCE-04AC-011-R22 native maintenance contention and recovery: PASS' "$RUNNER_TEMP/gpu-systemd-acceptance.log"
+          grep -Fxq 'SOURCE-04AC-011-R23 bounded native maintenance retries: PASS' "$RUNNER_TEMP/gpu-systemd-acceptance.log"
   api-integration:
     name: NestJS + PostgreSQL E2E
     runs-on: ubuntu-latest

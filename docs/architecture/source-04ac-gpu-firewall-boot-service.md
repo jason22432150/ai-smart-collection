@@ -82,3 +82,16 @@ nftables or systemd security check was relaxed.
 CI #482 passed all eight jobs, including the native Ubuntu systemd lifecycle
 and isolated nftables acceptance. This is CI-only evidence; it does not
 authorize enabling the proxy or restore unit on the user's GPU host.
+
+## SOURCE-04AC-011-R24 — Maintenance candidate verification
+
+CI #502 (Run ID 47797743686, R23 commit
+`5c2714ea963cc794ed40e8d4e0cc118fe4a1aab6`) passed all eight jobs.
+The disposable Ubuntu runner exercised real proxy/restore unit terminal
+states, UID/socket quiescence, lock-contention exit 75 without automatic
+restart, recovery after lock release, and bounded contention retries.
+The inspection releases its exclusive lease before returning, so it
+must never be treated as authority for a subsequent firewall mutation.
+The production restore service remains V1-only and disabled by default.
+See [V2 transaction safety review](source-04ac-gpu-firewall-v2-transaction.md)
+for remaining continuous-lease, migration, and recovery requirements.

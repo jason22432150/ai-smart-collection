@@ -358,3 +358,46 @@ This acceptance applies to the CI commit and disposable runner only. PR #209
 remains open and unmerged; no target GPU host was audited, migrated, or
 activated. The next implementation slice is the maintenance quiescence
 orchestrator; V2 remains test-only.
+
+## SOURCE-04AC-011-R24 — CI candidate acceptance and remaining gates
+
+CI [#502](https://github.com/jason22432150/ai-smart-collection/actions/runs/47797743686)
+passed all eight jobs against R23 commit
+`5c2714ea963cc794ed40e8d4e0cc118fe4a1aab6`. Run attempt metadata was
+not available in the queried response. The evidence covers the hosted
+Ubuntu systemd lifecycle and isolated nftables jobs, alongside all six
+other regression jobs. It is not a target-host audit or deployment approval.
+
+The CI-only maintenance coordinator stops both services through its test
+adapter, retries only actual flock contention with a bounded budget,
+and checks both systemd units before and after NSS identity, visible UID
+process and local TLS TCP socket inspection. The restore unit must be
+inactive/dead with Result=success, zero PIDs and no queued job. Even
+active/exited is rejected until explicitly stopped. All TCP states,
+including TIME-WAIT, are conservatively blockers. Native tests cover
+restart refusal with exit 75, no automatic restart, successful restart
+after release, restore drift refusal, and exact three-attempt contention
+success/exhaustion. These are candidate inspection tests only.
+
+Security review: inspectUnderExclusiveLease closes its descriptor before
+returning verified. That result is NOT a lease or permission to mutate;
+a later operation would have a check/use race. Production orchestration
+must retain the same verified lock across final preflight, transaction
+directory lock acquisition, durable journal transition, nft mutation and
+post-verification, without nested reacquisition or an unlocked handoff.
+Both lock ordering and crash/recovery paths need isolated acceptance.
+The test adapter does not independently validate all lock-path ownership
+and inode invariants; production must reuse trusted path validation.
+The proxy snapshot currently does not reject nonempty stderr (unlike the
+restore snapshot); harmonize fail-closed command validation before
+production use. Repeated snapshots are not atomic. A reset-failed action
+can erase evidence of prior restore failure; a clean unit state must not
+substitute for independent journal/table reconciliation. NSS and socket
+visibility are namespace limited, and external privileged writers or
+noncooperating binaries can bypass advisory locks.
+
+Candidate acceptance is complete through R23 within its tested scope;
+production coordinator integration and V2 mutation remain blocked.
+Next: harden inspection diagnostics, design continuous lease ownership,
+explicit migration approval, journal recovery and target-host review.
+No production host changes, V2 activation, merge or iOS development.
