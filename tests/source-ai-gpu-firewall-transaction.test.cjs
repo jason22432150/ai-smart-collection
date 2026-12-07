@@ -720,3 +720,67 @@ test('V2 shared maintenance status permits a live shared holder and never mutate
   assert.equal(f.table,expectedSnapshotV2(v2));assert.equal(probeExclusiveLease(file),'verified');
  }finally{if(fd!==undefined)fs.closeSync(fd);f.cleanup();}
 });
+
+test('V2 maintenance lease replacement around mutation preserves uncertain journal and forbids blind recovery',()=>{
+ if(process.platform!=='linux'||process.getuid()===0)return;
+ const {applyV2UnderMaintenance,restoreV2UnderMaintenance,rollbackV2UnderMaintenance,statusV2UnderMaintenance}=require('./source-ai-gpu-firewall-v2-transaction.support.cjs');
+ const {probeExclusiveLease}=require('./source-ai-gpu-maintenance-coordinator.support.cjs');
+ const {prepareMaintenanceLock}=require('../infra/gpu/source-ai-firewall-transaction.cjs').__testSupport;
+ for(const kind of ['before-apply','after-apply','after-restore','after-rollback']){
+  const f=lifecycleFixture();
+  try{
+  const uid=process.getuid(),gid=process.getgid();
+  const passwd='source-ai-gpu:x:'+uid+':'+gid+'::/nonexistent:/usr/sbin/nologin',group='source-ai-gpu:x:'+gid+':';
+  const file=prepareMaintenanceLock({platform:'linux',uid,rootRequired:false,runDir:f.root,command(name,args){
+   if(name==='/usr/bin/getent')return {status:0,stdout:(args[0]==='passwd'?passwd:group)+'\n'};
+   if(name==='/usr/bin/id')return {status:0,stdout:String(gid)+'\n'};
+   return {status:126,stdout:''};
+  }});
+  const options={config:v2,approvedPolicySha256:sha(renderV2(v2)),confirmation:CONFIRM_V2,stateDir:f.stateDir};
+  const inspection={
+   systemdCommand:(_name,args)=>{const unit=args.at(-1);return {status:0,stderr:'',stdout:'Id='+unit+'\nLoadState=loaded\nActiveState=inactive\nSubState=dead\nMainPID=0\nControlPID=0\nJob=\n'+(unit.includes('restore')?'Result=success\n':'')};},
+   uidProbe:{platform:'linux',command(name,args){if(name==='ps')return {status:0,stdout:'0 0 0 0 1\n'};return {status:0,stdout:args[0]==='passwd'?'source-ai-gpu:x:'+v2.proxyUid+':24002::/nonexistent:/usr/sbin/nologin\n':'source-ai-gpu:x:24002:\n'};}},
+   socketCommand:()=>({status:0,stdout:'',stderr:''})
+  };
+
+   if(kind==='after-restore'||kind==='after-rollback')doV2(f);
+   if(kind==='after-restore')f.table=null;
+   f.calls.length=0;
+   const original=f.deps.command,old=path.join(f.root,'old-maintenance.lock');
+   let mutations=0;
+   f.deps.command=args=>{
+    assert.equal(probeExclusiveLease(file),'busy');
+    assert.ok(fs.statSync(lockPath(f)).isDirectory());
+    const mutate=args[0]==='--file'||args[0]==='delete';
+    const replace=kind==='before-apply'?args[0]==='--check':mutate;
+    if(mutate){
+     mutations++;
+     assert.equal(journal(f).status,kind==='after-apply'?'prepared':'recovery_required');
+    }
+    const result=original(args);
+    if(replace){
+     fs.renameSync(file,old);fs.writeFileSync(file,'',{mode:0o640});fs.chmodSync(file,0o640);
+    }
+    return result;
+   };
+   const op=kind==='after-restore'?restoreV2UnderMaintenance:kind==='after-rollback'?rollbackV2UnderMaintenance:applyV2UnderMaintenance;
+   assert.throws(()=>op(file,{...options,confirmation:kind==='after-rollback'?CONFIRM_ROLLBACK_V2:CONFIRM_V2},f.deps,inspection),
+    /maintenance_probe_failed|gpu_firewall_v2_(apply|restore|rollback)_state_unknown/);
+   assert.equal(mutations,kind==='before-apply'?0:1);
+   assert.ok(fs.existsSync(old));assert.equal(fs.existsSync(lockPath(f)),false);
+   assert.equal(probeExclusiveLease(file),'verified');
+   f.deps.command=original;
+   if(kind==='before-apply'){
+    assert.equal(fs.existsSync(journalFile(f)),false);assert.equal(f.table,null);
+   }else{
+    assert.equal(journal(f).status,'recovery_required');
+    assert.equal(statusV2UnderMaintenance(file,{stateDir:f.stateDir},f.deps).status,'recovery_required');
+    const before=fs.readFileSync(journalFile(f),'utf8');
+    const table=f.table;
+    assert.throws(()=>restoreV2UnderMaintenance(file,options,f.deps,inspection),/gpu_firewall_restore_requires_active_transaction/);
+    assert.throws(()=>rollbackV2UnderMaintenance(file,{...options,confirmation:CONFIRM_ROLLBACK_V2},f.deps,inspection),/gpu_firewall_v2_rollback_requires_active_transaction/);
+    assert.equal(fs.readFileSync(journalFile(f),'utf8'),before);assert.equal(f.table,table);
+   }
+  }finally{f.cleanup();}
+ }
+});
