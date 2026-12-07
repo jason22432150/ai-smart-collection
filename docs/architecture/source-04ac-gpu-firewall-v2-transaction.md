@@ -401,3 +401,22 @@ production coordinator integration and V2 mutation remain blocked.
 Next: harden inspection diagnostics, design continuous lease ownership,
 explicit migration approval, journal recovery and target-host review.
 No production host changes, V2 activation, merge or iOS development.
+
+## SOURCE-04AC-011-R34 — Lease replacement regression evidence
+
+CI [#513](https://github.com/jason22432150/ai-smart-collection/actions/runs/47847611712)
+(Run ID 47847611712, Attempt 1) completed successfully with all eight jobs
+on PR #209 head `ab3fd419c7d04d4318ad1693b768e81bf566de1b`.
+R34 adds Linux non-root fault-injection cases for lock-file replacement
+before apply and after apply, restore, or rollback. The tests assert no
+mutation before apply, preservation of recovery_required after uncertain
+mutation, read-only status, refusal of blind restore/rollback, and release
+of the transaction directory lock. These are fixture-based transaction
+regressions, not proof against arbitrary privileged writers or a target-host
+acceptance. The overall CI result does not independently establish that a
+platform-conditional test executed; verify its log before claiming that.
+
+Next gate: independently reconcile V1/V2 journal and actual table state,
+then define explicit operator-approved migration and recovery procedures.
+V2 remains test-only; no production CLI, service activation, host changes,
+merge or iOS development is authorized by this evidence.
