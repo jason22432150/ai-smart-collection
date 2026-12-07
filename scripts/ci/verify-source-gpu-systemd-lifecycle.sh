@@ -494,6 +494,69 @@ done
 test "$ready" -eq 1
 run_quiescence verified
 
+# R22: keep the restore oneshot active/exited so the next proxy start
+# exercises its own shared lease, rather than the restore exclusive lease.
+systemctl start source-ai-gpu-firewall-restore.service
+assert_restore_terminal active exited success
+(
+  exec 9<"$maintenance_lock"
+  /usr/bin/flock --exclusive --nonblock 9
+  # A competing inspection must report contention without inspecting units.
+  /usr/bin/node - "$root" "$maintenance_lock" <<'NODE'
+const assert=require('node:assert/strict');
+const [root,lock]=process.argv.slice(2);
+const {inspectUnderExclusiveLease}=require(root+'/tests/source-ai-gpu-maintenance-coordinator.support.cjs');
+assert.equal(inspectUnderExclusiveLease(lock,()=>assert.fail('inspection during contention')),'busy');
+NODE
+  # Type=simple may report start success before flock exits.
+  systemctl start source-ai-gpu-proxy.service || true
+  failed=0
+  for i in $(seq 1 20); do
+    if [ "$(systemctl show --property=ActiveState --value source-ai-gpu-proxy.service)" = failed ]; then failed=1; break; fi
+    sleep 1
+  done
+  test "$failed" -eq 1
+  test "$(systemctl show --property=ExecMainStatus --value source-ai-gpu-proxy.service)" = 75
+  test "$(systemctl show --property=MainPID --value source-ai-gpu-proxy.service)" = 0
+  test "$(systemctl show --property=NRestarts --value source-ai-gpu-proxy.service)" = 0
+  rows="$(ip netns exec "$fw_ns" /usr/bin/ss -H -n -t -l sport = :18443)"
+  test -z "$rows"
+)
+# After release, the supported proxy must be able to start normally.
+systemctl reset-failed source-ai-gpu-proxy.service
+systemctl start source-ai-gpu-proxy.service
+ready=0
+for i in $(seq 1 30); do
+  if systemctl is-active --quiet source-ai-gpu-proxy.service && ip netns exec "$fw_ns" ss -H -ltn | grep -Fq "$fw_bind_address:18443"; then ready=1; break; fi
+  sleep 1
+done
+test "$ready" -eq 1
+# Exercise the candidate retry logic with the real service holding its lease.
+ip netns exec "$fw_ns" /usr/bin/node - "$root" "$maintenance_lock" "$service_uid" "$fw_host" <<'NODE'
+const assert=require('node:assert/strict');
+const {spawnSync}=require('node:child_process');
+const [root,lock,uid,iface]=process.argv.slice(2);
+const {coordinateMaintenance,probeExclusiveLease,inspectProxyQuiescence}=require(root+'/tests/source-ai-gpu-maintenance-coordinator.support.cjs');
+const config={version:2,proxyUid:uid,address:'192.168.252.1',workerAddress:'192.168.252.2',iface,tlsPort:'18443',upstreamPort:'18080'};
+assert.equal(probeExclusiveLease(lock),'busy');
+let attempts=0;
+coordinateMaintenance({
+ stop(){
+  for(const unit of ['source-ai-gpu-proxy.service','source-ai-gpu-firewall-restore.service']){
+   const r=spawnSync('/usr/bin/systemctl',['stop',unit],{encoding:'utf8',timeout:45000});
+   assert.equal(r.status,0,r.stderr);
+  }
+ },
+ attempt(){attempts++;return inspectProxyQuiescence(lock,config);},
+ delay(){Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,100);},
+ maxAttempts:5
+});
+assert.ok(attempts>=1&&attempts<=5);
+assert.equal(probeExclusiveLease(lock),'verified');
+NODE
+assert_restore_terminal inactive dead success
+printf "SOURCE-04AC-011-R22 native maintenance contention and recovery: PASS\n"
+
 # A drifted dedicated table must make the restore dependency fail. The
 # proxy must not open its listener, and restore must leave the drift untouched.
 ip netns exec "$fw_ns" nft add rule inet source_ai_gpu gpu_input counter drop
