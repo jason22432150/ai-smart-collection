@@ -414,6 +414,21 @@ test('candidate takes maintenance then transaction lock and releases in reverse 
    return true;
   };
   assert.equal(withCandidateTransactionLocks(file,config,both,options),'verified');
+  for(const invalid of [async()=>assert.fail('async operation invoked'),function*(){assert.fail('generator invoked');},async function*(){assert.fail('async generator invoked');}]){
+   assert.throws(()=>withCandidateTransactionLocks(file,config,invalid,options),/maintenance_invalid_adapter/);
+   assert.equal(fs.existsSync(tx),false);assert.equal(probeExclusiveLease(file),'verified');
+  }
+  assert.throws(()=>withCandidateTransactionLocks(file,config,()=>Promise.resolve(true),options),/maintenance_operation_unverified/);
+  assert.equal(fs.existsSync(tx),false);assert.equal(probeExclusiveLease(file),'verified');
+  // A replacement during the operation must be rejected, with both locks cleaned up.
+  const other=path.join(f.root,'old-maintenance.lock');
+  assert.throws(()=>withCandidateTransactionLocks(file,config,()=>{
+   both();fs.renameSync(file,other);fs.writeFileSync(file,'',{mode:0o640});fs.chmodSync(file,0o640);
+   return true;
+  },options),/maintenance_probe_failed/);
+  assert.equal(fs.existsSync(tx),false);assert.equal(probeExclusiveLease(file),'verified');
+  assert.ok(fs.existsSync(other));
+
   assert.equal(fs.existsSync(tx),false);assert.equal(probeExclusiveLease(file),'verified');
   assert.throws(()=>withCandidateTransactionLocks(file,config,()=>{both();throw Error('candidate_failed');},options),/candidate_failed/);
   assert.equal(fs.existsSync(tx),false);assert.equal(probeExclusiveLease(file),'verified');

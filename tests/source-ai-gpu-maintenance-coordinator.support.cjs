@@ -1,6 +1,13 @@
 'use strict';
 // CI-only orchestration candidate. The adapter must acquire and hold the
 // exclusive lease throughout inspection; no production mutation is exposed.
+// Trusted synchronous test callbacks only. This is not a sandbox: ordinary
+// functions can still schedule asynchronous work, so no production operation
+// may be supplied by an untrusted caller.
+function assertSyncOperation(fn){
+ const {types}=require('node:util');
+ if(typeof fn!=='function'||types.isAsyncFunction(fn)||types.isGeneratorFunction(fn))throw Error('maintenance_invalid_adapter');
+}
 function coordinateMaintenance({stop,attempt,delay,maxAttempts=5}){
  if(!Number.isSafeInteger(maxAttempts)||maxAttempts<1||maxAttempts>10)throw Error('maintenance_invalid_attempts');
  if([stop,attempt,delay].some(fn=>typeof fn!=='function'))throw Error('maintenance_invalid_adapter');
@@ -144,7 +151,7 @@ function verifyRestoreStopped(command=require('node:child_process').spawnSync){
 // only after inspection and identity revalidation, inside the same lease.
 // No production transaction, journal or nft command is wired here.
 function withVerifiedMaintenance(lockPath,config,operation,{systemdCommand,uidProbe,socketCommand}={}){
- if(typeof operation!=='function')throw Error('maintenance_invalid_adapter');
+ assertSyncOperation(operation);
  require('../infra/gpu/source-ai-firewall-policy.cjs').renderV2(config);
  return inspectUnderExclusiveLease(lockPath,(checkpoint)=>{
   verifyProxyStopped(systemdCommand);
@@ -154,7 +161,7 @@ function withVerifiedMaintenance(lockPath,config,operation,{systemdCommand,uidPr
   verifyProxyStopped(systemdCommand);
   verifyRestoreStopped(systemdCommand);
   checkpoint();
-  if(operation()!==true)throw Error('maintenance_operation_unverified');
+  if(operation(checkpoint)!==true)throw Error('maintenance_operation_unverified');
   checkpoint();
   return true;
  });
@@ -169,12 +176,15 @@ function withCandidateTransactionLocks(lockPath,config,operation,options){
  if(process.env.SOURCE_AI_GPU_TEST_SUPPORT!=='1'||process.getuid()===0||
     typeof lockPath!=='string'||typeof operation!=='function'||
     lockPath==='/run/source-ai-gpu/maintenance.lock')throw Error('maintenance_invalid_adapter');
+ assertSyncOperation(operation);
  const {withTransactionLock}=require('../infra/gpu/source-ai-firewall-transaction.cjs').__testSupport;
  const tempRoot=path.dirname(path.dirname(lockPath));
- return withVerifiedMaintenance(lockPath,config,()=>withTransactionLock({
+ return withVerifiedMaintenance(lockPath,config,(checkpoint)=>withTransactionLock({
   platform:process.platform,uid:process.getuid(),rootRequired:false,tempRoot
  },()=>{
+  checkpoint();
   if(operation()!==true)throw Error('maintenance_operation_unverified');
+  checkpoint();
   return true;
  }),options);
 }
