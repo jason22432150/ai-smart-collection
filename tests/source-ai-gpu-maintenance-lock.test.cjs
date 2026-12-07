@@ -476,6 +476,11 @@ function inspectPersistentStartupFixture(root){
       after.uid!==opened.uid||after.nlink!==1||(after.mode&0o7777)!==0o600||
       currentDir.dev!==dir.dev||currentDir.ino!==dir.ino||currentDir.uid!==dir.uid||
       (currentDir.mode&0o7777)!==0o700)return 'blocked';
+   // R40 CI-only fixture: positive clearance requires exclusive ownership of
+   // the dedicated fixture directory. A pending intent, temporary publication,
+   // recovery marker, or unknown entry blocks startup even with clear bytes.
+   const entries=fs.readdirSync(root);
+   if(entries.length!==1||entries[0]!=='startup-interlock.json')return 'blocked';
    // Exact canonical encoding also rejects duplicate keys and unknown fields.
    if(bytes.subarray(0,count).equals(Buffer.from('{"version":1,"state":"clear"}\n')))return 'clear';
    return 'blocked';
@@ -511,4 +516,33 @@ test('R39 persistent startup interlock fixture fails closed across fresh process
   fs.unlinkSync(file);fs.unlinkSync(other);fs.mkdirSync(file,{mode:0o700});assert.equal(fresh(),'blocked');
   fs.rmdirSync(file);assert.equal(fresh(),'blocked');
  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('R40 positive clearance fails closed on pending, unexpected, and unsafe directory entries after restart',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'gpu-persistent-interlock-r40-'));
+ const file=path.join(root,'startup-interlock.json');
+ const clear='{"version":1,"state":"clear"}\n',hold='{"version":1,"state":"hold"}\n';
+ const fresh=()=>{
+  const child=spawnSync(process.execPath,['-e','const inspect='+inspectPersistentStartupFixture.toString()+';process.stdout.write(inspect(process.argv[1]));',root],{encoding:'utf8',timeout:5000});
+  assert.equal(child.status,0,child.stderr);return child.stdout;
+ };
+ try{
+  fs.writeFileSync(file,clear,{mode:0o600});fs.chmodSync(file,0o600);
+  assert.equal(fresh(),'clear');
+  for(const entry of ['migration-intent.json','migration-intent.json.tmp','startup-interlock.json.tmp','recovery-required.json','transaction.json','unknown']){
+   const extra=path.join(root,entry);
+   fs.writeFileSync(extra,'unverified',{mode:0o600});
+   assert.equal(fresh(),'blocked',entry);
+   assert.equal(fs.readFileSync(file,'utf8'),clear);
+   fs.unlinkSync(extra);
+   assert.equal(fresh(),'clear');
+  }
+  const extra=path.join(root,'migration-intent.json');
+  fs.symlinkSync(file,extra);assert.equal(fresh(),'blocked');fs.unlinkSync(extra);
+  fs.mkdirSync(extra,{mode:0o700});assert.equal(fresh(),'blocked');fs.rmdirSync(extra);
+  fs.writeFileSync(file,hold);assert.equal(fresh(),'blocked');
+  fs.writeFileSync(file,clear);assert.equal(fresh(),'clear');
+  fs.renameSync(root,root+'-moved');assert.equal(fresh(),'blocked');
+  fs.renameSync(root+'-moved',root);assert.equal(fresh(),'clear');
+ }finally{fs.rmSync(root,{recursive:true,force:true});fs.rmSync(root+'-moved',{recursive:true,force:true});}
 });
