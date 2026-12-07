@@ -241,3 +241,47 @@ test('combined quiescence inspects systemd UID and sockets under one real exclus
   assert.deepEqual(calls,['systemd','ps']);assert.equal(probeExclusiveLease(file),'verified');
  }finally{fs.rmSync(f.root,{recursive:true,force:true});}
 });
+
+test('real Linux TCP listeners and established connections block exclusive inspection', {timeout:15000}, async()=>{
+ if(process.platform!=='linux')return;
+ const net=require('node:net');
+ const {verifyProxySocketIdle,inspectUnderExclusiveLease,probeExclusiveLease}=require('./source-ai-gpu-maintenance-coordinator.support.cjs');
+ const f=fixture();
+ try{
+  const file=prepareMaintenanceLock(f.deps);
+  for(const host of ['127.0.0.1','::1']){
+   const sockets=new Set();
+   const server=net.createServer(socket=>{sockets.add(socket);socket.on('close',()=>sockets.delete(socket));socket.on('error',()=>{});});
+   let client;
+   try{
+    await new Promise((resolve,reject)=>{server.once('error',reject);server.listen({host,port:0},resolve);});
+    const port=server.address().port;
+    const config={version:2,proxyUid:'24001',address:'10.20.0.2',workerAddress:'10.20.0.3',iface:'eth0',tlsPort:String(port),upstreamPort:port===18080?'18081':'18080'};
+    const inspect=()=>inspectUnderExclusiveLease(file,()=>{
+     assert.equal(probeExclusiveLease(file),'busy');
+     return verifyProxySocketIdle(config);
+    });
+    assert.throws(inspect,/maintenance_socket_busy/);
+    assert.equal(probeExclusiveLease(file),'verified');
+    const accepted=new Promise(resolve=>server.once('connection',resolve));
+    client=net.createConnection({host,port});
+    await new Promise((resolve,reject)=>{client.once('connect',resolve);client.once('error',reject);});
+    await accepted;
+    // Stop listening but retain the accepted connection.
+    const closed=new Promise(resolve=>server.close(resolve));
+    assert.throws(inspect,/maintenance_socket_busy/);
+    assert.equal(probeExclusiveLease(file),'verified');
+    // Abort the accepted connection to avoid generating a local TIME-WAIT row.
+    for(const socket of sockets)socket.resetAndDestroy();
+    client.destroy();
+    await closed;
+    assert.equal(inspect(),'verified');
+    assert.equal(probeExclusiveLease(file),'verified');
+   }finally{
+    if(client)client.destroy();
+    for(const socket of sockets)socket.destroy();
+    if(server.listening)await new Promise(resolve=>server.close(resolve));
+   }
+  }
+ }finally{fs.rmSync(f.root,{recursive:true,force:true});}
+});
