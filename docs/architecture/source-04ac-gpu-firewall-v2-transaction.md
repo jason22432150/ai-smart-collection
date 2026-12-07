@@ -420,3 +420,115 @@ Next gate: independently reconcile V1/V2 journal and actual table state,
 then define explicit operator-approved migration and recovery procedures.
 V2 remains test-only; no production CLI, service activation, host changes,
 merge or iOS development is authorized by this evidence.
+
+
+## SOURCE-04AC-011-R38 — Migration and recovery design gates
+
+**Design only; not an executable production runbook.** R37 CI #516
+(Run ID 47871161675) passed all eight jobs at
+`a80c0d470eb0207e14cd9d12663ad55df216f700`. The cross-version test
+checks matched, incompatible and absent tables without mutation and
+rejects incompatible journal versions. This does not implement migration.
+
+### Admission and approval
+
+- Require an active, validated V1 journal and an exact live V1 table,
+  including an independently recomputed expected snapshot digest and
+  equality with the recorded digest. A missing table, terminal journal,
+  unknown version or inspection failure is not a migration source.
+- Bind a fresh, explicit operator approval to the host identity, installed
+  controller/unit versions, source journal bytes and digest, source table
+  digest, exact V2 config (including pinned UID), target policy and snapshot
+  digests, reviewed migration batch digest, maintenance window and unique
+  operation ID. Recheck all bindings under the locks; reject stale or
+  reused approvals. Approval format and replay prevention remain to be
+  implemented and reviewed.
+- Require a target-host review of routing, firewall managers, Docker,
+  NSS, proxy listeners and llama.cpp connectivity, with an independent
+  recovery access path. An existing managed V1 table needs a dedicated
+  migration audit, not a bypass of the first-install collision checks.
+- Preserve root-only durable evidence of the source journal, exact
+  reviewed policies and observed table, service state, approval and
+  operation ID before mutation. Verify backup readability and digests;
+  do not include credentials or private keys in the evidence.
+
+### Proposed transaction contract
+
+1. Prevent service starts through a separately verified persistent
+   maintenance interlock, including across reboot. Stop both units,
+   inspect their terminal state and process/socket quiescence. Merely
+   disabling units is insufficient; the existing no-journal condition
+   can skip restore. The interlock must block startup even if the journal
+   is missing, corrupt or incompatible. This interlock does not exist yet.
+2. Acquire the verified exclusive maintenance lease, then the transaction
+   directory lock, in that order. Retain the same lease and validate
+   path/inode identity through preflight, mutation and durable publication.
+   Repeat identity, quiescence, journal and live snapshot checks under
+   both locks. No unlocked handoff or nested reacquisition.
+3. Durably publish a separate migration intent/recovery record with source
+   and target digests and the operation ID, without removing the current
+   journal. Use a bounded, validated schema and atomic file replacement
+   with file and directory fsync. A failed or uncertain write stops the
+   operation. Neither old nor new service/controller may bypass this
+   record; the required production gate is not implemented yet.
+4. The proposed migration must replace only the dedicated table in one
+   atomic nft transaction, never a separate delete followed by create.
+   Validate the exact batch and expected snapshots with real isolated
+   nftables tests first. Do not flush unrelated tables or permit a
+   permissive intermediate state. Recheck source ownership immediately
+   before mutation. Advisory locks cannot exclude unrelated root writers;
+   external writers must be quiesced and reviewed.
+5. Verify the exact target table and identity, then durably publish a
+   validated V2 active journal, preserving the V1 evidence. Kernel and
+   filesystem commits are not atomic together: an interruption at any
+   boundary leaves the interlock in force and requires reconciliation.
+   Never infer completion from a successful nft exit code alone.
+6. Revalidate the journal, target table and intent, and durably record
+   completion before releasing locks. Service restart requires a separate
+   approved, V2-aware restore/start gate and a verified handoff to the
+   proxy shared lease. Check live mTLS and upstream health before declaring
+   availability. Failed health checks retain the maintenance hold.
+   The installed V1 restore unit cannot perform this handoff.
+
+### Recovery decision table (read-only classification first)
+
+| Durable evidence | Observed dedicated table | Required disposition |
+| --- | --- | --- |
+| Valid active V1 journal, no pending intent | Exact V1 | Eligible for fresh migration review only |
+| Valid active V2 journal, no pending intent | Exact V2 | Eligible for future V2 health/start review only |
+| Pending intent or uncertain commit | Exact V1 or exact V2 | Keep both services blocked; reconcile approval, backup and digests; require explicit recovery decision |
+| Prepared, failed or recovery_required journal | Any | Preserve evidence; no automatic restore, rollback or retry |
+| Active journal | Absent or mismatched | Block migration/start; independently review missing state or drift |
+| Terminal rolled_back journal | Absent | Retain terminal evidence; fresh installation requires separate approval |
+| Terminal journal | Present | Block; unexpected table requires investigation |
+| No journal | Absent or present | Not a migration source; present table is unmanaged |
+| Invalid/unknown journal, unsafe path, unreadable table or lost lease | Any/unknown | Block and preserve; never equate inspection failure with absence |
+
+Use the raw validated journal state together with the live snapshot and
+migration intent: the legacy V1 status can report missing or drift even
+for an uncertain journal. A status label alone is not recovery authority.
+A V1/V2 mismatch must not be fixed by relabeling the journal. Never remove
+the journal to let ConditionPathExists skip restore, replay a backup over
+an unverified live table, blindly delete a table, reset failure evidence
+before capture, or automatically remove a stale transaction directory.
+A reboot may release volatile locks but does not resolve persistent intent.
+
+### Required future acceptance
+
+- Test a persistent service interlock against start, dependency start,
+  reboot and older-controller paths, including absent/corrupt journals.
+- Test wrong host, stale/replayed approval, modified source/target digests,
+  unsafe backups, incompatible versions and changed identity/route.
+- Inject interruption before/after intent fsync, nft commit, journal
+  rename/directory fsync and completion publication; independently
+  classify exact V1, exact V2, absent, foreign and unreadable tables.
+- Verify atomic replacement in a disposable Linux network namespace,
+  unchanged unrelated tables, continuous lease and lock ordering,
+  contention/replacement, no blind mutation and explicit recovery.
+- Verify V2-aware restore/start ordering, failure containment and live
+  mTLS/upstream acceptance; repeat target-host review before requesting
+  production authorization.
+
+All of these are future implementation/acceptance gates. No migration
+CLI, new journal schema, service interlock, activation, merge, target-host
+operation or iOS development is authorized by this design document.
