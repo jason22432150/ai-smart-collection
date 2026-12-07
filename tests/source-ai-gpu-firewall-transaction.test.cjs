@@ -677,3 +677,46 @@ test('V2 maintenance lifecycle binds journal config and retains recovery on unce
  }finally{f.cleanup();}
  }
 });
+
+test('V2 shared maintenance status permits a live shared holder and never mutates journal or table',()=>{
+ if(process.platform!=='linux'||process.getuid()===0)return;
+ const {statusV2UnderMaintenance}=require('./source-ai-gpu-firewall-v2-transaction.support.cjs');
+ const {probeExclusiveLease}=require('./source-ai-gpu-maintenance-coordinator.support.cjs');
+ const {prepareMaintenanceLock}=require('../infra/gpu/source-ai-firewall-transaction.cjs').__testSupport;
+ const f=lifecycleFixture();let fd;
+ try{
+  const uid=process.getuid(),gid=process.getgid();
+  const passwd='source-ai-gpu:x:'+uid+':'+gid+'::/nonexistent:/usr/sbin/nologin',group='source-ai-gpu:x:'+gid+':';
+  const file=prepareMaintenanceLock({platform:'linux',uid,rootRequired:false,runDir:f.root,command(name,args){
+   if(name==='/usr/bin/getent')return {status:0,stdout:(args[0]==='passwd'?passwd:group)+'\n'};
+   if(name==='/usr/bin/id')return {status:0,stdout:String(gid)+'\n'};
+   return {status:126,stdout:''};
+  }});
+
+  doV2(f);const before=fs.readFileSync(journalFile(f),'utf8');f.calls.length=0;
+  const options={stateDir:f.stateDir};
+  fd=fs.openSync(file,'r');
+  assert.equal(spawnSync('/usr/bin/flock',['--shared','--nonblock','3'],{stdio:['ignore','pipe','pipe',fd],timeout:3000}).status,0);
+  const command=f.deps.command;
+  f.deps.command=args=>{
+   assert.equal(probeExclusiveLease(file),'busy');
+   assert.ok(fs.statSync(lockPath(f)).isDirectory());
+   assert.ok(args[0]==='--json'||args[0]==='--stateless');
+   return command(args);
+  };
+  f.deps.auditV2Fn=()=>assert.fail('status must not run apply audit');
+  assert.equal(statusV2UnderMaintenance(file,options,f.deps).status,'active');
+  f.table=null;assert.equal(statusV2UnderMaintenance(file,options,f.deps).status,'missing');
+  f.table='foreign';assert.equal(statusV2UnderMaintenance(file,options,f.deps).status,'drift');
+  f.table=expectedSnapshotV2(v2);
+  fs.mkdirSync(lockPath(f),{mode:0o700});f.calls.length=0;
+  assert.throws(()=>statusV2UnderMaintenance(file,options,f.deps),/gpu_firewall_transaction_busy/);
+  assert.equal(f.calls.length,0);fs.rmdirSync(lockPath(f));
+  fs.closeSync(fd);fd=fs.openSync(file,'r');
+  assert.equal(spawnSync('/usr/bin/flock',['--exclusive','--nonblock','3'],{stdio:['ignore','pipe','pipe',fd],timeout:3000}).status,0);
+  assert.deepEqual(statusV2UnderMaintenance(file,options,f.deps),{status:'busy'});
+  assert.equal(f.calls.length,0);fs.closeSync(fd);fd=undefined;
+  assert.equal(fs.readFileSync(journalFile(f),'utf8'),before);
+  assert.equal(f.table,expectedSnapshotV2(v2));assert.equal(probeExclusiveLease(file),'verified');
+ }finally{if(fd!==undefined)fs.closeSync(fd);f.cleanup();}
+});

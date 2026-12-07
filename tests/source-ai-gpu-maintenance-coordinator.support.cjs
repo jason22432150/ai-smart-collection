@@ -23,7 +23,7 @@ function coordinateMaintenance({stop,attempt,delay,maxAttempts=5}){
 // CI-only: validate the existing lock without creating or repairing it.
 // Match the production prepare-lock layout; non-root fixtures use their own
 // UID/GID. This is not a production trust boundary against arbitrary root.
-function inspectUnderExclusiveLease(lockPath,inspect){
+function inspectUnderLease(lockPath,inspect,mode){
  const fs=require('node:fs'),path=require('node:path');
  const {spawnSync}=require('node:child_process');
  if(process.platform!=='linux'||typeof lockPath!=='string'||!path.isAbsolute(lockPath)||path.resolve(lockPath)!==lockPath||typeof inspect!=='function')throw Error('maintenance_invalid_probe');
@@ -72,7 +72,7 @@ function inspectUnderExclusiveLease(lockPath,inspect){
  try{
   try{identity=trustedIdentity();initial=snapshot();fd=fs.openSync(lockPath,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);}catch{throw Error('maintenance_probe_failed');}
   verify();
-  const r=spawnSync('/usr/bin/flock',['--exclusive','--nonblock','--conflict-exit-code','75','3'],{stdio:['ignore','pipe','pipe',fd],timeout:3000});
+  const r=spawnSync('/usr/bin/flock',[mode==='shared'?'--shared':'--exclusive','--nonblock','--conflict-exit-code','75','3'],{stdio:['ignore','pipe','pipe',fd],timeout:3000});
   if(r.error||r.signal||r.status===null)throw Error('maintenance_probe_failed');
   verify();
   if(r.status===75)return 'busy';
@@ -88,6 +88,9 @@ function inspectUnderExclusiveLease(lockPath,inspect){
   return 'verified';
  }finally{if(fd!==undefined)fs.closeSync(fd);}
 }
+function inspectUnderExclusiveLease(lockPath,inspect){return inspectUnderLease(lockPath,inspect,'exclusive');}
+// Only trusted, synchronous read-only test operations may use this path.
+function inspectUnderSharedLease(lockPath,inspect){assertSyncOperation(inspect);return inspectUnderLease(lockPath,inspect,'shared');}
 // Use the same descriptor validation for a fixed read-only probe.
 function probeExclusiveLease(lockPath){return inspectUnderExclusiveLease(lockPath,()=>true);}
 // Strict read-only snapshot of the installed proxy unit. Call under the
@@ -188,4 +191,4 @@ function withCandidateTransactionLocks(lockPath,config,operation,options){
   return true;
  }),options);
 }
-module.exports={coordinateMaintenance,probeExclusiveLease,inspectUnderExclusiveLease,verifyProxyStopped,verifyProxyUidIdle,verifyProxySocketIdle,verifyRestoreStopped,inspectProxyQuiescence,withVerifiedMaintenance,withCandidateTransactionLocks};
+module.exports={inspectUnderSharedLease,coordinateMaintenance,probeExclusiveLease,inspectUnderExclusiveLease,verifyProxyStopped,verifyProxyUidIdle,verifyProxySocketIdle,verifyRestoreStopped,inspectProxyQuiescence,withVerifiedMaintenance,withCandidateTransactionLocks};

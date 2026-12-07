@@ -247,4 +247,30 @@ function runV2UnderMaintenance(lockPath,options,deps,inspection,operation){
 function applyV2UnderMaintenance(lockPath,options,deps,inspection){return runV2UnderMaintenance(lockPath,options,deps,inspection,'apply');}
 function restoreV2UnderMaintenance(lockPath,options,deps,inspection){return runV2UnderMaintenance(lockPath,options,deps,inspection,'restore');}
 function rollbackV2UnderMaintenance(lockPath,options,deps,inspection){return runV2UnderMaintenance(lockPath,options,deps,inspection,'rollback');}
-module.exports={applyV2UnderMaintenance,restoreV2UnderMaintenance,rollbackV2UnderMaintenance,applyV2Candidate,restoreV2Candidate,rollbackV2Candidate,statusV2Candidate,CONFIRM_V2,CONFIRM_ROLLBACK_V2,expectedSnapshotV2,validateJournal,normalizeSnapshot,sha};
+// Read-only candidate: shared maintenance lease permits the live proxy;
+// the existing inner directory lock serializes journal/table observations.
+function statusV2UnderMaintenance(lockPath,options,deps){
+ const {inspectUnderSharedLease}=require('./source-ai-gpu-maintenance-coordinator.support.cjs');
+ if(process.platform!=='linux'||process.getuid()===0||deps?.rootRequired!==false||
+    typeof lockPath!=='string'||deps.uid!==process.getuid()||
+    deps.tempRoot!==path.dirname(path.dirname(lockPath))||
+    options?.stateDir!==path.join(deps.tempRoot,'state')||deps.io!==undefined||
+    typeof deps.command!=='function'||typeof deps.identityV2Fn!=='function')throw fail('gpu_firewall_v2_activation_unavailable');
+ let result;
+ const outcome=inspectUnderSharedLease(lockPath,checkpoint=>{
+  const guarded={...deps,
+   command(args){
+    if(JSON.stringify(args)!==JSON.stringify(['--json','list','ruleset'])&&
+       JSON.stringify(args)!==JSON.stringify(['--stateless','list','table','inet','source_ai_gpu']))
+     throw fail('gpu_firewall_status_mutation_refused');
+    checkpoint();const r=deps.command(args);checkpoint();return r;
+   },
+   identityV2Fn(config){checkpoint();const r=deps.identityV2Fn(config);checkpoint();return r;},
+   auditV2Fn(){throw fail('gpu_firewall_status_mutation_refused');}
+  };
+  result=statusV2Candidate(options,guarded);
+  return result?.version===2&&typeof result.status==='string';
+ });
+ return outcome==='busy'?{status:'busy'}:result;
+}
+module.exports={statusV2UnderMaintenance,applyV2UnderMaintenance,restoreV2UnderMaintenance,rollbackV2UnderMaintenance,applyV2Candidate,restoreV2Candidate,rollbackV2Candidate,statusV2Candidate,CONFIRM_V2,CONFIRM_ROLLBACK_V2,expectedSnapshotV2,validateJournal,normalizeSnapshot,sha};
