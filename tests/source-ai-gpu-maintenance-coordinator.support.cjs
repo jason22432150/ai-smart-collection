@@ -68,4 +68,26 @@ function verifyProxyUidIdle(config,probe){
  if(idle.checks.proxy_uid_idle!=='pass'||idle.findings.length)throw Error('maintenance_uid_unverified');
  return true;
 }
-module.exports={coordinateMaintenance,probeExclusiveLease,inspectUnderExclusiveLease,verifyProxyStopped,verifyProxyUidIdle};
+// Inspect all TCP states on the dedicated local TLS port, including IPv6,
+// wildcard listeners and residual connections. A TIME-WAIT row is
+// conservatively a blocker too. Only the current network namespace is visible.
+function verifyProxySocketIdle(config,command=require('node:child_process').spawnSync){
+ require('../infra/gpu/source-ai-firewall-policy.cjs').renderV2(config);
+ const r=command('/usr/bin/ss',['-H','-n','-t','-a','state','all','sport','=',':'+config.tlsPort],{encoding:'utf8',timeout:3000,maxBuffer:2*1024*1024});
+ if(!r||r.error||r.signal||r.status!==0||typeof r.stdout!=='string'||typeof r.stderr!=='string'||r.stderr.trim())throw Error('maintenance_socket_unverified');
+ // The kernel-side port filter means any nonempty output is a blocker;
+ // no parsing or assumptions about endpoint formatting are needed.
+ if(r.stdout.trim())throw Error('maintenance_socket_busy');
+ return true;
+}
+function inspectProxyQuiescence(lockPath,config,{systemdCommand,uidProbe,socketCommand}={}){
+ require('../infra/gpu/source-ai-firewall-policy.cjs').renderV2(config);
+ return inspectUnderExclusiveLease(lockPath,()=>{
+  verifyProxyStopped(systemdCommand);
+  verifyProxyUidIdle(config,uidProbe);
+  verifyProxySocketIdle(config,socketCommand);
+  // Recheck unit state after the other point-in-time inspections.
+  return verifyProxyStopped(systemdCommand);
+ });
+}
+module.exports={coordinateMaintenance,probeExclusiveLease,inspectUnderExclusiveLease,verifyProxyStopped,verifyProxyUidIdle,verifyProxySocketIdle,inspectProxyQuiescence};

@@ -206,3 +206,38 @@ test('UID quiescence requires verified identity and all four process UID fields 
   }finally{fs.rmSync(f.root,{recursive:true,force:true});}
  }
 });
+
+test('TCP quiescence rejects all matching local-port rows and ambiguous command results',()=>{
+ const {verifyProxySocketIdle}=require('./source-ai-gpu-maintenance-coordinator.support.cjs');
+ const config={version:2,proxyUid:'24001',address:'10.20.0.2',workerAddress:'10.20.0.3',iface:'eth0',tlsPort:'18443',upstreamPort:'18080'};
+ const clean={status:0,stdout:'',stderr:''};
+ assert.equal(verifyProxySocketIdle(config,(name,args,opts)=>{
+  assert.equal(name,'/usr/bin/ss');assert.deepEqual(args,['-H','-n','-t','-a','state','all','sport','=',':18443']);assert.equal(opts.timeout,3000);return clean;
+ }),true);
+ for(const row of ['LISTEN 0 128 0.0.0.0:18443 0.0.0.0:*','LISTEN 0 128 [::]:18443 [::]:*','ESTAB 0 0 10.20.0.2:18443 10.20.0.3:12345','TIME-WAIT 0 0 10.20.0.2:18443 10.20.0.3:12345','unexpected output']){
+  assert.throws(()=>verifyProxySocketIdle(config,()=>({...clean,stdout:row+'\n'})),/maintenance_socket_busy/);
+ }
+ for(const failure of [{...clean,status:1},{...clean,error:Error('timeout')},{...clean,signal:'SIGTERM'},{...clean,stderr:'inspection warning'},{...clean,stdout:undefined}]){
+  assert.throws(()=>verifyProxySocketIdle(config,()=>failure),/maintenance_socket_unverified/);
+ }
+});
+test('combined quiescence inspects systemd UID and sockets under one real exclusive lease',()=>{
+ if(process.platform!=='linux')return;
+ const {inspectProxyQuiescence,probeExclusiveLease}=require('./source-ai-gpu-maintenance-coordinator.support.cjs');
+ const config={version:2,proxyUid:'24001',address:'10.20.0.2',workerAddress:'10.20.0.3',iface:'eth0',tlsPort:'18443',upstreamPort:'18080'};
+ const f=fixture();try{
+  const file=prepareMaintenanceLock(f.deps),calls=[];
+  const locked=()=>assert.equal(probeExclusiveLease(file),'busy');
+  const options={
+   systemdCommand:()=>{locked();calls.push('systemd');return {status:0,stdout:'Id=source-ai-gpu-proxy.service\nLoadState=loaded\nActiveState=inactive\nSubState=dead\nMainPID=0\nControlPID=0\nJob=\n'};},
+   uidProbe:{platform:'linux',command(name,args){locked();if(name==='ps'){calls.push('ps');return {status:0,stdout:'0 0 0 0 1\n'};}return {status:0,stdout:args[0]==='passwd'?'source-ai-gpu:x:24001:24002::/nonexistent:/usr/sbin/nologin\n':'source-ai-gpu:x:24002:\n'};}},
+   socketCommand:()=>{locked();calls.push('socket');return {status:0,stdout:'',stderr:''};}
+  };
+  assert.equal(inspectProxyQuiescence(file,config,options),'verified');
+  assert.deepEqual(calls,['systemd','ps','socket','systemd']);
+  assert.equal(probeExclusiveLease(file),'verified');
+  calls.length=0;
+  assert.throws(()=>inspectProxyQuiescence(file,config,{...options,socketCommand:()=>{locked();return {status:0,stdout:'LISTEN',stderr:''};}}),/maintenance_socket_busy/);
+  assert.deepEqual(calls,['systemd','ps']);assert.equal(probeExclusiveLease(file),'verified');
+ }finally{fs.rmSync(f.root,{recursive:true,force:true});}
+});
