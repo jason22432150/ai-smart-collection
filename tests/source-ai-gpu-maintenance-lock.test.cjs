@@ -828,3 +828,91 @@ test('R46 normal publication synchronizes all five stages in order',()=>{
   }
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+
+// R47: shared admission is read-only and must start from fresh evidence
+// after any exclusive maintenance lease has ended. Pass the SAME open file
+// description to a representative service process, without lock conversion.
+// This is not the installed systemd service or a production admission gate.
+function r47Probe(lock,mode,expected){
+ const result=spawnSync('/usr/bin/flock',['--'+mode,'--nonblock','--conflict-exit-code','75',lock,'/usr/bin/true'],{encoding:'utf8',timeout:3000});
+ assert.ifError(result.error);assert.equal(result.signal,null);assert.equal(result.status,expected,result.stderr);
+}
+function r47Acquire(fd){
+ const result=spawnSync('/usr/bin/flock',['--shared','--nonblock','--conflict-exit-code','75','3'],{stdio:['ignore','pipe','pipe',fd],timeout:3000});
+ assert.ifError(result.error);assert.equal(result.signal,null);assert.equal(result.status,0,result.stderr?.toString());
+}
+function r47Ready(child){
+ return new Promise((resolve,reject)=>{
+  let output='';
+  const timer=setTimeout(()=>finish(Error('handoff_readiness_timeout')),5000);
+  function finish(error){
+   clearTimeout(timer);child.stdout.off('data',data);child.off('exit',exit);child.off('error',fail);
+   if(error)reject(error);else resolve();
+  }
+  function data(chunk){
+   output+=chunk.toString('utf8');
+   if(output==='ready\n')finish();
+   else if(!'ready\n'.startsWith(output))finish(Error('handoff_invalid_readiness'));
+  }
+  function exit(code,signal){finish(Error('handoff_exit:'+code+':'+signal));}
+  function fail(error){finish(error);}
+  child.stdout.on('data',data);child.once('exit',exit);child.once('error',fail);
+ });
+}
+test('R47 shared admission descriptor handoff excludes writers through child lifetime and exit',async()=>{
+ assert.equal(process.platform,'linux');assert.ok(fs.existsSync('/usr/bin/flock'));
+ for(const termination of ['normal','SIGKILL']){
+  const outer=fs.mkdtempSync(path.join(os.tmpdir(),'gpu-handoff-r47-'));
+  const lock=path.join(outer,'maintenance.lock'),evidence=r45Fixture();
+  let fd,child,closed;
+  try{
+   fs.writeFileSync(lock,'',{mode:0o600,flag:'wx'});
+   fd=fs.openSync(lock,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+   const identity=fs.fstatSync(fd);r47Acquire(fd);
+   r47Probe(lock,'exclusive',75);
+   // Fresh consistency check while holding shared admission lease.
+   assert.equal(r45EvidenceConsistency(evidence.root,evidence.trust,evidence.live),'consistent-only');
+   const script='const fs=require("node:fs"),assert=require("node:assert/strict");const s=fs.fstatSync(3);assert.equal(String(s.dev),process.argv[1]);assert.equal(String(s.ino),process.argv[2]);process.stdout.write("ready\\n");process.stdin.resume();process.stdin.once("end",()=>process.exit(0));';
+   child=spawn(process.execPath,['-e',script,String(identity.dev),String(identity.ino)],{stdio:['pipe','pipe','ignore',fd]});
+   closed=new Promise(resolve=>child.once('close',(code,signal)=>resolve({code,signal})));
+   await r47Ready(child);
+   r47Probe(lock,'exclusive',75);
+   // Close only the parent's descriptor. Never LOCK_UN the inherited OFD.
+   fs.closeSync(fd);fd=undefined;
+   assert.equal(fs.statSync(lock).ino,identity.ino);
+   r47Probe(lock,'exclusive',75);r47Probe(lock,'shared',0);
+   if(termination==='normal')child.stdin.end();else child.kill(termination);
+   const outcome=await closed;
+   assert.deepEqual(outcome,termination==='normal'?{code:0,signal:null}:{code:null,signal:'SIGKILL'});
+   r47Probe(lock,'exclusive',0);
+  }finally{
+   if(child&&child.exitCode===null&&child.signalCode===null){child.kill('SIGKILL');await closed;}
+   if(fd!==undefined)fs.closeSync(fd);
+   fs.rmSync(outer,{recursive:true,force:true});fs.rmSync(evidence.root,{recursive:true,force:true});
+  }
+ }
+});
+test('R47 failed child readiness retains parent lease and rejects stale evidence',()=>{
+ assert.equal(process.platform,'linux');assert.ok(fs.existsSync('/usr/bin/flock'));
+ const outer=fs.mkdtempSync(path.join(os.tmpdir(),'gpu-handoff-r47-failure-'));
+ const lock=path.join(outer,'maintenance.lock'),evidence=r45Fixture();let fd;
+ try{
+  fs.writeFileSync(lock,'',{mode:0o600,flag:'wx'});
+  fd=fs.openSync(lock,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);r47Acquire(fd);
+  assert.equal(r45EvidenceConsistency(evidence.root,evidence.trust,evidence.live),'consistent-only');
+  const failed=spawnSync(process.execPath,['-e','process.exit(73)'],{stdio:['ignore','pipe','pipe',fd],timeout:3000});
+  assert.ifError(failed.error);assert.equal(failed.status,73);assert.equal(failed.stdout.length,0);
+  r47Probe(lock,'exclusive',75);
+  // A new attempt must evaluate fresh evidence, not reuse the earlier result.
+  evidence.live.tableDigest='c'.repeat(64);
+  const before=evidence.snapshot();
+  assert.equal(r45EvidenceConsistency(evidence.root,evidence.trust,evidence.live),'blocked');
+  assert.deepEqual(evidence.snapshot(),before);
+  r47Probe(lock,'exclusive',75);
+  fs.closeSync(fd);fd=undefined;r47Probe(lock,'exclusive',0);
+ }finally{
+  if(fd!==undefined)fs.closeSync(fd);
+  fs.rmSync(outer,{recursive:true,force:true});fs.rmSync(evidence.root,{recursive:true,force:true});
+ }
+});
