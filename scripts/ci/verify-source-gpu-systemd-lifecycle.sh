@@ -959,7 +959,9 @@ PYTHON
   /usr/bin/python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$handoff_dir/notify.py"
 
   notify_start() {
-    systemd-run --quiet --no-block --unit="$handoff_unit" --property=Type=notify --property=NotifyAccess=main \
+    local policy="${2:-main}"
+    case "$policy" in main|all) ;; *) return 1 ;; esac
+    systemd-run --quiet --no-block --unit="$handoff_unit" --property=Type=notify --property=NotifyAccess="$policy" \
       --property=TimeoutStartSec=12s --property=TimeoutStopSec=5s --property=Restart=no \
       --property=KillMode=control-group --property=NoNewPrivileges=yes \
       --property=User="$handoff_user" --property=Group="$handoff_user" \
@@ -968,7 +970,7 @@ PYTHON
       /usr/bin/python3 "$handoff_dir/notify.py" "$handoff_dir" "$1" "$handoff_uid" "$handoff_gid"
   }
   notify_observed() {
-    local i reported_main reported_child reported_mode extra
+    local i reported_main reported_child reported_mode extra policy="${2:-main}"
     for i in $(seq 1 60); do
       if [ -s "$handoff_dir/observations/notify.sent" ]; then break; fi
       sleep 0.1
@@ -982,7 +984,7 @@ PYTHON
     test "$(awk '/^PPid:/ {print $2}' "/proc/$reported_child/status")" = "$reported_main"
     test "$(awk '/^Uid:/ {print $2}' "/proc/$reported_main/status")" = "$handoff_uid"
     test "$(awk '/^Uid:/ {print $2}' "/proc/$reported_child/status")" = "$handoff_uid"
-    test "$(systemctl show --property=NotifyAccess --value "$handoff_unit")" = main
+    test "$(systemctl show --property=NotifyAccess --value "$handoff_unit")" = "$policy"
     handoff_blocked
   }
   notify_start main
@@ -1026,6 +1028,36 @@ PYTHON
   systemctl stop "$handoff_unit"
   handoff_finish
   rm -- "$handoff_dir/observations/notify.sent"
+  # R57: matched positive controls. Use exactly the same sender, account,
+  # lease, unit name and timeout; only NotifyAccess changes. The child-only
+  # mode never sends READY from the main process.
+  for sender in child main; do
+    notify_start "$sender" all
+    notify_observed "$sender" all
+    for i in $(seq 1 50); do
+      if systemctl is-active --quiet "$handoff_unit"; then break; fi
+      sleep 0.1
+    done
+    systemctl is-active --quiet "$handoff_unit"
+    handoff_blocked
+    systemctl stop "$handoff_unit"
+    handoff_finish
+    rm -- "$handoff_dir/observations/notify.sent"
+  done
+
+  # Restore the strict test policy and verify a fresh main-origin start.
+  notify_start main main
+  notify_observed main main
+  for i in $(seq 1 50); do
+    if systemctl is-active --quiet "$handoff_unit"; then break; fi
+    sleep 0.1
+  done
+  systemctl is-active --quiet "$handoff_unit"
+  handoff_blocked
+  systemctl stop "$handoff_unit"
+  handoff_finish
+  rm -- "$handoff_dir/observations/notify.sent"
+  printf 'SOURCE-04AC-011-R57 matched notification policy controls: PASS\n'
   printf 'SOURCE-04AC-011-R56 bounded terminal handoff cleanup: PASS\n'
   printf 'SOURCE-04AC-011-R54 main-only systemd notification boundary: PASS\n'
   printf 'SOURCE-04AC-011-R52 non-root handoff privilege boundary: PASS\n'
