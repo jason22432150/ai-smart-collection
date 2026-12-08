@@ -561,3 +561,25 @@ before that removal's directory fsync is not injected or validated. Real
 proxy/restore systemd units, production controller, V1-to-V2 migration,
 persistent host storage and GPU host remain unchanged. R41 CI and deployment
 acceptance are separate gates; no merge, production activation or iOS work.
+
+
+## SOURCE-04AC-011-R42 — Final intent removal boundary
+
+R41 CI #520 (Run ID 47970081814, Attempt 1) passed all eight jobs on
+fbd3fde9f2b17ac095eda01a9e0812c4683c0634. Native GPU job logs confirm
+both R41 cases executed, with 25 maintenance-lock tests passing and no skips.
+
+R42 extends the isolated fixture with termination immediately after intent
+unlink and after directory fsync. For either checkpoint, a new reader sees
+the same namespace: clear for a clear transition and blocked for hold.
+This is a **negative security finding**, not evidence of durable clearance:
+the read-only classifier cannot distinguish unsynchronized removal from
+synchronized removal. A process restart is not a filesystem power-loss test.
+
+Production admission remains blocked pending a separately reviewed protocol:
+continuous writer/startup coordination, durable completion and independent
+journal/table/approval reconciliation, and explicit recovery when evidence
+is uncertain. Do not infer approval from a clear record, remove unknown
+markers, or authorize startup from this fixture. Concurrent writers, actual
+power loss and service integration remain unverified. No production changes,
+migration, merge or iOS work. R42 CI pending.

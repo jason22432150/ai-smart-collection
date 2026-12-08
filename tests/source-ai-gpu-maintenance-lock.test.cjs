@@ -581,7 +581,7 @@ function publishPersistentInterlockFixture(root,next,exitAfter){
   fs.fsyncSync(directory);stop('record-directory-synced');
   // No injection after marker removal: its directory fsync is a separate
   // unresolved production admission/recovery boundary, not covered by R41.
-  fs.unlinkSync(marker);fs.fsyncSync(directory);
+  fs.unlinkSync(marker);stop('intent-removed');fs.fsyncSync(directory);stop('intent-removal-synced');
  }finally{fs.closeSync(directory);}
 }
 
@@ -627,4 +627,29 @@ test('R41 isolated publication requires an exact safe predecessor and only clear
   assert.throws(()=>publishPersistentInterlockFixture(root,'clear'),/fixture_unsafe_precondition/);
   assert.equal(fresh(),'blocked');
  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+
+// R42: distinguish visible state after unlink from proven durable admission.
+// A fresh process is not a power-loss simulator. This regression deliberately
+// demonstrates the read-only classifier's limitation, not production clearance.
+test('R42 final intent removal exposes clear before directory sync and requires a separate admission gate',()=>{
+ const clear='{"version":1,"state":"clear"}\n',hold='{"version":1,"state":"hold"}\n';
+ for(const next of ['hold','clear'])for(const phase of ['intent-removed','intent-removal-synced']){
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'gpu-interlock-r42-'));
+  const file=path.join(root,'startup-interlock.json');
+  try{
+   fs.writeFileSync(file,next==='hold'?clear:hold,{mode:0o600});
+   const script='const publish='+publishPersistentInterlockFixture.toString()+';publish(process.argv[1],process.argv[2],process.argv[3]);';
+   const child=spawnSync(process.execPath,['-e',script,root,next,phase],{encoding:'utf8',timeout:5000});
+   assert.equal(child.status,73,child.stderr);
+   assert.deepEqual(fs.readdirSync(root),['startup-interlock.json']);
+   assert.equal(fs.readFileSync(file,'utf8'),next==='hold'?hold:clear);
+   const observed=spawnSync(process.execPath,['-e','const inspect='+inspectPersistentStartupFixture.toString()+';process.stdout.write(inspect(process.argv[1]));',root],{encoding:'utf8',timeout:5000});
+   assert.equal(observed.status,0,observed.stderr);
+   assert.equal(observed.stdout,next==='clear'?'clear':'blocked',phase);
+   // Both checkpoints are observationally indistinguishable to the reader.
+   // Never use this observation as authority to start a real service.
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+ }
 });
