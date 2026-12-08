@@ -253,6 +253,8 @@ jobs:
           test "$(grep -Fxc 'SOURCE-04AC-011-R50 restart and readiness timeout: PASS' "$RUNNER_TEMP/gpu-systemd-acceptance.log")" -eq 1
           test "$(grep -Fxc 'SOURCE-04AC-011-R52 non-root handoff privilege boundary: PASS' "$RUNNER_TEMP/gpu-systemd-acceptance.log")" -eq 1
           test "$(grep -Fxc 'SOURCE-04AC-011-R54 main-only systemd notification boundary: PASS' "$RUNNER_TEMP/gpu-systemd-acceptance.log")" -eq 1
+          test "$(grep -Fxc 'SOURCE-04AC-011-R56 bounded terminal handoff cleanup: PASS' "$RUNNER_TEMP/gpu-systemd-acceptance.log")" -eq 1
+          test "$(grep -Fxc 'SOURCE-04AC-011-R57 matched notification policy controls: PASS' "$RUNNER_TEMP/gpu-systemd-acceptance.log")" -eq 1
       - name: SOURCE-04AC-011-R49 require transient handoff resource cleanup
         run: |
           set -euo pipefail
