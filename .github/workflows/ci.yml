@@ -251,6 +251,7 @@ jobs:
           grep -Fxq 'SOURCE-04AC-011-R23 bounded native maintenance retries: PASS' "$RUNNER_TEMP/gpu-systemd-acceptance.log"
           test "$(grep -Fxc 'SOURCE-04AC-011-R48 transient systemd shared lease lifecycle: PASS' "$RUNNER_TEMP/gpu-systemd-acceptance.log")" -eq 1
           test "$(grep -Fxc 'SOURCE-04AC-011-R50 restart and readiness timeout: PASS' "$RUNNER_TEMP/gpu-systemd-acceptance.log")" -eq 1
+          test "$(grep -Fxc 'SOURCE-04AC-011-R52 non-root handoff privilege boundary: PASS' "$RUNNER_TEMP/gpu-systemd-acceptance.log")" -eq 1
       - name: SOURCE-04AC-011-R49 require transient handoff resource cleanup
         run: |
           set -euo pipefail
@@ -261,6 +262,22 @@ jobs:
             exit 1
           fi
           printf 'SOURCE-04AC-011-R49 transient fixture cleanup: PASS\n'
+      - name: SOURCE-04AC-011-R53 require transient handoff identity cleanup
+        run: |
+          set -euo pipefail
+          for database in passwd group; do
+            if getent "$database" source-ai-handoff-ci; then
+              printf 'Unexpected remaining R52 fixture identity in %s\n' "$database" >&2
+              exit 1
+            else
+              rc=$?
+              if [ "$rc" -ne 2 ]; then
+                printf 'R52 fixture identity lookup failed in %s (exit %s)\n' "$database" "$rc" >&2
+                exit 1
+              fi
+            fi
+          done
+          printf 'SOURCE-04AC-011-R53 fixture identity cleanup: PASS\n'
   api-integration:
     name: NestJS + PostgreSQL E2E
     runs-on: ubuntu-latest
