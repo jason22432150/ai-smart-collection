@@ -252,6 +252,7 @@ jobs:
           test "$(grep -Fxc 'SOURCE-04AC-011-R48 transient systemd shared lease lifecycle: PASS' "$RUNNER_TEMP/gpu-systemd-acceptance.log")" -eq 1
           test "$(grep -Fxc 'SOURCE-04AC-011-R50 restart and readiness timeout: PASS' "$RUNNER_TEMP/gpu-systemd-acceptance.log")" -eq 1
           test "$(grep -Fxc 'SOURCE-04AC-011-R52 non-root handoff privilege boundary: PASS' "$RUNNER_TEMP/gpu-systemd-acceptance.log")" -eq 1
+          test "$(grep -Fxc 'SOURCE-04AC-011-R54 main-only systemd notification boundary: PASS' "$RUNNER_TEMP/gpu-systemd-acceptance.log")" -eq 1
       - name: SOURCE-04AC-011-R49 require transient handoff resource cleanup
         run: |
           set -euo pipefail
@@ -278,6 +279,17 @@ jobs:
             fi
           done
           printf 'SOURCE-04AC-011-R53 fixture identity cleanup: PASS\n'
+      - name: SOURCE-04AC-011-R55 require transient unit file cleanup
+        run: |
+          set -euo pipefail
+          # Match both the original R48 unit and the R54 -notify.service unit.
+          # Read-only: never remove an unexpected artifact to make CI pass.
+          remaining_files="$(sudo find /run/systemd/transient /run/systemd/system -maxdepth 1 -name 'source-ai-handoff-r48-*' -print)"
+          if [ -n "$remaining_files" ]; then
+            printf 'Unexpected remaining handoff unit files or drop-ins:\n%s\n' "$remaining_files" >&2
+            exit 1
+          fi
+          printf 'SOURCE-04AC-011-R55 transient unit file cleanup: PASS\n'
   api-integration:
     name: NestJS + PostgreSQL E2E
     runs-on: ubuntu-latest
