@@ -647,6 +647,8 @@ systemctl daemon-reload
   set -euo pipefail
   handoff_dir="$(mktemp -d /run/source-ai-handoff-r48-XXXXXXXX)"
   handoff_unit="source-ai-handoff-r48-$(basename "$handoff_dir" | sed 's/^source-ai-handoff-r48-//').service"
+  handoff_user=source-ai-handoff-ci
+  handoff_user_created=0
   handoff_cleanup() {
     local rc=$?
     trap - EXIT
@@ -656,27 +658,61 @@ systemctl daemon-reload
     fi
     systemctl stop "$handoff_unit" >/dev/null 2>&1 || true
     systemctl reset-failed "$handoff_unit" >/dev/null 2>&1 || true
-    rm -rf -- "$handoff_dir"
+    rm -rf -- "$handoff_dir" || rc=1
+    if [ "$handoff_user_created" = 1 ]; then
+      userdel "$handoff_user" || rc=1
+      if getent group "$handoff_user" >/dev/null; then groupdel "$handoff_user" || rc=1; fi
+      if getent passwd "$handoff_user" >/dev/null || getent group "$handoff_user" >/dev/null; then rc=1; fi
+    fi
     exit "$rc"
   }
   trap handoff_cleanup EXIT
   test "$(systemctl show --property=LoadState --value "$handoff_unit")" = not-found
-  touch "$handoff_dir/maintenance.lock"
-  chmod 0600 "$handoff_dir/maintenance.lock"
+  # R52: separate disposable identity; never reuse the installed proxy account.
+  for database in passwd group; do
+    if getent "$database" "$handoff_user" >/dev/null; then echo 'R52 fixture identity conflict' >&2; exit 1; else test "$?" -eq 2; fi
+  done
+  useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$handoff_user"
+  handoff_user_created=1
+  handoff_uid="$(id -u "$handoff_user")"
+  handoff_gid="$(id -g "$handoff_user")"
+  test "$handoff_uid" -gt 0
+  test "$handoff_gid" -gt 0
+  test "$(id -G "$handoff_user")" = "$handoff_gid"
+  chown root:"$handoff_user" "$handoff_dir"
+  chmod 0750 "$handoff_dir"
+  install -o root -g "$handoff_user" -m 0640 /dev/null "$handoff_dir/maintenance.lock"
+  install -o root -g "$handoff_user" -m 0640 /dev/null "$handoff_dir/evidence"
+  install -d -o "$handoff_user" -g "$handoff_user" -m 0700 "$handoff_dir/observations"
   printf 'clear\n' > "$handoff_dir/evidence"
   cat > "$handoff_dir/service.cjs" <<'NODE'
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const {spawn,spawnSync}=require('node:child_process');
-const [root,mode]=process.argv.slice(2);
+const [root,mode,uid,gid]=process.argv.slice(2);
+assert.equal(process.getuid(),Number(uid));assert.equal(process.getgid(),Number(gid));
+assert.notEqual(process.getuid(),0);
+assert.deepEqual(process.getgroups(),[Number(gid)]);
+const status=fs.readFileSync('/proc/self/status','utf8');
+assert.match(status,/^NoNewPrivs:\s+1$/m);
+assert.match(status,/^CapEff:\s+0+$/m);
+assert.match(status,/^CapBnd:\s+0+$/m);
+for(const name of ['maintenance.lock','evidence','service.cjs']){
+ const p=path.join(root,name);
+ assert.equal(fs.statSync(p).uid,0);
+ assert.throws(()=>{const f=fs.openSync(p,fs.constants.O_WRONLY);fs.closeSync(f);},e=>['EACCES','EROFS'].includes(e.code));
+}
+assert.ok(process.env.NOTIFY_SOCKET);
+const childEnv={...process.env};
+delete childEnv.NOTIFY_SOCKET;
 const lock=path.join(root,'maintenance.lock');
 const fd=fs.openSync(lock,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
 const identity=fs.fstatSync(fd);
-const held=spawnSync('/usr/bin/flock',['--shared','--nonblock','--conflict-exit-code','75','3'],{stdio:['ignore','pipe','pipe',fd],timeout:3000});
+const held=spawnSync('/usr/bin/flock',['--shared','--nonblock','--conflict-exit-code','75','3'],{stdio:['ignore','pipe','pipe',fd],env:childEnv,timeout:3000});
 if(held.error||held.signal||held.status!==0){fs.closeSync(fd);process.exit(held.status===75?75:74);}
 if(fs.readFileSync(path.join(root,'evidence'),'utf8')!=='clear\n'){fs.closeSync(fd);process.exit(73);}
-const code='const fs=require("node:fs"),assert=require("node:assert/strict");const s=fs.fstatSync(3);assert.equal(String(s.dev),process.argv[1]);assert.equal(String(s.ino),process.argv[2]);if(process.argv[3]==="fail-child")process.exit(73);if(process.argv[3]!=="no-ready"&&process.argv[3]!=="manager-timeout")process.stdout.write("ready\\n");setInterval(()=>{},1000);';
-const child=spawn(process.execPath,['-e',code,String(identity.dev),String(identity.ino),mode],{stdio:['ignore','pipe','inherit',fd]});
+const code='const fs=require("node:fs"),assert=require("node:assert/strict");const s=fs.fstatSync(3);assert.equal(String(s.dev),process.argv[1]);assert.equal(String(s.ino),process.argv[2]);assert.equal(process.getuid(),Number(process.argv[4]));assert.equal(process.getgid(),Number(process.argv[5]));assert.equal(process.env.NOTIFY_SOCKET,undefined);if(process.argv[3]==="fail-child")process.exit(73);if(process.argv[3]!=="no-ready"&&process.argv[3]!=="manager-timeout")process.stdout.write("ready\\n");setInterval(()=>{},1000);';
+const child=spawn(process.execPath,['-e',code,String(identity.dev),String(identity.ino),mode,uid,gid],{stdio:['ignore','pipe','inherit',fd],env:childEnv});
 let ready=false,closed=false,output='';
 const release=()=>{if(!closed){fs.closeSync(fd);closed=true;}};
 const fail=()=>{release();child.kill('SIGKILL');process.exit(74);};
@@ -690,12 +726,14 @@ child.stdout.on('data',chunk=>{
  const current=fs.lstatSync(lock);
  assert.equal(current.dev,identity.dev);assert.equal(current.ino,identity.ino);
  release(); // child still owns the same locked open file description
- fs.writeFileSync(path.join(root,'ready'),String(child.pid)+'\n',{mode:0o600,flag:'wx'});
+ fs.writeFileSync(path.join(root,'observations','ready'),String(child.pid)+'\n',{mode:0o600,flag:'wx'});
  const notify=spawnSync('/usr/bin/systemd-notify',['--ready'],{encoding:'utf8',timeout:3000});
  if(notify.error||notify.signal||notify.status!==0)fail();
  ready=true;clearTimeout(timer);
 });
 NODE
+  chown root:"$handoff_user" "$handoff_dir/service.cjs"
+  chmod 0640 "$handoff_dir/service.cjs"
   # Transient unit names are unique; start failures are not accepted as success.
   handoff_start() {
     local start_timeout=12s
@@ -703,7 +741,10 @@ NODE
     systemd-run --quiet --unit="$handoff_unit" --property=Type=notify --property=NotifyAccess=all \
       --property=TimeoutStartSec="$start_timeout" --property=TimeoutStopSec=5s --property=Restart=no \
       --property=KillMode=control-group --property=NoNewPrivileges=yes \
-      /usr/bin/node "$handoff_dir/service.cjs" "$handoff_dir" "$1"
+      --property=User="$handoff_user" --property=Group="$handoff_user" \
+      --property=CapabilityBoundingSet= --property=ProtectSystem=strict \
+      --property=ReadWritePaths="$handoff_dir/observations" \
+      /usr/bin/node "$handoff_dir/service.cjs" "$handoff_dir" "$1" "$handoff_uid" "$handoff_gid"
   }
   handoff_released() {
     /usr/bin/flock --exclusive --nonblock --conflict-exit-code 75 "$handoff_dir/maintenance.lock" /usr/bin/true
@@ -727,19 +768,31 @@ NODE
     test "$(systemctl show --property=ActiveState --value "$handoff_unit")" = failed
     test "$(systemctl show --property=Result --value "$handoff_unit")" = exit-code
     test "$(systemctl show --property=ExecMainStatus --value "$handoff_unit")" = "$expected"
-    test ! -e "$handoff_dir/ready"
+    test ! -e "$handoff_dir/observations/ready"
     handoff_released
     handoff_wait_unloaded
   }
   handoff_start normal
   systemctl is-active --quiet "$handoff_unit"
-  test -s "$handoff_dir/ready"
+  test -s "$handoff_dir/observations/ready"
   handoff_blocked
   /usr/bin/flock --shared --nonblock "$handoff_dir/maintenance.lock" /usr/bin/true
+  main_pid="$(systemctl show --property=MainPID --value "$handoff_unit")"
+  child_pid="$(cat "$handoff_dir/observations/ready")"
+  for observed_pid in "$main_pid" "$child_pid"; do
+    [[ "$observed_pid" =~ ^[1-9][0-9]*$ ]]
+    test "$(awk '/^Uid:/ {print $2}' "/proc/$observed_pid/status")" = "$handoff_uid"
+    test "$(awk '/^Gid:/ {print $2}' "/proc/$observed_pid/status")" = "$handoff_gid"
+    test "$(awk '/^NoNewPrivs:/ {print $2}' "/proc/$observed_pid/status")" = 1
+    test "$(awk '/^CapEff:/ {print $2}' "/proc/$observed_pid/status")" = 0000000000000000
+    test "$(awk '/^CapBnd:/ {print $2}' "/proc/$observed_pid/status")" = 0000000000000000
+  done
+  test "$(stat -c '%u:%g:%a' "$handoff_dir/maintenance.lock")" = "0:$handoff_gid:640"
+  test "$(stat -c '%u:%g:%a' "$handoff_dir/evidence")" = "0:$handoff_gid:640"
   systemctl stop "$handoff_unit"
   handoff_released
   handoff_wait_unloaded
-  rm -- "$handoff_dir/ready"
+  rm -- "$handoff_dir/observations/ready"
 
   # Contention must fail with 75 before readiness; do not release the writer
   # until the attempt is finished. The fixture lock is unrelated to production.
@@ -747,7 +800,7 @@ NODE
   /usr/bin/flock --exclusive --nonblock 9
   if handoff_start normal; then echo 'R48 unexpected startup under contention' >&2; exit 1; fi
   test "$(systemctl show --property=ExecMainStatus --value "$handoff_unit")" = 75
-  test ! -e "$handoff_dir/ready"
+  test ! -e "$handoff_dir/observations/ready"
   exec 9<&-
   handoff_failed 75
 
@@ -763,7 +816,7 @@ NODE
   handoff_start normal
   systemctl is-active --quiet "$handoff_unit"
   handoff_blocked
-  child_pid="$(cat "$handoff_dir/ready")"
+  child_pid="$(cat "$handoff_dir/observations/ready")"
   [[ "$child_pid" =~ ^[1-9][0-9]*$ ]]
   test "$(awk '/^PPid:/ {print $2}' "/proc/$child_pid/status")" = "$(systemctl show --property=MainPID --value "$handoff_unit")"
   kill -KILL "$child_pid"
@@ -771,7 +824,7 @@ NODE
     if [ "$(systemctl show --property=ActiveState --value "$handoff_unit")" = failed ]; then break; fi
     sleep 0.1
   done
-  rm -- "$handoff_dir/ready"
+  rm -- "$handoff_dir/observations/ready"
   handoff_failed 74
 
   # R50: a real restart must produce a new invocation and reacquire its
@@ -780,18 +833,18 @@ NODE
   handoff_blocked
   first_invocation="$(systemctl show --property=InvocationID --value "$handoff_unit")"
   [[ "$first_invocation" =~ ^[0-9a-f]{32}$ ]]
-  rm -- "$handoff_dir/ready"
+  rm -- "$handoff_dir/observations/ready"
   systemctl restart "$handoff_unit"
   systemctl is-active --quiet "$handoff_unit"
   second_invocation="$(systemctl show --property=InvocationID --value "$handoff_unit")"
   [[ "$second_invocation" =~ ^[0-9a-f]{32}$ ]]
   test "$first_invocation" != "$second_invocation"
-  test -s "$handoff_dir/ready"
+  test -s "$handoff_dir/observations/ready"
   handoff_blocked
 
   # Deliberate synthetic out-of-protocol evidence drift while active:
   # restart must recheck it and fail, not reuse the old readiness.
-  rm -- "$handoff_dir/ready"
+  rm -- "$handoff_dir/observations/ready"
   printf 'hold\n' > "$handoff_dir/evidence"
   if systemctl restart "$handoff_unit"; then echo 'R50 restart accepted hold' >&2; exit 1; fi
   handoff_failed 73
@@ -808,19 +861,20 @@ NODE
   test "$(systemctl show --property=Result --value "$handoff_unit")" = timeout
   test "$(systemctl show --property=MainPID --value "$handoff_unit")" = 0
   test "$(systemctl show --property=ControlPID --value "$handoff_unit")" = 0
-  test ! -e "$handoff_dir/ready"
+  test ! -e "$handoff_dir/observations/ready"
   handoff_released
   handoff_wait_unloaded
 
   # Fresh successful startup after both timeout modes, then clean stop.
   handoff_start normal
   systemctl is-active --quiet "$handoff_unit"
-  test -s "$handoff_dir/ready"
+  test -s "$handoff_dir/observations/ready"
   handoff_blocked
   systemctl stop "$handoff_unit"
   handoff_released
   handoff_wait_unloaded
-  rm -- "$handoff_dir/ready"
+  rm -- "$handoff_dir/observations/ready"
+  printf 'SOURCE-04AC-011-R52 non-root handoff privilege boundary: PASS\n'
   printf 'SOURCE-04AC-011-R50 restart and readiness timeout: PASS\n'
   printf 'SOURCE-04AC-011-R48 transient systemd shared lease lifecycle: PASS\n'
 )
