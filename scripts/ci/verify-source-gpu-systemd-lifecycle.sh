@@ -675,12 +675,12 @@ const identity=fs.fstatSync(fd);
 const held=spawnSync('/usr/bin/flock',['--shared','--nonblock','--conflict-exit-code','75','3'],{stdio:['ignore','pipe','pipe',fd],timeout:3000});
 if(held.error||held.signal||held.status!==0){fs.closeSync(fd);process.exit(held.status===75?75:74);}
 if(fs.readFileSync(path.join(root,'evidence'),'utf8')!=='clear\n'){fs.closeSync(fd);process.exit(73);}
-const code='const fs=require("node:fs"),assert=require("node:assert/strict");const s=fs.fstatSync(3);assert.equal(String(s.dev),process.argv[1]);assert.equal(String(s.ino),process.argv[2]);if(process.argv[3]==="fail-child")process.exit(73);process.stdout.write("ready\\n");setInterval(()=>{},1000);';
+const code='const fs=require("node:fs"),assert=require("node:assert/strict");const s=fs.fstatSync(3);assert.equal(String(s.dev),process.argv[1]);assert.equal(String(s.ino),process.argv[2]);if(process.argv[3]==="fail-child")process.exit(73);if(process.argv[3]!=="no-ready"&&process.argv[3]!=="manager-timeout")process.stdout.write("ready\\n");setInterval(()=>{},1000);';
 const child=spawn(process.execPath,['-e',code,String(identity.dev),String(identity.ino),mode],{stdio:['ignore','pipe','inherit',fd]});
 let ready=false,closed=false,output='';
 const release=()=>{if(!closed){fs.closeSync(fd);closed=true;}};
 const fail=()=>{release();child.kill('SIGKILL');process.exit(74);};
-const timer=setTimeout(fail,5000);
+const timer=setTimeout(fail,mode==="manager-timeout"?30000:5000);
 child.once('error',fail);
 child.once('exit',()=>{clearTimeout(timer);release();process.exit(74);});
 child.stdout.on('data',chunk=>{
@@ -698,8 +698,10 @@ child.stdout.on('data',chunk=>{
 NODE
   # Transient unit names are unique; start failures are not accepted as success.
   handoff_start() {
+    local start_timeout=12s
+    if [ "$1" = manager-timeout ]; then start_timeout=3s; fi
     systemd-run --quiet --unit="$handoff_unit" --property=Type=notify --property=NotifyAccess=all \
-      --property=TimeoutStartSec=12s --property=TimeoutStopSec=5s --property=Restart=no \
+      --property=TimeoutStartSec="$start_timeout" --property=TimeoutStopSec=5s --property=Restart=no \
       --property=KillMode=control-group --property=NoNewPrivileges=yes \
       /usr/bin/node "$handoff_dir/service.cjs" "$handoff_dir" "$1"
   }
@@ -771,6 +773,55 @@ NODE
   done
   rm -- "$handoff_dir/ready"
   handoff_failed 74
+
+  # R50: a real restart must produce a new invocation and reacquire its
+  # shared lease. The ready file is only a fixture observation, not authority.
+  handoff_start normal
+  handoff_blocked
+  first_invocation="$(systemctl show --property=InvocationID --value "$handoff_unit")"
+  [[ "$first_invocation" =~ ^[0-9a-f]{32}$ ]]
+  rm -- "$handoff_dir/ready"
+  systemctl restart "$handoff_unit"
+  systemctl is-active --quiet "$handoff_unit"
+  second_invocation="$(systemctl show --property=InvocationID --value "$handoff_unit")"
+  [[ "$second_invocation" =~ ^[0-9a-f]{32}$ ]]
+  test "$first_invocation" != "$second_invocation"
+  test -s "$handoff_dir/ready"
+  handoff_blocked
+
+  # Deliberate synthetic out-of-protocol evidence drift while active:
+  # restart must recheck it and fail, not reuse the old readiness.
+  rm -- "$handoff_dir/ready"
+  printf 'hold\n' > "$handoff_dir/evidence"
+  if systemctl restart "$handoff_unit"; then echo 'R50 restart accepted hold' >&2; exit 1; fi
+  handoff_failed 73
+  printf 'clear\n' > "$handoff_dir/evidence"
+
+  # Application readiness deadline expires before systemd's start deadline.
+  if handoff_start no-ready; then echo 'R50 unexpected readiness' >&2; exit 1; fi
+  handoff_failed 74
+
+  # Independently exercise the service manager's timeout: its deadline
+  # precedes the fixture's own timer. The entire cgroup must be stopped.
+  if handoff_start manager-timeout; then echo 'R50 unexpected manager readiness' >&2; exit 1; fi
+  test "$(systemctl show --property=ActiveState --value "$handoff_unit")" = failed
+  test "$(systemctl show --property=Result --value "$handoff_unit")" = timeout
+  test "$(systemctl show --property=MainPID --value "$handoff_unit")" = 0
+  test "$(systemctl show --property=ControlPID --value "$handoff_unit")" = 0
+  test ! -e "$handoff_dir/ready"
+  handoff_released
+  handoff_wait_unloaded
+
+  # Fresh successful startup after both timeout modes, then clean stop.
+  handoff_start normal
+  systemctl is-active --quiet "$handoff_unit"
+  test -s "$handoff_dir/ready"
+  handoff_blocked
+  systemctl stop "$handoff_unit"
+  handoff_released
+  handoff_wait_unloaded
+  rm -- "$handoff_dir/ready"
+  printf 'SOURCE-04AC-011-R50 restart and readiness timeout: PASS\n'
   printf 'SOURCE-04AC-011-R48 transient systemd shared lease lifecycle: PASS\n'
 )
 
