@@ -705,3 +705,77 @@ test('R44 exclusive publication lease excludes shared startup and competing writ
   }finally{fs.rmSync(outer,{recursive:true,force:true});}
  }
 });
+
+
+// R45 CI-only evidence classifier. A positive result is consistency, never
+// authorization to start a service. Trust inputs are independent test doubles.
+function r45EvidenceConsistency(root,trust,live){
+ const hash=value=>require('node:crypto').createHash('sha256').update(value).digest('hex');
+ const bytes=value=>JSON.stringify(value)+'\n';
+ const names=['approval.json','completion.json','journal.json','startup-interlock.json'];
+ try{
+  const {operation,host,sourceDigest,targetDigest,approvalId,issued,expires,completed,now,boundOperation,revoked}=trust;
+  if(![operation,host,approvalId].every(v=>typeof v==='string'&&/^[a-z0-9-]{1,64}$/.test(v))||
+     ![sourceDigest,targetDigest].every(v=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v))||sourceDigest===targetDigest||
+     ![issued,expires,completed,now].every(Number.isSafeInteger)||issued<0||issued>completed||completed>now||now>=expires||
+     boundOperation!==operation||revoked!==false||live.host!==host||live.tableDigest!==targetDigest||live.identityVerified!==true||live.routeVerified!==true)return 'blocked';
+  const dir=fs.lstatSync(root);
+  if(!dir.isDirectory()||dir.uid!==process.getuid()||(dir.mode&0o7777)!==0o700||fs.realpathSync(root)!==root||
+     JSON.stringify(fs.readdirSync(root).sort())!==JSON.stringify(names))return 'blocked';
+  const approval=bytes({version:1,operation,host,approvalId,sourceVersion:1,targetVersion:2,sourceDigest,targetDigest,issued,expires});
+  const journal=bytes({version:2,state:'active',operation,host,tableDigest:targetDigest});
+  const expected={
+   'approval.json':approval,
+   'journal.json':journal,
+   'completion.json':bytes({version:1,operation,host,approvalDigest:hash(approval),journalDigest:hash(journal),tableDigest:targetDigest,completed}),
+   'startup-interlock.json':bytes({version:1,state:'clear',operation,host})
+  };
+  const signatures=[];
+  const signature=s=>[s.dev,s.ino,s.uid,s.mode,s.nlink,s.size,s.mtimeMs,s.ctimeMs];
+  for(const name of names){
+   const file=path.join(root,name),before=fs.lstatSync(file);
+   if(!before.isFile()||before.uid!==process.getuid()||(before.mode&0o7777)!==0o600||before.nlink!==1||before.size<2||before.size>2048)return 'blocked';
+   const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+   try{
+    if(JSON.stringify(signature(fs.fstatSync(fd)))!==JSON.stringify(signature(before)))return 'blocked';
+    const buf=Buffer.alloc(2049);let count=0;
+    while(count<buf.length){const n=fs.readSync(fd,buf,count,buf.length-count,null);if(n===0)break;count+=n;}
+    if(count!==before.size||!buf.subarray(0,count).equals(Buffer.from(expected[name]))||
+       JSON.stringify(signature(fs.fstatSync(fd)))!==JSON.stringify(signature(before)))return 'blocked';
+    signatures.push([file,signature(before)]);
+   }finally{fs.closeSync(fd);}
+  }
+  if(JSON.stringify(signature(fs.lstatSync(root)))!==JSON.stringify(signature(dir))||
+     JSON.stringify(fs.readdirSync(root).sort())!==JSON.stringify(names)||
+     signatures.some(([file,sig])=>JSON.stringify(signature(fs.lstatSync(file)))!==JSON.stringify(sig)))return 'blocked';
+  return 'consistent-only';
+ }catch{return 'blocked';}
+}
+function r45Fixture(){
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'gpu-evidence-r45-'));
+ const sourceDigest='a'.repeat(64),targetDigest='b'.repeat(64);
+ const trust={operation:'op-1',host:'host-1',approvalId:'approval-1',sourceDigest,targetDigest,issued:100,expires:200,completed:120,now:130,boundOperation:'op-1',revoked:false};
+ const live={host:'host-1',tableDigest:targetDigest,identityVerified:true,routeVerified:true};
+ const approval={version:1,operation:'op-1',host:'host-1',approvalId:'approval-1',sourceVersion:1,targetVersion:2,sourceDigest,targetDigest,issued:100,expires:200};
+ const journal={version:2,state:'active',operation:'op-1',host:'host-1',tableDigest:targetDigest};
+ const digest=v=>require('node:crypto').createHash('sha256').update(JSON.stringify(v)+'\n').digest('hex');
+ const records={'approval.json':approval,'journal.json':journal,'completion.json':{version:1,operation:'op-1',host:'host-1',approvalDigest:digest(approval),journalDigest:digest(journal),tableDigest:targetDigest,completed:120},'startup-interlock.json':{version:1,state:'clear',operation:'op-1',host:'host-1'}};
+ const write=(name,value)=>fs.writeFileSync(path.join(root,name),JSON.stringify(value)+'\n',{mode:0o600});
+ for(const [name,value] of Object.entries(records))write(name,value);
+ const snapshot=()=>fs.readdirSync(root).sort().map(name=>{const file=path.join(root,name),s=fs.lstatSync(file);return [name,s.mode,s.ino,s.nlink,s.isSymbolicLink()?fs.readlinkSync(file):s.isFile()?fs.readFileSync(file,'hex'):null];});
+ return {root,trust,live,records,write,snapshot};
+}
+test('R45 independently bound evidence is consistent only, never startup authority',()=>{
+ const f=r45Fixture();try{const before=f.snapshot();assert.equal(r45EvidenceConsistency(f.root,f.trust,f.live),'consistent-only');assert.deepEqual(f.snapshot(),before);}finally{fs.rmSync(f.root,{recursive:true,force:true});}
+});
+test('R45 refuses missing, unsafe, stale, replayed and conflicting evidence without mutation',()=>{
+ const cases=[];
+ for(const name of ['approval.json','completion.json','journal.json','startup-interlock.json'])cases.push(['missing '+name,f=>fs.unlinkSync(path.join(f.root,name))]);
+ for(const name of ['migration-intent.json','recovery-required.json','completion.json.tmp','unknown'])cases.push(['extra '+name,f=>f.write(name,{})]);
+ for(const [name,key,value] of [['approval.json','operation','op-2'],['approval.json','host','host-2'],['approval.json','approvalId','approval-2'],['approval.json','sourceVersion',2],['approval.json','sourceDigest','c'.repeat(64)],['approval.json','targetDigest','c'.repeat(64)],['approval.json','expires',999],['journal.json','state','recovery_required'],['journal.json','version',1],['journal.json','operation','op-2'],['journal.json','tableDigest','c'.repeat(64)],['completion.json','operation','op-2'],['completion.json','host','host-2'],['completion.json','approvalDigest','c'.repeat(64)],['completion.json','journalDigest','c'.repeat(64)],['completion.json','tableDigest','c'.repeat(64)],['completion.json','completed',999],['startup-interlock.json','state','hold'],['startup-interlock.json','operation','op-2'],['startup-interlock.json','extra',true]])cases.push([name+':'+key,f=>f.write(name,{...f.records[name],[key]:value})]);
+ for(const [key,value] of [['now',200],['now',119],['completed',99],['boundOperation','op-2'],['revoked',true],['host','host-2'],['operation','op-2']])cases.push(['trust '+key,f=>{f.trust[key]=value;}]);
+ for(const [key,value] of [['host','host-2'],['tableDigest',null],['tableDigest','c'.repeat(64)],['identityVerified',false],['routeVerified',false]])cases.push(['live '+key,f=>{f.live[key]=value;}]);
+ cases.push(['duplicate key',f=>fs.writeFileSync(path.join(f.root,'journal.json'),JSON.stringify(f.records['journal.json']).replace('"version":2','"version":2,"version":2')+'\n')],['oversized',f=>fs.writeFileSync(path.join(f.root,'journal.json'),'x'.repeat(2049))],['unsafe mode',f=>fs.chmodSync(path.join(f.root,'approval.json'),0o644)],['unsafe directory mode',f=>fs.chmodSync(f.root,0o755)],['symlink',f=>{fs.unlinkSync(path.join(f.root,'completion.json'));fs.symlinkSync('journal.json',path.join(f.root,'completion.json'));}],['hardlink',f=>{fs.unlinkSync(path.join(f.root,'completion.json'));fs.linkSync(path.join(f.root,'journal.json'),path.join(f.root,'completion.json'));}],['directory',f=>{fs.unlinkSync(path.join(f.root,'completion.json'));fs.mkdirSync(path.join(f.root,'completion.json'));}]);
+ assert.equal(cases.length,47);
+ for(const [name,mutate] of cases){const f=r45Fixture();try{mutate(f);const before=f.snapshot();assert.equal(r45EvidenceConsistency(f.root,f.trust,f.live),'blocked',name);assert.deepEqual(f.snapshot(),before,name);}finally{fs.rmSync(f.root,{recursive:true,force:true});}}
+});
