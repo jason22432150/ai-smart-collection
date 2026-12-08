@@ -552,7 +552,7 @@ test('R40 positive clearance fails closed on pending, unexpected, and unsafe dir
 // directories. The real proxy/restore units and controller never call this.
 // An intent blocks a positive "clear" classification while a new record is
 // being published. Deliberate process exits leave evidence for restart review.
-function publishPersistentInterlockFixture(root,next,exitAfter,onPhase=()=>{}){
+function publishPersistentInterlockFixture(root,next,exitAfter,onPhase=()=>{},sync=(fd)=>require('node:fs').fsyncSync(fd)){
  const fs=require('node:fs'),path=require('node:path');
  const clear='{"version":1,"state":"clear"}\n',hold='{"version":1,"state":"hold"}\n';
  const dir=fs.lstatSync(root),file=path.join(root,'startup-interlock.json');
@@ -568,21 +568,21 @@ function publishPersistentInterlockFixture(root,next,exitAfter,onPhase=()=>{}){
  const flags=fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW;
  stop('before-intent');
  const intent=fs.openSync(marker,flags,0o600);
- try{fs.writeFileSync(intent,'{"version":1,"state":"pending"}\n');fs.fsyncSync(intent);}
+ try{fs.writeFileSync(intent,'{"version":1,"state":"pending"}\n');sync(intent,'intent-file');}
  finally{fs.closeSync(intent);}
  stop('intent-file-synced');
  const directory=fs.openSync(root,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY|fs.constants.O_NOFOLLOW);
  try{
-  fs.fsyncSync(directory);stop('intent-directory-synced');
+  sync(directory,'intent-directory');stop('intent-directory-synced');
   const tmp=fs.openSync(temporary,flags,0o600);
-  try{fs.writeFileSync(tmp,next==='hold'?hold:clear);fs.fsyncSync(tmp);}
+  try{fs.writeFileSync(tmp,next==='hold'?hold:clear);sync(tmp,'temporary-file');}
   finally{fs.closeSync(tmp);}
   stop('temporary-file-synced');
   fs.renameSync(temporary,file);stop('record-renamed');
-  fs.fsyncSync(directory);stop('record-directory-synced');
+  sync(directory,'record-directory');stop('record-directory-synced');
   // R42/R44 cover both sides of final directory fsync; a visible clear
   // record alone is still not a durable admission permit.
-  fs.unlinkSync(marker);stop('intent-removed');fs.fsyncSync(directory);stop('intent-removal-synced');
+  fs.unlinkSync(marker);stop('intent-removed');sync(directory,'intent-removal-directory');stop('intent-removal-synced');
  }finally{fs.closeSync(directory);}
 }
 
@@ -778,4 +778,53 @@ test('R45 refuses missing, unsafe, stale, replayed and conflicting evidence with
  cases.push(['duplicate key',f=>fs.writeFileSync(path.join(f.root,'journal.json'),JSON.stringify(f.records['journal.json']).replace('"version":2','"version":2,"version":2')+'\n')],['oversized',f=>fs.writeFileSync(path.join(f.root,'journal.json'),'x'.repeat(2049))],['unsafe mode',f=>fs.chmodSync(path.join(f.root,'approval.json'),0o644)],['unsafe directory mode',f=>fs.chmodSync(f.root,0o755)],['symlink',f=>{fs.unlinkSync(path.join(f.root,'completion.json'));fs.symlinkSync('journal.json',path.join(f.root,'completion.json'));}],['hardlink',f=>{fs.unlinkSync(path.join(f.root,'completion.json'));fs.linkSync(path.join(f.root,'journal.json'),path.join(f.root,'completion.json'));}],['directory',f=>{fs.unlinkSync(path.join(f.root,'completion.json'));fs.mkdirSync(path.join(f.root,'completion.json'));}]);
  assert.equal(cases.length,47);
  for(const [name,mutate] of cases){const f=r45Fixture();try{mutate(f);const before=f.snapshot();assert.equal(r45EvidenceConsistency(f.root,f.trust,f.live),'blocked',name);assert.deepEqual(f.snapshot(),before,name);}finally{fs.rmSync(f.root,{recursive:true,force:true});}}
+});
+
+
+// R46: injected syscall failures, not actual media faults or power-loss tests.
+test('R46 publication stops on every injected fsync failure and preserves visible evidence',()=>{
+ const points=['intent-file','intent-directory','temporary-file','record-directory','intent-removal-directory'];
+ const clear='{"version":1,"state":"clear"}\n',hold='{"version":1,"state":"hold"}\n';
+ const record='startup-interlock.json',intent='migration-intent.json',temp=record+'.tmp';
+ for(const next of ['hold','clear'])for(const code of ['EIO','ENOSPC'])for(const [index,point] of points.entries()){
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'gpu-interlock-r46-'));
+  const original=next==='hold'?clear:hold,target=next==='hold'?hold:clear;
+  const label=next+':'+code+':'+point,calls=[],phases=[];
+  const failure=Object.assign(new Error('injected fsync failure'),{code});
+  const snapshot=()=>fs.readdirSync(root).sort().map(name=>{const file=path.join(root,name),s=fs.lstatSync(file);return [name,s.ino,s.mode,s.nlink,fs.readFileSync(file,'hex')];});
+  try{
+   fs.writeFileSync(path.join(root,record),original,{mode:0o600});
+   assert.throws(()=>publishPersistentInterlockFixture(root,next,undefined,p=>phases.push(p),(fd,stage)=>{
+    calls.push(stage);
+    assert.equal(fs.fstatSync(fd).isDirectory(),stage.endsWith('directory'),label);
+    if(stage===point)throw failure;
+    fs.fsyncSync(fd);
+   }),e=>e===failure,label);
+   assert.deepEqual(calls,points.slice(0,index+1),label);
+   assert.ok(!phases.includes('intent-removal-synced'),label);
+   const expected=index===4?[record]:index===2?[intent,record,temp]:[intent,record];
+   assert.deepEqual(fs.readdirSync(root).sort(),expected.sort(),label);
+   assert.equal(fs.readFileSync(path.join(root,record),'utf8'),index<3?original:target,label);
+   if(index<4)assert.equal(fs.readFileSync(path.join(root,intent),'utf8'),'{"version":1,"state":"pending"}\n',label);
+   if(index===2)assert.equal(fs.readFileSync(path.join(root,temp),'utf8'),target,label);
+   const before=snapshot();
+   assert.equal(inspectPersistentStartupFixture(root),index===4&&next==='clear'?'clear':'blocked',label);
+   // A same-direction blind retry is rejected; no marker is repaired or erased.
+   assert.throws(()=>publishPersistentInterlockFixture(root,next),/fixture_unsafe_precondition/,label);
+   assert.deepEqual(snapshot(),before,label);
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+ }
+});
+test('R46 normal publication synchronizes all five stages in order',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'gpu-interlock-r46-control-'));
+ const calls=[],points=['intent-file','intent-directory','temporary-file','record-directory','intent-removal-directory'];
+ try{
+  fs.writeFileSync(path.join(root,'startup-interlock.json'),'{"version":1,"state":"clear"}\n',{mode:0o600});
+  for(const next of ['hold','clear']){
+   calls.length=0;
+   publishPersistentInterlockFixture(root,next,undefined,()=>{},(fd,stage)=>{calls.push(stage);fs.fsyncSync(fd);});
+   assert.deepEqual(calls,points);
+   assert.equal(inspectPersistentStartupFixture(root),next==='clear'?'clear':'blocked');
+  }
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
