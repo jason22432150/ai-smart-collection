@@ -583,3 +583,78 @@ is uncertain. Do not infer approval from a clear record, remove unknown
 markers, or authorize startup from this fixture. Concurrent writers, actual
 power loss and service integration remain unverified. No production changes,
 migration, merge or iOS work. R42 CI pending.
+
+
+## SOURCE-04AC-011-R43 — Proposed startup admission and recovery protocol
+
+R42 CI #521 (Run ID 47970930478) passed all eight jobs on
+4d6f87acb954a27afd172f130736bfa6431e31bd. The native Ubuntu GPU job
+confirmed the R42 case executed: 26 maintenance-lock tests passed, zero
+failures/skips, plus four additional tests and lifecycle acceptance.
+Run-attempt metadata was not exposed by the connector.
+
+This is a design-only continuation. The R42 observation is not an
+authorization signal: both sides of final directory fsync can expose
+identical names and bytes. A successful process exit or a missing marker
+cannot attest to the earlier writer's durable completion.
+
+### Candidate admission invariants (not implemented)
+
+- Use one stable maintenance lock inode, in the already reviewed runtime
+  directory, to serialize supported writers, recovery and service admission.
+  Take the exclusive maintenance lease before the transaction lock; keep both
+  during reconciliation, mutation and durable publication. Reject lock/path
+  replacement, inability to acquire a lease, or unexpected writers. Do not
+  delete the lock to clear contention.
+- Before mutation, persist an operation-scoped hold and intent containing
+  source/target digests, host identity and an independently authenticated
+  operator approval reference. Bind approval to the exact operation, host,
+  versions and digests; reject reuse, expiry, mismatch and unknown schema.
+  The approval representation and trusted storage are still to be reviewed.
+- Retain a separate operation-scoped completion record, bound to the
+  approved intent and validated active journal/table. Publish and sync its
+  bytes and directory before retiring intent; never treat absence of intent
+  as proof. Preserve evidence for recovery. A completion record by itself
+  is not authority: a crash can expose it before its own directory fsync.
+- Under a continuous lease, a startup/recovery reader must independently
+  validate exact record schemas, file identities, approval, journal, actual
+  nft table and UID/routing identity, and reject unresolved intent or
+  inconsistent evidence. If the state is otherwise valid, a fresh
+  successful file/directory synchronization and recheck may establish
+  durability of the current filesystem namespace; it cannot attest to
+  prior sync, physical storage guarantees, or atomicity with the kernel.
+  Any uncertainty requires an explicitly approved recovery decision,
+  never automatic deletion, relabeling or replay.
+- Keep admission and the proxy lifetime shared lease connected without
+  an unlocked interval. A future implementation must demonstrate a
+  safe handoff (including failure and restart paths); an advisory flock
+  conversion must not be assumed atomic. A check-then-start CLI that
+  releases its lease first is not sufficient. Until an actual safe handoff
+  is implemented and tested, do not start the service through this protocol.
+- On reboot, volatile lease ownership is lost. Reconcile persistent
+  operation evidence and live state anew; do not reuse a stale in-memory
+  permit. The current V1 unit and older controllers must not bypass the
+  future persistent gate. A legacy executable capable of bypassing it is
+  a production blocker, not an acceptable fallback.
+
+### Proposed isolated acceptance sequence
+
+1. Exercise real shared/exclusive flock with separate processes, contention
+   at every publication checkpoint, writer exit and competing writers;
+   demonstrate that a raw clear record is never an admission permit.
+2. With an isolated evidence fixture, reject missing/unsafe/duplicate
+   records, stale or mismatched operation/approval/host/digests, pending
+   intent and uncertain journal/table observations. No mutation on refusal.
+3. Inject file/directory sync failures and interrupted retirement; verify
+   a recovery-only disposition on uncertainty and preserve evidence.
+   Distinguish process termination from power-loss testing.
+4. Demonstrate lease continuity through actual service handoff, then
+   repeat isolated nftables and native systemd lifecycle acceptance.
+   Review filesystem crash behavior on supported storage independently.
+5. Review target host and recovery runbook, and obtain explicit operator
+   authorization before any production migration or activation.
+
+No runtime files or CI requirements change in R43. CI is regression
+evidence only; none of these proposed acceptance cases is claimed as
+implemented by this document. No merge, deployment, V2 activation,
+host mutation or iOS work is authorized.
