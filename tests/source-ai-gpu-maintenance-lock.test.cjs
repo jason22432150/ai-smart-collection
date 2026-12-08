@@ -552,7 +552,7 @@ test('R40 positive clearance fails closed on pending, unexpected, and unsafe dir
 // directories. The real proxy/restore units and controller never call this.
 // An intent blocks a positive "clear" classification while a new record is
 // being published. Deliberate process exits leave evidence for restart review.
-function publishPersistentInterlockFixture(root,next,exitAfter){
+function publishPersistentInterlockFixture(root,next,exitAfter,onPhase=()=>{}){
  const fs=require('node:fs'),path=require('node:path');
  const clear='{"version":1,"state":"clear"}\n',hold='{"version":1,"state":"hold"}\n';
  const dir=fs.lstatSync(root),file=path.join(root,'startup-interlock.json');
@@ -564,8 +564,9 @@ function publishPersistentInterlockFixture(root,next,exitAfter){
     fs.readdirSync(root).join('\n')!=='startup-interlock.json'||
     fs.readFileSync(file,'utf8')!==(next==='hold'?clear:hold))throw Error('fixture_unsafe_precondition');
  const marker=path.join(root,'migration-intent.json'),temporary=file+'.tmp';
- const stop=point=>{if(exitAfter===point)process.exit(73);};
+ const stop=point=>{onPhase(point);if(exitAfter===point)process.exit(73);};
  const flags=fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW;
+ stop('before-intent');
  const intent=fs.openSync(marker,flags,0o600);
  try{fs.writeFileSync(intent,'{"version":1,"state":"pending"}\n');fs.fsyncSync(intent);}
  finally{fs.closeSync(intent);}
@@ -579,8 +580,8 @@ function publishPersistentInterlockFixture(root,next,exitAfter){
   stop('temporary-file-synced');
   fs.renameSync(temporary,file);stop('record-renamed');
   fs.fsyncSync(directory);stop('record-directory-synced');
-  // No injection after marker removal: its directory fsync is a separate
-  // unresolved production admission/recovery boundary, not covered by R41.
+  // R42/R44 cover both sides of final directory fsync; a visible clear
+  // record alone is still not a durable admission permit.
   fs.unlinkSync(marker);stop('intent-removed');fs.fsyncSync(directory);stop('intent-removal-synced');
  }finally{fs.closeSync(directory);}
 }
@@ -651,5 +652,56 @@ test('R42 final intent removal exposes clear before directory sync and requires 
    // Both checkpoints are observationally indistinguishable to the reader.
    // Never use this observation as authority to start a real service.
   }finally{fs.rmSync(root,{recursive:true,force:true});}
+ }
+});
+
+
+// R44: real process contention around the isolated publication fixture.
+// The lease is not an admission permit and no production service is started.
+function r44PublicationContenders(root,next,phase,lock){
+ const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+ const {spawnSync}=require('node:child_process');
+ const snapshot=()=>fs.readdirSync(root).sort().map(name=>[name,fs.readFileSync(path.join(root,name),'hex')]);
+ const before=snapshot();
+ for(const mode of ['shared','exclusive']){
+  const contender=spawnSync('/usr/bin/flock',['--'+mode,'--nonblock','--conflict-exit-code','75','--no-fork',lock,process.execPath,'-e',
+   'process.stdout.write("entered");'],{encoding:'utf8',timeout:3000});
+  assert.ifError(contender.error);assert.equal(contender.signal,null);
+  assert.equal(contender.status,75,mode+':'+phase+':'+contender.stderr);
+  assert.equal(contender.stdout,'');
+ }
+ assert.deepEqual(snapshot(),before);
+ process.stdout.write('blocked:'+next+':'+phase+'\n');
+}
+
+test('R44 exclusive publication lease excludes shared startup and competing writers at every checkpoint',()=>{
+ assert.equal(process.platform,'linux','R44 requires the native Linux CI job');
+ assert.ok(fs.existsSync('/usr/bin/flock'),'R44 requires real flock');
+ const phases=['before-intent','intent-file-synced','intent-directory-synced','temporary-file-synced','record-renamed','record-directory-synced','intent-removed','intent-removal-synced'];
+ const clear='{"version":1,"state":"clear"}\n',hold='{"version":1,"state":"hold"}\n';
+ for(const next of ['hold','clear'])for(const phase of phases){
+  const outer=fs.mkdtempSync(path.join(os.tmpdir(),'gpu-interlock-r44-'));
+  const root=path.join(outer,'state'),lock=path.join(outer,'maintenance.lock');
+  try{
+   fs.mkdirSync(root,{mode:0o700});fs.writeFileSync(lock,'',{mode:0o600,flag:'wx'});
+   fs.writeFileSync(path.join(root,'startup-interlock.json'),next==='hold'?clear:hold,{mode:0o600});
+   const inode=fs.statSync(lock);
+   const script='const publish='+publishPersistentInterlockFixture.toString()+';const probe='+r44PublicationContenders.toString()+';const [root,next,phase,lock]=process.argv.slice(1);publish(root,next,phase,p=>{if(p===phase)probe(root,next,p,lock);});';
+   const writer=spawnSync('/usr/bin/flock',['--exclusive','--nonblock','--conflict-exit-code','75','--no-fork',lock,process.execPath,'-e',script,root,next,phase,lock],{encoding:'utf8',timeout:15000});
+   assert.ifError(writer.error);assert.equal(writer.signal,null);assert.equal(writer.status,73,writer.stderr);
+   assert.equal(writer.stdout,'blocked:'+next+':'+phase+'\n');
+   assert.equal(fs.statSync(lock).ino,inode.ino);assert.equal(fs.statSync(lock).dev,inode.dev);
+   // The crashed writer's volatile lease is released, but the raw state is
+   // not proof of recovery or authority to start. Inspect without mutation.
+   const before=fs.readdirSync(root).sort().map(name=>[name,fs.readFileSync(path.join(root,name),'hex')]);
+   const reader=spawnSync('/usr/bin/flock',['--shared','--nonblock','--conflict-exit-code','75','--no-fork',lock,process.execPath,'-e','const inspect='+inspectPersistentStartupFixture.toString()+';process.stdout.write(inspect(process.argv[1]));',root],{encoding:'utf8',timeout:3000});
+   assert.ifError(reader.error);assert.equal(reader.signal,null);assert.equal(reader.status,0,reader.stderr);
+   const expected=phase==='before-intent'?(next==='hold'?'clear':'blocked'):
+    ['intent-removed','intent-removal-synced'].includes(phase)&&next==='clear'?'clear':'blocked';
+   assert.equal(reader.stdout,expected,next+':'+phase);
+   const exclusive=spawnSync('/usr/bin/flock',['--exclusive','--nonblock','--conflict-exit-code','75',lock,'/usr/bin/true'],{timeout:3000});
+   assert.ifError(exclusive.error);assert.equal(exclusive.status,0);
+   assert.deepEqual(fs.readdirSync(root).sort().map(name=>[name,fs.readFileSync(path.join(root,name),'hex')]),before);
+  }finally{fs.rmSync(outer,{recursive:true,force:true});}
  }
 });
