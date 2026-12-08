@@ -658,3 +658,69 @@ No runtime files or CI requirements change in R43. CI is regression
 evidence only; none of these proposed acceptance cases is claimed as
 implemented by this document. No merge, deployment, V2 activation,
 host mutation or iOS work is authorized.
+
+
+## SOURCE-04AC-011-R59 — Installed-runtime integration gap review
+
+Review baseline: R58 commit `84c8a8803d31036492275b35da889370faeb9e29`, CI #537
+(Run ID 48057917155). All eight jobs passed; native GPU job 147448126924
+emitted actual R48/R50/R52/R54/R56/R57 acceptance markers and independent
+R49/R53/R55 cleanup markers, with 33/33 and 4/4 tests passing without
+failure or skip. Run-attempt metadata unavailable. This is disposable
+Ubuntu acceptance, not a review of the physical GPU host.
+
+### Source inspection at the review baseline
+
+| Boundary | Observed repository implementation | Missing production guarantee |
+| --- | --- | --- |
+| Proxy startup | infra/gpu/source-ai-gpu-proxy.service: Type=simple, config check before shared flock, direct Node --serve | No persistent V2 admission gate under lifetime shared lease; active state does not attest listener readiness |
+| Actual listener | infra/gpu/source-ai-reverse-proxy.cjs:94–105 logs readiness in listen callback | No authenticated systemd readiness or admission evidence binding |
+| Boot restore | infra/gpu/source-ai-gpu-firewall-restore.service: journal ConditionPathExists, V1 --_locked --restore, exclusive flock, RemainAfterExit | Missing journal skips dependency; cached oneshot success is not a fresh admission check; no V2 restore |
+| Lock controller | infra/gpu/source-ai-firewall-transaction.cjs:33–79,118–145,315–350 | Existing lock preparation/CLI is cooperative; internal dispatch accepts parent executable or environment assertion rather than verified held descriptor; exported operations acquire only inner directory lock |
+| V2 controller | tests/source-ai-gpu-firewall-v2-transaction.support.cjs:227–276 | Test-only injected non-root operations, no installed V2 CLI or real migration |
+| Persistent evidence | tests/source-ai-gpu-maintenance-lock.test.cjs:715–751,785 onward | Synthetic trust inputs, consistency-only classification and injected fsync errors; no authenticated approval, persistent replay ledger or real admission |
+| Installation | infra/gpu/source-ai-install-bundle.cjs:46–68; source-ai-install-disabled.cjs:18–47,56–72 | First-install disabled asset publication only, no coordinated upgrade/recovery of old executable and unit versions |
+
+The existing V1 no-journal behavior is intentional for the current
+private-bind/mTLS design. It must not be silently changed into a V2
+approval claim. Existing root-only CLI checks and cooperative locks are
+not a security boundary against arbitrary root execution. In particular,
+an environment flag or parent executable name alone does not establish
+lock ownership or mode; do not reuse that assertion as V2 admission proof.
+A stale successful restore oneshot and a raw clear record are likewise
+not startup authorization.
+
+### Ordered remaining integration gates (review proposal)
+
+These are gate labels, not newly numbered project tasks or completed
+milestones. Preserve the R38/R43 approved design direction.
+
+- G1: review the supported lock-owning entry-point contract, including
+  verified FD identity, lock mode, all supported mutation entry points,
+  and prevention of accidental legacy bypass. Start with a read-only
+  design and call-site inventory; no production CLI exposure.
+- G2: define trusted, operation-bound approval and persistent replay
+  handling, durable evidence schemas and recovery-only dispositions.
+  Resolve final-fsync uncertainty and independent journal/table checks.
+- G3: implement and test a persistent startup hold covering both units
+  and direct supported entry points, including absent/corrupt journal,
+  reboot and upgrade interruptions. Preserve explicit legacy behavior
+  until a reviewed migration boundary; no automatic fallback after
+  migration intent. Do not use ConditionPathExists as the safety gate.
+- G4: integrate V2-aware restore and actual proxy admission under a
+  continuous shared lease. Require real listener readiness from the
+  actual main process, not a subprocess or log marker. Resolve identity
+  and privilege separation for root-owned evidence and live nft checks
+  without granting NET_ADMIN to the proxy.
+- G5: implement explicit migration/recovery and versioned asset upgrade
+  only after G1–G4 contracts are reviewed; verify isolated atomic nft
+  replacement, interruption, preserved evidence, and no unrelated changes.
+- G6: review target-host storage, NSS, routing, firewall managers,
+  llama.cpp connectivity, independent recovery access and obtain
+  explicit operator approval. No target-host operation is authorized.
+
+The next proposed revision R60 is a scoped G1 entry-point/lease contract
+review, with concrete acceptance cases before runtime implementation.
+Gates G2–G6 remain open. Do not count the above as a new task denominator
+or claim production completion. No runtime files, installation behavior,
+host, service enablement, V2 activation, merge or iOS work change in R59.
