@@ -874,6 +874,142 @@ NODE
   handoff_released
   handoff_wait_unloaded
   rm -- "$handoff_dir/observations/ready"
+  # R54: distinct transient unit, same disposable identity and fixture lease.
+  # A direct AF_UNIX datagram preserves the kernel sender identity. Keep the
+  # child alive after its send so rejection cannot be attributed to its exit.
+  handoff_wait_unloaded
+  handoff_unit="${handoff_unit%.service}-notify.service"
+  test "$(systemctl show --property=LoadState --value "$handoff_unit")" = not-found
+  cat > "$handoff_dir/notify.py" <<'PYTHON'
+import fcntl
+import os
+import pathlib
+import signal
+import socket
+import sys
+
+root, mode, uid, gid = sys.argv[1:]
+root = pathlib.Path(root)
+assert mode in ("main", "child")
+assert os.getuid() == int(uid) != 0
+assert os.getgid() == int(gid) != 0
+assert os.getgroups() == [int(gid)]
+address = os.environ["NOTIFY_SOCKET"]
+assert address.startswith(("/", "@"))
+if address.startswith("@"):
+    address = "\0" + address[1:]
+
+def send_ready():
+    message = b"READY=1"
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+        sock.settimeout(2)
+        assert sock.sendto(message, address) == len(message)
+
+fd = os.open(root / "maintenance.lock", os.O_RDONLY | os.O_NOFOLLOW)
+fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+assert (root / "evidence").read_bytes() == b"clear\n"
+identity = os.fstat(fd)
+read_end, write_end = os.pipe()
+child = os.fork()
+if child == 0:
+    os.close(read_end)
+    inherited = os.fstat(fd)
+    assert (inherited.st_dev, inherited.st_ino) == (identity.st_dev, identity.st_ino)
+    if mode == "child":
+        send_ready()
+    assert os.write(write_end, b"1") == 1
+    os.close(write_end)
+    while True:
+        signal.pause()
+os.close(write_end)
+assert os.read(read_end, 1) == b"1"
+os.close(read_end)
+os.close(fd)  # Only the child retains the locked open file description.
+obs = root / "observations"
+with (obs / "notify.tmp").open("x") as record:
+    record.write(f"{os.getpid()} {child} {mode}\n")
+os.replace(obs / "notify.tmp", obs / "notify.sent")
+if mode == "main":
+    send_ready()
+while True:
+    signal.pause()
+PYTHON
+  chown root:"$handoff_user" "$handoff_dir/notify.py"
+  chmod 0640 "$handoff_dir/notify.py"
+  /usr/bin/python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$handoff_dir/notify.py"
+
+  notify_start() {
+    systemd-run --quiet --no-block --unit="$handoff_unit" --property=Type=notify --property=NotifyAccess=main \
+      --property=TimeoutStartSec=12s --property=TimeoutStopSec=5s --property=Restart=no \
+      --property=KillMode=control-group --property=NoNewPrivileges=yes \
+      --property=User="$handoff_user" --property=Group="$handoff_user" \
+      --property=CapabilityBoundingSet= --property=ProtectSystem=strict \
+      --property=ReadWritePaths="$handoff_dir/observations" \
+      /usr/bin/python3 "$handoff_dir/notify.py" "$handoff_dir" "$1" "$handoff_uid" "$handoff_gid"
+  }
+  notify_observed() {
+    local i reported_main reported_child reported_mode extra
+    for i in $(seq 1 60); do
+      if [ -s "$handoff_dir/observations/notify.sent" ]; then break; fi
+      sleep 0.1
+    done
+    read -r reported_main reported_child reported_mode extra < "$handoff_dir/observations/notify.sent"
+    [[ "$reported_main" =~ ^[1-9][0-9]*$ && "$reported_child" =~ ^[1-9][0-9]*$ ]]
+    test -z "$extra"
+    test "$reported_mode" = "$1"
+    test "$reported_main" != "$reported_child"
+    test "$reported_main" = "$(systemctl show --property=MainPID --value "$handoff_unit")"
+    test "$(awk '/^PPid:/ {print $2}' "/proc/$reported_child/status")" = "$reported_main"
+    test "$(awk '/^Uid:/ {print $2}' "/proc/$reported_main/status")" = "$handoff_uid"
+    test "$(awk '/^Uid:/ {print $2}' "/proc/$reported_child/status")" = "$handoff_uid"
+    test "$(systemctl show --property=NotifyAccess --value "$handoff_unit")" = main
+    handoff_blocked
+  }
+  notify_start main
+  notify_observed main
+  for i in $(seq 1 50); do
+    if systemctl is-active --quiet "$handoff_unit"; then break; fi
+    sleep 0.1
+  done
+  systemctl is-active --quiet "$handoff_unit"
+  handoff_blocked
+  systemctl stop "$handoff_unit"
+  handoff_released
+  handoff_wait_unloaded
+  rm -- "$handoff_dir/observations/notify.sent"
+
+  # Child sent a real datagram and is still alive. The main process never
+  # sends READY in this mode, so the unit must remain activating and time out.
+  notify_start child
+  notify_observed child
+  test "$(systemctl show --property=ActiveState --value "$handoff_unit")" = activating
+  for i in $(seq 1 180); do
+    notify_state="$(systemctl show --property=ActiveState --value "$handoff_unit")"
+    if [ "$notify_state" = failed ]; then break; fi
+    if [ "$notify_state" = active ]; then echo 'R54 accepted child notification' >&2; exit 1; fi
+    sleep 0.1
+  done
+  test "$(systemctl show --property=ActiveState --value "$handoff_unit")" = failed
+  test "$(systemctl show --property=Result --value "$handoff_unit")" = timeout
+  test "$(systemctl show --property=MainPID --value "$handoff_unit")" = 0
+  test "$(systemctl show --property=ControlPID --value "$handoff_unit")" = 0
+  handoff_released
+  handoff_wait_unloaded
+  rm -- "$handoff_dir/observations/notify.sent"
+
+  # A fresh invocation must still accept main-origin readiness after failure.
+  notify_start main
+  notify_observed main
+  for i in $(seq 1 50); do
+    if systemctl is-active --quiet "$handoff_unit"; then break; fi
+    sleep 0.1
+  done
+  systemctl is-active --quiet "$handoff_unit"
+  systemctl stop "$handoff_unit"
+  handoff_released
+  handoff_wait_unloaded
+  rm -- "$handoff_dir/observations/notify.sent"
+  printf 'SOURCE-04AC-011-R54 main-only systemd notification boundary: PASS\n'
   printf 'SOURCE-04AC-011-R52 non-root handoff privilege boundary: PASS\n'
   printf 'SOURCE-04AC-011-R50 restart and readiness timeout: PASS\n'
   printf 'SOURCE-04AC-011-R48 transient systemd shared lease lifecycle: PASS\n'
