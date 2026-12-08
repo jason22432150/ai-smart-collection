@@ -644,7 +644,8 @@ systemctl daemon-reload
 # R48: real systemd transient service with a synthetic, read-only admission
 # check and shared open-file-description handoff. No installed unit changes.
 (
-  set -euo pipefail
+  set -Eeuo pipefail
+  trap 'rc=$?; printf "handoff fixture error: line=%s rc=%s command=%s\n" "$LINENO" "$rc" "$BASH_COMMAND" >&2; exit "$rc"' ERR
   handoff_dir="$(mktemp -d /run/source-ai-handoff-r48-XXXXXXXX)"
   handoff_unit="source-ai-handoff-r48-$(basename "$handoff_dir" | sed 's/^source-ai-handoff-r48-//').service"
   handoff_user=source-ai-handoff-ci
@@ -763,14 +764,36 @@ NODE
     done
     return 1
   }
+  # R56: a stopped unit may still be completing process/FD teardown.
+  # Never retry an active service or an unexpected flock error.
+  handoff_finish() {
+    local state attempt rc
+    state="$(systemctl show --property=ActiveState --value "$handoff_unit")"
+    case "$state" in
+      inactive|failed) ;;
+      *) printf 'handoff teardown refused: unit=%s state=%s\n' "$handoff_unit" "$state" >&2; return 1 ;;
+    esac
+    handoff_wait_unloaded || { printf 'handoff unit did not unload: %s\n' "$handoff_unit" >&2; return 1; }
+    for attempt in $(seq 1 50); do
+      test "$(systemctl show --property=LoadState --value "$handoff_unit")" = not-found || return 1
+      rc=0
+      handoff_released || rc=$?
+      case "$rc" in
+        0) return 0 ;;
+        75) if [ "$attempt" -lt 50 ]; then sleep 0.1; fi ;;
+        *) printf 'handoff lock probe failed: unit=%s rc=%s\n' "$handoff_unit" "$rc" >&2; return "$rc" ;;
+      esac
+    done
+    printf 'handoff lock still held after bounded teardown: %s\n' "$handoff_unit" >&2
+    return 75
+  }
   handoff_failed() {
     local expected="$1"
     test "$(systemctl show --property=ActiveState --value "$handoff_unit")" = failed
     test "$(systemctl show --property=Result --value "$handoff_unit")" = exit-code
     test "$(systemctl show --property=ExecMainStatus --value "$handoff_unit")" = "$expected"
     test ! -e "$handoff_dir/observations/ready"
-    handoff_released
-    handoff_wait_unloaded
+    handoff_finish
   }
   handoff_start normal
   systemctl is-active --quiet "$handoff_unit"
@@ -790,8 +813,7 @@ NODE
   test "$(stat -c '%u:%g:%a' "$handoff_dir/maintenance.lock")" = "0:$handoff_gid:640"
   test "$(stat -c '%u:%g:%a' "$handoff_dir/evidence")" = "0:$handoff_gid:640"
   systemctl stop "$handoff_unit"
-  handoff_released
-  handoff_wait_unloaded
+  handoff_finish
   rm -- "$handoff_dir/observations/ready"
 
   # Contention must fail with 75 before readiness; do not release the writer
@@ -862,8 +884,7 @@ NODE
   test "$(systemctl show --property=MainPID --value "$handoff_unit")" = 0
   test "$(systemctl show --property=ControlPID --value "$handoff_unit")" = 0
   test ! -e "$handoff_dir/observations/ready"
-  handoff_released
-  handoff_wait_unloaded
+  handoff_finish
 
   # Fresh successful startup after both timeout modes, then clean stop.
   handoff_start normal
@@ -871,8 +892,7 @@ NODE
   test -s "$handoff_dir/observations/ready"
   handoff_blocked
   systemctl stop "$handoff_unit"
-  handoff_released
-  handoff_wait_unloaded
+  handoff_finish
   rm -- "$handoff_dir/observations/ready"
   # R54: distinct transient unit, same disposable identity and fixture lease.
   # A direct AF_UNIX datagram preserves the kernel sender identity. Keep the
@@ -974,8 +994,7 @@ PYTHON
   systemctl is-active --quiet "$handoff_unit"
   handoff_blocked
   systemctl stop "$handoff_unit"
-  handoff_released
-  handoff_wait_unloaded
+  handoff_finish
   rm -- "$handoff_dir/observations/notify.sent"
 
   # Child sent a real datagram and is still alive. The main process never
@@ -993,8 +1012,7 @@ PYTHON
   test "$(systemctl show --property=Result --value "$handoff_unit")" = timeout
   test "$(systemctl show --property=MainPID --value "$handoff_unit")" = 0
   test "$(systemctl show --property=ControlPID --value "$handoff_unit")" = 0
-  handoff_released
-  handoff_wait_unloaded
+  handoff_finish
   rm -- "$handoff_dir/observations/notify.sent"
 
   # A fresh invocation must still accept main-origin readiness after failure.
@@ -1006,9 +1024,9 @@ PYTHON
   done
   systemctl is-active --quiet "$handoff_unit"
   systemctl stop "$handoff_unit"
-  handoff_released
-  handoff_wait_unloaded
+  handoff_finish
   rm -- "$handoff_dir/observations/notify.sent"
+  printf 'SOURCE-04AC-011-R56 bounded terminal handoff cleanup: PASS\n'
   printf 'SOURCE-04AC-011-R54 main-only systemd notification boundary: PASS\n'
   printf 'SOURCE-04AC-011-R52 non-root handoff privilege boundary: PASS\n'
   printf 'SOURCE-04AC-011-R50 restart and readiness timeout: PASS\n'
