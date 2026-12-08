@@ -532,3 +532,32 @@ A reboot may release volatile locks but does not resolve persistent intent.
 All of these are future implementation/acceptance gates. No migration
 CLI, new journal schema, service interlock, activation, merge, target-host
 operation or iOS development is authorized by this design document.
+
+
+## SOURCE-04AC-011-R41 — Isolated hold/clear publication and interruption evidence
+
+R40 CI #519 (Run ID 47883187661, Attempt 1) passed all eight jobs on
+f1690f09e1bb3489c8f2a16e93c07a56624922a7. R41 is a **test-only fixture**
+building on R39/R40; it is not a deployed persistent service interlock.
+
+- A private fixture directory requires a single exact predecessor record with
+  owner-only permissions. The writer creates an exclusive migration-intent
+  marker, synchronizes the marker and directory, then creates and synchronizes
+  a temporary hold/clear record, atomically renames it and synchronizes the
+  directory. On the normal path it finally removes the intent and synchronizes
+  the directory again.
+- Child-process termination is injected at five publication checkpoints for
+  both hold and clear transitions. A fresh process must classify every tested
+  interrupted state as blocked, retain intent evidence and reject a blind
+  retry. A completed clear transition is accepted only with no extra entries.
+- Unsafe predecessor bytes/permissions and an unapproved direct clear-from-clear
+  transition are rejected without repairs.
+
+**Important limits:** These checks simulate process exit on local ephemeral
+storage; they do not simulate physical power loss or establish filesystem
+crash-consistency, concurrent writer safety, fully trusted approvals, or a
+continuous lease. An interruption immediately after final intent removal but
+before that removal's directory fsync is not injected or validated. Real
+proxy/restore systemd units, production controller, V1-to-V2 migration,
+persistent host storage and GPU host remain unchanged. R41 CI and deployment
+acceptance are separate gates; no merge, production activation or iOS work.
