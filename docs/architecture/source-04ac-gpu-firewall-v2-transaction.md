@@ -724,3 +724,94 @@ review, with concrete acceptance cases before runtime implementation.
 Gates G2–G6 remain open. Do not count the above as a new task denominator
 or claim production completion. No runtime files, installation behavior,
 host, service enablement, V2 activation, merge or iOS work change in R59.
+
+
+## SOURCE-04AC-011-R60 — G1 held-descriptor contract and entry-point review
+
+Baseline R59 `406405d66453219f76e9861554f5b18ba8198458`: CI #538 (Run ID 48066149585)
+passed all eight jobs. Native job 147476589046 emitted actual R48/R50/R52/
+R54/R56/R57 and R49/R53/R55 PASS markers; 33/33 and 4/4 unit tests
+passed without failures or skips. Attempt metadata unavailable.
+
+### Entry-point inventory (current reviewed source)
+
+| Entry point | Current outer maintenance lease | Proposed G1 constraint |
+| --- | --- | --- |
+| Transaction CLI apply/restore/rollback | runMaintenanceLocked exclusive; child --_locked | Controller must obtain and retain verified exclusive FD |
+| Transaction CLI status | runMaintenanceLocked shared; inner directory lock | Verified shared FD, read-only state/table operations |
+| --prepare-lock | Root-only path/account preparation | Preparation is not acquisition or admission; never replace existing lock inode |
+| --_locked dispatch | Parent executable OR environment flag | Do not carry forward as a V2 authorization path |
+| Exported apply/restore/rollback/status | Inner transaction directory lock only | Keep injected test seam separate from supported runtime; no production caller bypass |
+| Restore systemd unit | flock exclusive --no-fork and environment assertion | Same verified exclusive FD across restore, no nested acquisition |
+| Proxy systemd unit | flock shared --no-fork | Shared FD retained through admission, listener readiness and lifetime |
+| Direct proxy --serve | Non-root/config validation only | Future supported V2 path must enforce admission itself |
+| V2 support helpers | Explicit injected non-root fixture adapters | Remain test-only until all integration gates reviewed |
+
+Sources: infra/gpu/source-ai-firewall-transaction.cjs:33–79,118–145,
+315–350; both installed .service templates; source-ai-reverse-proxy.cjs:
+94–105; tests/source-ai-gpu-maintenance-coordinator.support.cjs:26–95,
+156–195; tests/source-ai-gpu-firewall-v2-transaction.support.cjs:227–276.
+This is a targeted inventory of known reviewed paths, not a whole-repository
+call graph or inspection of an installed physical host.
+
+### Proposed held-descriptor contract (not implemented)
+
+1. On supported local Linux storage, open the canonical root-controlled
+   lock once with no symlink traversal at the final component; validate
+   trusted ancestors, exact directory/file owner, group, permissions,
+   regular-file type, link count, device and inode. Compare path and FD
+   identity before and after acquisition. Reject unsafe or changed paths.
+2. Acquire the requested flock on that open file description, nonblocking.
+   Retain that descriptor throughout the operation. A trusted launcher
+   may pass it explicitly to a bounded child, not reopen by filename.
+   Verify descriptor identity and actual mode in the receiving process.
+   Never convert an exclusive lock to shared as an assumed atomic handoff.
+3. Investigate a strictly parsed /proc/self/fdinfo/<fd> FLOCK ADVISORY
+   READ/WRITE record as Linux-specific corroboration. Require the exact
+   expected device/inode and mode, whole-file range, unambiguous record
+   and canonical FD identity. Do not equate a PID field with current
+   ownership; a helper can exit while the description remains locked.
+   Missing procfs, unsupported format or ambiguous evidence must fail
+   closed. This is a candidate, not an approved portable parser.
+4. Mutation requires exclusive mode and a continuous outer lease before
+   taking the existing inner directory lock. Read-only status and service
+   admission use shared mode. No independent second acquisition or
+   unlock/relock gap. Checkpoint identity and mode around bounded
+   inspection/mutation/publication; loss stops further mutation and
+   requires reconciliation if anything changed.
+5. Keep the descriptor lifetime and child inheritance explicit. Close
+   unrelated inherited descriptors; do not leak the lease to descendants
+   outside the intended lifetime. Never use LOCK_UN on a shared open file
+   description during handoff; close the transferring duplicate instead.
+   Release only after the final intended owner closes its descriptor.
+6. Do not trust SOURCE_AI_GPU_MAINTENANCE_LOCK_HELD, an argv claim,
+   parent executable, same path, same inode alone, or a global lock list
+   as proof of this specific descriptor's lease. Do not probe ownership
+   by changing lock mode. This is cooperative coordination, not a
+   security boundary against arbitrary privileged code, a hostile
+   descriptor-sharing process or independent root nft writers.
+
+### Local exploratory evidence
+
+On a disposable Linux container (kernel 6.18.64), an actual Python/
+util-linux flock experiment passed 8/8 assertions: unlocked FD, shared
+mode, independent FD to the same inode without a lock record, duplicated
+FD, exec-inherited FD, explicit unlock, exclusive mode, and a locked wrong
+inode. The helper-acquired shared/exclusive records remained observable
+after helper exit; the owner PID field was 0 in this environment.
+The experiment did not validate the production Node parser, Ubuntu 24.04
+kernel compatibility, trusted path metadata, systemd sandbox, failure
+handling or a production entry point. See Linux flock(2):
+https://man7.org/linux/man-pages/man2/flock.2.html.
+
+### Next concrete acceptance slice
+
+Proposed R61: implement a strictly scoped CI-only held-FD validator and
+real-kernel tests, including invalid/closed/reused FD, unlocked same inode,
+wrong inode, wrong mode, malformed/ambiguous/missing fdinfo evidence,
+descriptor inheritance, path replacement, contention and release.
+Do not claim kernel-format portability or production readiness. Evaluate
+actual Ubuntu fixture output before choosing any runtime integration.
+Later G1 work must address all supported entry points and process budgets
+before G2–G6. Keep existing V1 behavior, installed units, production
+activation and iOS work unchanged; no host operation or merge authorized.
