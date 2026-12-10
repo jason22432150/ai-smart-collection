@@ -114,7 +114,7 @@ function applyV2Unlocked({config,approvedPolicySha256,confirmation,stateDir},dep
 // Test-only lifecycle API. Identity inspection is distinct from first-install
 // audit: an existing approved table must not be mistaken for a new collision.
 const CONFIRM_ROLLBACK_V2='ROLLBACK-SOURCE-AI-GPU-FIREWALL-V2';
-function withV2Lifecycle(options,deps,operation){
+function withV2Lifecycle(options,deps,operation,expectedConfig){
  if(deps.rootRequired!==false||typeof deps.command!=='function'||typeof deps.auditV2Fn!=='function'||typeof deps.identityV2Fn!=='function'||!options?.stateDir||!deps.tempRoot)
   throw fail('gpu_firewall_v2_activation_unavailable');
  return withTransactionLock(deps,()=>{
@@ -131,6 +131,7 @@ function withV2Lifecycle(options,deps,operation){
    if(operation==='status')return {version:2,status:tableSnapshot(command)===null?'not_installed':'unmanaged_table',active:false};
    throw fail('gpu_firewall_transaction_not_found');
   }
+  if(expectedConfig&&sha(renderV2(state.config))!==sha(renderV2(expectedConfig)))throw fail('gpu_firewall_v2_maintenance_config_mismatch');
   const identity=()=>{
    let report;try{report=deps.identityV2Fn(state.config);}catch{return false;}
    return report?.policyVersion===2&&report.proxyUid===state.config.proxyUid&&report.applyAllowed===false&&report.checks?.proxy_identity==='pass';
@@ -220,4 +221,56 @@ function restoreV2Candidate(options,deps={}){return withV2Lifecycle(options,deps
 function rollbackV2Candidate(options,deps={}){return withV2Lifecycle(options,deps,'rollback');}
 function statusV2Candidate(options,deps={}){return withV2Lifecycle(options,deps,'status');}
 
-module.exports={applyV2Candidate,restoreV2Candidate,rollbackV2Candidate,statusV2Candidate,CONFIRM_V2,CONFIRM_ROLLBACK_V2,expectedSnapshotV2,validateJournal,normalizeSnapshot,sha};
+// First-install integration in a non-root, private CI fixture only.
+// The existing V2 entry acquires its own transaction lock exactly once.
+// No unlocked transaction API or caller-selected lock bypass is exported.
+function runV2UnderMaintenance(lockPath,options,deps,inspection,operation){
+ const {withVerifiedMaintenance}=require('./source-ai-gpu-maintenance-coordinator.support.cjs');
+ if(process.platform!=='linux'||process.getuid()===0||deps?.rootRequired!==false||
+    typeof lockPath!=='string'||!options?.config||
+    deps.uid!==process.getuid()||deps.tempRoot!==path.dirname(path.dirname(lockPath))||
+    options.stateDir!==path.join(deps.tempRoot,'state')||
+    deps.io!==undefined||typeof deps.command!=='function'||typeof deps.auditV2Fn!=='function'||
+    (operation!=='apply'&&typeof deps.identityV2Fn!=='function'))throw fail('gpu_firewall_v2_activation_unavailable');
+ const config=Object.freeze({...options.config});
+ let result;
+ const outcome=withVerifiedMaintenance(lockPath,config,checkpoint=>{
+  const guard=fn=> (...args)=>{checkpoint();const r=fn(...args);checkpoint();return r;};
+  const guarded={...deps,command:guard(deps.command),auditV2Fn:guard(deps.auditV2Fn)};
+  for(const name of ['identityV2Fn','idleV2Fn'])if(typeof deps[name]==='function')guarded[name]=guard(deps[name]);
+  result=operation==='apply'?applyV2Candidate({...options,config},guarded):
+   withV2Lifecycle(options,guarded,operation,config);
+  return result?.version===2&&result.status===(operation==='rollback'?'rolled_back':'active');
+ },inspection);
+ return outcome==='busy'?{status:'busy'}:result;
+}
+function applyV2UnderMaintenance(lockPath,options,deps,inspection){return runV2UnderMaintenance(lockPath,options,deps,inspection,'apply');}
+function restoreV2UnderMaintenance(lockPath,options,deps,inspection){return runV2UnderMaintenance(lockPath,options,deps,inspection,'restore');}
+function rollbackV2UnderMaintenance(lockPath,options,deps,inspection){return runV2UnderMaintenance(lockPath,options,deps,inspection,'rollback');}
+// Read-only candidate: shared maintenance lease permits the live proxy;
+// the existing inner directory lock serializes journal/table observations.
+function statusV2UnderMaintenance(lockPath,options,deps){
+ const {inspectUnderSharedLease}=require('./source-ai-gpu-maintenance-coordinator.support.cjs');
+ if(process.platform!=='linux'||process.getuid()===0||deps?.rootRequired!==false||
+    typeof lockPath!=='string'||deps.uid!==process.getuid()||
+    deps.tempRoot!==path.dirname(path.dirname(lockPath))||
+    options?.stateDir!==path.join(deps.tempRoot,'state')||deps.io!==undefined||
+    typeof deps.command!=='function'||typeof deps.identityV2Fn!=='function')throw fail('gpu_firewall_v2_activation_unavailable');
+ let result;
+ const outcome=inspectUnderSharedLease(lockPath,checkpoint=>{
+  const guarded={...deps,
+   command(args){
+    if(JSON.stringify(args)!==JSON.stringify(['--json','list','ruleset'])&&
+       JSON.stringify(args)!==JSON.stringify(['--stateless','list','table','inet','source_ai_gpu']))
+     throw fail('gpu_firewall_status_mutation_refused');
+    checkpoint();const r=deps.command(args);checkpoint();return r;
+   },
+   identityV2Fn(config){checkpoint();const r=deps.identityV2Fn(config);checkpoint();return r;},
+   auditV2Fn(){throw fail('gpu_firewall_status_mutation_refused');}
+  };
+  result=statusV2Candidate(options,guarded);
+  return result?.version===2&&typeof result.status==='string';
+ });
+ return outcome==='busy'?{status:'busy'}:result;
+}
+module.exports={statusV2UnderMaintenance,applyV2UnderMaintenance,restoreV2UnderMaintenance,rollbackV2UnderMaintenance,applyV2Candidate,restoreV2Candidate,rollbackV2Candidate,statusV2Candidate,CONFIRM_V2,CONFIRM_ROLLBACK_V2,expectedSnapshotV2,validateJournal,normalizeSnapshot,sha};

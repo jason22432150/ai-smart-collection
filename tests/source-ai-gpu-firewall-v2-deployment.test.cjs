@@ -36,10 +36,17 @@ test('production transaction module exposes no V2 APIs or test-only primitives',
 test('installed firewall restore service remains V1-only and gates proxy startup',()=>{
  const restore=read('infra/gpu/source-ai-gpu-firewall-restore.service');
  const proxy=read('infra/gpu/source-ai-gpu-proxy.service');
- assert.match(restore,/ExecStart=\/usr\/bin\/node \/opt\/source-ai-gpu\/source-ai-firewall-transaction\.cjs --restore(?:\s|$)/);
+ assert.match(restore,/ExecStartPre=\+\/usr\/bin\/node \/opt\/source-ai-gpu\/source-ai-firewall-transaction\.cjs --prepare-lock/);
+ assert.match(restore,/ExecStart=\/usr\/bin\/flock --exclusive --nonblock --conflict-exit-code 75 --no-fork \/run\/source-ai-gpu\/maintenance\.lock \/usr\/bin\/node \/opt\/source-ai-gpu\/source-ai-firewall-transaction\.cjs --_locked --restore/);
+ assert.match(restore,/SOURCE_AI_GPU_MAINTENANCE_LOCK_HELD=1/);
  assert.match(restore,/Before=source-ai-gpu-proxy\.service/);
  assert.match(proxy,/Requires=source-ai-gpu-firewall-restore\.service/);
  assert.match(proxy,/After=network-online\.target source-ai-gpu-firewall-restore\.service/);
+ assert.match(proxy,/flock --shared --nonblock --conflict-exit-code 75 --no-fork \/run\/source-ai-gpu\/maintenance\.lock/);
+ assert.match(proxy,/RestartPreventExitStatus=75/);
+ const transaction=read('infra/gpu/source-ai-firewall-transaction.cjs');
+ assert.match(transaction,/runMaintenanceLocked\(mode,process\.execPath/);
+ assert.match(transaction,/a\[0\]==='--status'\?'shared':'exclusive'/);
  for(const flag of ['--apply-v2','--restore-v2','--rollback-v2','--status-v2']){
   assert.ok(!restore.includes(flag),flag);
   assert.ok(!proxy.includes(flag),flag);
