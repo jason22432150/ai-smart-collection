@@ -552,7 +552,10 @@ onBeforeUnmount(()=>{mounted=false;coordinator?.close();window.removeEventListen
      <button class="secondary" :disabled="busy" @click="loadBookmarks">{{ bookmarkLoaded?'重新載入收藏':'載入我的收藏' }}</button>
      <p v-if="bookmarkLoaded && !bookmarks.length" class="muted">目前沒有收藏。</p>
      <article v-for="item in bookmarks" :key="item.id" class="bookmark">
-      <a :href="item.canonicalUrl" target="_blank" rel="noopener noreferrer">{{ item.originalUrl }}</a>
+      <a :href="item.canonicalUrl" target="_blank" rel="noopener noreferrer">{{ item.canonicalUrl }}</a>
+      <p v-if="item.originalUrl !== item.canonicalUrl">
+       <a :href="item.originalUrl" target="_blank" rel="noopener noreferrer">開啟原始網址（含原參數與頁內定位）</a>
+      </p>
       <p v-if="item.intent">{{ item.intent }}</p>
       <p class="muted">{{ new Date(item.createdAt).toLocaleString('zh-TW') }} · {{ ({UNREAD:'未讀',IN_PROGRESS:'閱讀中',DONE:'已讀',ARCHIVED:'封存'})[item.status] }}</p>
       <button class="secondary" :disabled="busy" @click="openSource(item)">文章與版本</button>

@@ -4,6 +4,9 @@ import {isIP} from 'node:net';
 import {configuredOrigin,privateResponseHeaders,WebAuthError} from './web-auth-policy.mjs';
 
 const MAX_BODY=4096;
+// A 2048-character URL and 500-character note can exceed 4 KiB in UTF-8.
+// Allow for JSON escaping only on bookmark creation, never on auth routes.
+const MAX_BOOKMARK_BODY=16384;
 const SENSITIVE=new Set(['cookie','origin','authorization','content-type','content-length','transfer-encoding','x-smart-collection-web','x-csrf-token','sec-fetch-site','x-collection-client-ip']);
 export function browserHeaders(rawHeaders){
  const headers=new Headers(),seen=new Set();
@@ -14,15 +17,16 @@ export function browserHeaders(rawHeaders){
  }
  return headers;
 }
-export async function readWebJson(req,headers){
+export async function readWebJson(req,headers,action){
+ const limit=action==='createBookmark'?MAX_BOOKMARK_BODY:MAX_BODY;
  if(!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(headers.get('content-type')??''))throw new WebAuthError(403);
  const length=headers.get('content-length');
- if(length!==null&&(!/^[0-9]+$/.test(length)||Number(length)>MAX_BODY))throw new WebAuthError(400);
+ if(length!==null&&(!/^[0-9]+$/.test(length)||Number(length)>limit))throw new WebAuthError(400);
  let total=0;const chunks=[];
  try{
   for await(const chunk of req){
    const b=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk);
-   total+=b.length;if(total>MAX_BODY)throw new WebAuthError(400);chunks.push(b);
+   total+=b.length;if(total>limit)throw new WebAuthError(400);chunks.push(b);
   }
   if(length!==null&&total!==Number(length))throw new WebAuthError(400);
   return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));
@@ -75,7 +79,7 @@ export function createWebHttpAdapter({env=process.env,makeService=createWebAuthS
     if((headers.get('content-length')??'0')!=='0'||headers.has('transfer-encoding'))return error(400);
     return action==='session'?await service.session(headers):await service[action](headers,req.url);
    }
-   const body=await readWebJson(req,headers);
+   const body=await readWebJson(req,headers,action);
    return await service[action](headers,body);
    });
   }catch(e){
