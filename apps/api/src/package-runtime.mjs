@@ -20,7 +20,9 @@ for (const item of readdirSync(src, {withFileTypes:true})) {
 const cwd = mkdtempSync(join(tmpdir(), 'asc-api-check-'));
 try {
   const result = spawnSync(process.execPath, [join(dist, 'main.js')], {
-    cwd, encoding:'utf8', timeout:15000,
+    // Cold Nest imports may take >15s alongside mobile builds on shared CI.
+    // Bound the isolated child even if it accidentally installs signal handlers.
+    cwd, encoding:'utf8', timeout:120_000, killSignal:'SIGKILL',
     env:{NODE_ENV:'production', AUTH_MODE:'private', ALLOW_DEMO_AUTH:'false'},
   });
   if (result.error) throw result.error;
