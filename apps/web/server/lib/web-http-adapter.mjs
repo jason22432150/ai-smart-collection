@@ -40,11 +40,12 @@ function privateConfiguration(env){
   ['WEB_PUBLIC_ORIGIN','WEB_API_ORIGIN','WEB_GOOGLE_CLIENT_ID'].some(k=>env[k]!==undefined))throw new WebAuthError(503);
  const publicOrigin=configuredOrigin(env.PRIVATE_WEB_ORIGIN),url=new URL(publicOrigin);
  if(url.port||isIP(url.hostname)||!url.hostname.includes('.')||url.hostname.endsWith('.')||!url.hostname.split('.').every(v=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(v)))throw new WebAuthError(503);
- const flag=env.WEB_PRIVATE_GOOGLE;
+ const flag=env.WEB_PRIVATE_GOOGLE,delivery=env.WEB_PRIVATE_EMAIL_DELIVERY??'smtp';
+ if(!['manual','smtp'].includes(delivery)||(delivery==='manual'&&flag!=='false'))throw new WebAuthError(503);
  if(!['true','false'].includes(flag))throw new WebAuthError(503);
  const id=env.WEB_PRIVATE_GOOGLE_CLIENT_ID??'';
  if(flag==='true'?!/^[A-Za-z0-9._-]{1,230}\.apps\.googleusercontent\.com$/.test(id):id!=='')throw new WebAuthError(503);
- return {publicOrigin,apiOrigin:PRIVATE_UPSTREAM,googleClientId:flag==='true'?id:null,privateTransport:true};
+ return {publicOrigin,apiOrigin:PRIVATE_UPSTREAM,googleClientId:flag==='true'?id:null,privateTransport:true,manual:delivery==='manual'};
 }
 function privateClient(req,headers){
  const peer=req.socket?.remoteAddress,ip=headers.get('x-collection-client-ip');
@@ -67,6 +68,7 @@ export function createWebHttpAdapter({env=process.env,makeService=createWebAuthS
    if(!privateMode&&(env.WEB_AUTH_MODE!==undefined||env.WEB_AUTH_PREVIEW!=='true'))return error(404);
    const privateOptions=privateMode?privateConfiguration(env):null;
    if(!privateMode&&['createSourceTask','getSourceTask','listSourceSnapshots','readSourceSnapshot','listSourceAnalyses','createSourceAiJob','getSourceAiJob'].includes(action))return error(404);
+   if(privateOptions?.manual&&['inviteRequest','forgotPassword','resetPassword'].includes(action))return error(404);
    const google=['googleBegin','googleCallback','googleFinish','unlinkGoogle','linkGoogleBegin','linkGoogleCallback','linkGoogleFinish','linkEmailBegin','linkEmailCallback','linkEmailRequest','linkEmailActivate','unlinkEmailBegin','unlinkEmailCallback','unlinkEmailFinish'].includes(action);
    if(google&&(privateMode?!privateOptions.googleClientId:env.WEB_GOOGLE_PREVIEW!=='true'))return error(404);
    const method=['session','googleCallback','linkGoogleCallback','linkEmailCallback','unlinkEmailCallback'].includes(action)?'GET':'POST';
@@ -77,7 +79,11 @@ export function createWebHttpAdapter({env=process.env,makeService=createWebAuthS
    if(!service)service=makeService(privateMode?{...privateOptions,http:privateFetch}:{publicOrigin:env.WEB_PUBLIC_ORIGIN,apiOrigin:env.WEB_API_ORIGIN,googleClientId:env.WEB_GOOGLE_PREVIEW==='true'?(env.WEB_GOOGLE_CLIENT_ID??''):null});
    if(method==='GET'){
     if((headers.get('content-length')??'0')!=='0'||headers.has('transfer-encoding'))return error(400);
-    return action==='session'?await service.session(headers):await service[action](headers,req.url);
+    if(action!=='session')return service[action](headers,req.url);
+    const result=await service.session(headers);
+    // Only public UI capability, never include a credential or user identity.
+    if(privateOptions?.manual&&[200,401].includes(result.status))return {...result,body:{...result.body,manualInvitation:true}};
+    return result;
    }
    const body=await readWebJson(req,headers,action);
    return await service[action](headers,body);

@@ -1,7 +1,7 @@
 <script setup>
 import {createBrowserSessionCoordinator} from './lib/browser-session-coordinator.mjs';
 const phase=ref('checking'),profile=ref(null),csrf=ref(''),email=ref(''),password=ref(''),message=ref(''),busy=ref(false);
-const mode=ref('login'),invite=ref(''),proof=ref(''),username=ref(''),confirmPassword=ref('');
+const manualInvitation=ref(false),mode=ref('login'),invite=ref(''),proof=ref(''),username=ref(''),confirmPassword=ref('');
 function clearEnrollment(){invite.value='';proof.value='';username.value='';password.value='';confirmPassword.value='';}
 function chooseMode(next){if(busy.value)return;clearEnrollment();message.value='';mode.value=next;}
 const bookmarks=ref([]),nextCursor=ref(null),bookmarkUrl=ref(''),bookmarkIntent=ref(''),bookmarkLoaded=ref(false);
@@ -163,6 +163,7 @@ const check=()=>run(async()=>{
  clearBookmarks();phase.value='checking';profile.value=null;csrf.value='';
  const result=await call('session');
  if(!mounted)return;
+ manualInvitation.value=result.data?.manualInvitation===true;
  if(result.status===200)accept(result.data);
  else if(result.status===401)signedOut();
  else{phase.value='recovery';message.value=result.status===404?'Web 登入尚未啟用。':'目前無法確認登入狀態。';}
@@ -210,7 +211,7 @@ async function enrollment(path,body,success,expected){
 const requestInvite=()=>run(()=>enrollment('invite-request',{email:email.value.trim(),invitationToken:invite.value.trim()},'驗證信已接受寄送，請查閱信箱；不代表已送達。',202));
 const activate=()=>run(async()=>{
  if(password.value!==confirmPassword.value){message.value='兩次密碼不一致。';return;}
- const body={email:email.value.trim(),invitationToken:invite.value.trim(),verificationToken:proof.value.trim(),username:username.value.trim(),password:password.value};
+ const body={email:email.value.trim(),invitationToken:invite.value.trim(),...(manualInvitation.value?{}:{verificationToken:proof.value.trim()}),username:username.value.trim(),password:password.value};
  password.value='';confirmPassword.value='';proof.value='';
  await enrollment('invite-activate',body,'帳號已啟用，請使用 Email 與密碼登入。',200);
 });
@@ -452,6 +453,18 @@ onMounted(()=>{
  coordinator=createBrowserSessionCoordinator({locks:navigator.locks,channel,onChange:peerChanged});
  window.addEventListener('focus',recheckVisible);window.addEventListener('pageshow',onPageShow);document.addEventListener('visibilitychange',recheckVisible);
  const url=new URL(window.location.href),returned=url.searchParams.get('google'),link=url.searchParams.get('linkGoogle'),mail=url.searchParams.get('linkEmail'),unlink=url.searchParams.get('unlinkEmail');
+ if(url.hash.startsWith('#activate=')){
+  // Strip the bearer secret before any request; never auto-submit on GET.
+  const match=/^#activate=([A-Za-z0-9_-]{42}[AEIMQUYcgkosw048])$/.exec(url.hash);
+  window.history.replaceState(window.history.state,'',url.pathname);
+  void check().then(()=>{
+   if(!mounted)return;
+   if(phase.value==='signedIn'){message.value='請先登出，再重新開啟私人啟用連結。';return;}
+   if(phase.value!=='anonymous')return;
+   if(!manualInvitation.value||!match){message.value='私人啟用連結無效或管理者尚未啟用此功能。';return;}
+   mode.value='invite';invite.value=match[1];
+  });return;
+ }
  if(unlink==='return'||unlink==='failed'){
   window.history.replaceState(window.history.state,'',url.pathname);
   void check().then(()=>{
@@ -502,9 +515,9 @@ onBeforeUnmount(()=>{mounted=false;coordinator?.close();window.removeEventListen
     <label for="password">密碼</label><input id="password" v-model="password" type="password" autocomplete="current-password" required maxlength="512" :disabled="busy">
     <button type="submit" :disabled="busy || !email.trim() || !password">{{ busy?'登入中…':'登入' }}</button>
     <p class="muted">僅已獲邀並啟用的帳號可登入；沒有公開註冊。</p>
-    <button type="button" class="secondary" :disabled="busy" @click="chooseMode('google')">使用 Google 登入</button>
+    <button v-if="!manualInvitation" type="button" class="secondary" :disabled="busy" @click="chooseMode('google')">使用 Google 登入</button>
     <button type="button" class="secondary" :disabled="busy" @click="chooseMode('invite')">使用私人邀請</button>
-    <button type="button" class="secondary" :disabled="busy" @click="chooseMode('forgot')">忘記密碼</button>
+    <button v-if="!manualInvitation" type="button" class="secondary" :disabled="busy" @click="chooseMode('forgot')">忘記密碼</button>
    </form>
    <form v-if="phase==='anonymous' && mode==='google'" @submit.prevent="googleBegin">
     <h2>Google 登入</h2>
@@ -515,11 +528,15 @@ onBeforeUnmount(()=>{mounted=false;coordinator?.close();window.removeEventListen
    </form>
    <form v-if="phase==='anonymous' && mode==='invite'" @submit.prevent="activate">
     <h2>受邀啟用帳號</h2>
+    <p v-if="manualInvitation" class="muted">輸入管理者指定的 Email 作為登入帳號，不會寄信或驗證信箱。無法透過郵件重設密碼，請妥善保存密碼。</p>
     <label for="invite-email">受邀 Email</label><input id="invite-email" v-model="email" type="email" autocomplete="email" required maxlength="254" :disabled="busy">
     <label for="invite-code">私人邀請碼</label><input id="invite-code" v-model="invite" type="password" autocomplete="off" required maxlength="43" :disabled="busy">
+    <template v-if="!manualInvitation">
     <button type="button" :disabled="busy || !email.trim() || !invite.trim()" @click="requestInvite">寄送驗證信</button>
     <label for="invite-proof">郵件驗證碼</label><input id="invite-proof" v-model="proof" type="password" autocomplete="off" required maxlength="43" :disabled="busy">
-    <label for="invite-name">使用者名稱</label><input id="invite-name" v-model="username" required maxlength="40" :disabled="busy">
+    </template>
+    <p class="muted">使用者名稱限 3–40 個英文字母、數字或底線；密碼請使用 15–128 個字元。</p>
+    <label for="invite-name">使用者名稱</label><input id="invite-name" v-model="username" pattern="[A-Za-z0-9_]{3,40}" required maxlength="40" :disabled="busy">
     <label for="invite-password">新密碼</label><input id="invite-password" v-model="password" type="password" autocomplete="new-password" required maxlength="512" :disabled="busy">
     <label for="invite-confirm">確認新密碼</label><input id="invite-confirm" v-model="confirmPassword" type="password" autocomplete="new-password" required maxlength="512" :disabled="busy">
     <button type="submit" :disabled="busy">啟用帳號</button>
@@ -651,7 +668,7 @@ onBeforeUnmount(()=>{mounted=false;coordinator?.close();window.removeEventListen
       <label for="confirm-new-password">確認新密碼</label><input id="confirm-new-password" v-model="confirmNewPassword" type="password" autocomplete="new-password" required maxlength="512" :disabled="busy">
       <button type="submit" :disabled="busy">變更密碼並登出所有裝置</button>
      </form>
-     <section v-if="profile.providers.includes('GOOGLE') && !profile.providers.includes('EMAIL')">
+     <section v-if="!manualInvitation && profile.providers.includes('GOOGLE') && !profile.providers.includes('EMAIL')">
       <h3>新增 Email 登入方式</h3>
       <form v-if="!emailReturned && !mailChallenge" @submit.prevent="beginLinkEmail">
        <label for="link-email-target">欲連結的 Email</label><input id="link-email-target" v-model="linkEmailTarget" type="email" autocomplete="email" maxlength="254" required :disabled="busy">
@@ -668,20 +685,20 @@ onBeforeUnmount(()=>{mounted=false;coordinator?.close();window.removeEventListen
       <button v-if="mailChallenge || emailReturned" class="secondary" :disabled="busy" @click="clearMailLink">取消並重新開始</button>
       <p class="muted">驗證需於原本登入 Session 完成。重新整理或逾時後請重新開始。</p>
      </section>
-     <form v-if="profile.providers.includes('EMAIL') && !profile.providers.includes('GOOGLE')" @submit.prevent="linkGoogle">
+     <form v-if="!manualInvitation && profile.providers.includes('EMAIL') && !profile.providers.includes('GOOGLE')" @submit.prevent="linkGoogle">
       <h3>連結 Google 帳號</h3>
       <p class="muted">需再次驗證 Email 密碼。連結成功後所有裝置均須重新登入，收藏仍保留。</p>
       <label for="link-password">目前 Email 密碼</label><input id="link-password" v-model="linkPassword" type="password" autocomplete="current-password" maxlength="512" required :disabled="busy">
       <button type="submit" :disabled="busy">前往 Google 授權</button>
      </form>
      <button v-if="linkReturned" class="secondary" :disabled="busy" @click="finishLinkGoogle">確認完成 Google 連結</button>
-     <form v-if="profile.providers.includes('EMAIL') && profile.providers.includes('GOOGLE')" @submit.prevent="unlinkGoogle">
+     <form v-if="!manualInvitation && profile.providers.includes('EMAIL') && profile.providers.includes('GOOGLE')" @submit.prevent="unlinkGoogle">
       <h3>解除 Google 登入</h3>
       <p class="muted">保留 Email 登入及收藏，成功後撤銷全部登入裝置。需確認保留的 Email 密碼。</p>
       <label for="unlink-password">目前 Email 密碼</label><input id="unlink-password" v-model="unlinkPassword" type="password" autocomplete="current-password" maxlength="512" required :disabled="busy">
       <button type="submit" :disabled="busy">解除 Google 登入</button>
      </form>
-     <section v-if="profile.providers.includes('EMAIL') && profile.providers.includes('GOOGLE')">
+     <section v-if="!manualInvitation && profile.providers.includes('EMAIL') && profile.providers.includes('GOOGLE')">
       <h3>解除 Email 登入</h3>
       <p class="muted">保留原本的 Google 登入及收藏。必須重新驗證已連結的 Google 身分，成功後所有裝置均須重新登入。</p>
       <button v-if="!unlinkEmailReturned" class="secondary" :disabled="busy" @click="beginUnlinkEmail">重新驗證 Google 身分</button>

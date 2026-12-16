@@ -6,6 +6,10 @@
 >
 > **狀態：可供開發的 PoC 原始碼；尚未完成 Android/iOS 真機驗收、正式登入或 AI 分析。**
 
+## 免 SMTP 私人部署
+
+新安裝可用 `node scripts/private-deploy.mjs init --manual`；已有 `.env.private` 請勿重建。詳見[設定、升級及驗收](docs/architecture/auth-08f1-private-deploy.md#manual)。管理員在主機簽發一次性連結，由受邀人透過 HTTPS Web 設定自己的密碼。這不是公開註冊，亦不會驗證信箱。未指定模式仍使用 SMTP；兩種模式都需要 API 和 Web 的 HTTPS 網域。
+
 ## 產品目標
 
 從 Instagram、YouTube、Threads 等 App 的系統分享介面，可靠地收藏 URL；允許離線保存、恢復後同步、跳回原平台。後續依 [PRD v1.9.1](docs/PRD-v1.9.1.md) 加入文章／影音／留言 AI、每任務模型路由、好友指定分享、RAG 與查證。

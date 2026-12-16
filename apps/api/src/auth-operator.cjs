@@ -6,14 +6,15 @@ const {approveAccount,suspendAccount,revokeAccountSessions}=require('./auth-admi
 const {pruneAuthRetention}=require('./auth-retention.cjs');
 const {pruneExpiredAuth}=require('./auth-ephemeral-retention.cjs');
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const HELP='Commands: invite EMAIL|GOOGLE address [ttlSeconds]; invitations [limit] [afterUUID]; users [limit] [afterUUID]; user UUID; revoke-invite UUID; approve UUID; suspend UUID; revoke-sessions UUID; prune-expired [batchSize]; prune-sessions [batchSize]';
+const HELP='Commands: invite EMAIL|GOOGLE|MANUAL address [ttlSeconds]; invitations [limit] [afterUUID]; users [limit] [afterUUID]; user UUID; revoke-invite UUID; approve UUID; suspend UUID; revoke-sessions UUID; prune-expired [batchSize]; prune-sessions [batchSize]';
 class UsageError extends Error{constructor(){super('invalid_command');}}
 function parse(args){
  const [command,...rest]=args;
  if(command==='help'||command==='--help'||args.length===0){if(rest.length)throw new UsageError();return {command:'help'};}
- if(command==='invite'&&(rest.length===2||rest.length===3)&&['EMAIL','GOOGLE'].includes(rest[0])){
-   const ttl=rest[2]===undefined?86400:Number(rest[2]);
-   if(!Number.isSafeInteger(ttl)||ttl<60||ttl>604800||(rest[2]!==undefined&&!/^\d+$/.test(rest[2])))throw new UsageError();
+ if(command==='invite'&&(rest.length===2||rest.length===3)&&['EMAIL','GOOGLE','MANUAL'].includes(rest[0])){
+   const manual=rest[0]==='MANUAL';
+   const ttl=rest[2]===undefined?(manual?900:86400):Number(rest[2]);
+   if(!Number.isSafeInteger(ttl)||ttl<60||ttl>(manual?3600:604800)||(rest[2]!==undefined&&!/^\d+$/.test(rest[2])))throw new UsageError();
    return {command,provider:rest[0],email:rest[1],ttl};
  }
  if(['prune-expired','prune-sessions'].includes(command)&&rest.length<=1){
@@ -29,11 +30,19 @@ function parse(args){
  if(['approve','suspend','revoke-invite','user','revoke-sessions'].includes(command)&&rest.length===1&&UUID.test(rest[0]))return {command,id:rest[0]};
  throw new UsageError();
 }
-async function execute(pool,cmd){
+async function execute(pool,cmd,{delivery='smtp',webOrigin}={}){
+ if(!['smtp','manual'].includes(delivery))throw new UsageError();
  switch(cmd.command){
  case 'prune-expired':return pruneExpiredAuth(pool,{batchSize:cmd.batchSize});
  case 'prune-sessions':return pruneAuthRetention(pool,{batchSize:cmd.batchSize});
- case 'invite':return issueInvitation(pool,{provider:cmd.provider,email:cmd.email},{ttlSeconds:cmd.ttl});
+ case 'invite':{
+   if((cmd.provider==='MANUAL')!==(delivery==='manual'))throw new UsageError();
+   if(delivery!=='manual')return issueInvitation(pool,{provider:cmd.provider,email:cmd.email},{ttlSeconds:cmd.ttl});
+   let base;
+   try{base=require('./auth-private-config.cjs').origin({webOrigin},'webOrigin');}catch{throw new UsageError();}
+   const {token,...info}=await issueInvitation(pool,{provider:'MANUAL',email:cmd.email},{ttlSeconds:cmd.ttl});
+   return {...info,activationUrl:base+'/#activate='+token};
+ }
  case 'approve':return approveAccount(pool,cmd.id);
  case 'suspend':return suspendAccount(pool,cmd.id);
  case 'revoke-sessions':return revokeAccountSessions(pool,cmd.id);
@@ -65,6 +74,7 @@ async function main(){
    if(process.env.PRIVATE_DB_MODE==='runtime')throw new UsageError();
    if(process.env.AUTH_OPERATOR_PRIVATE!==undefined&&process.env.AUTH_OPERATOR_PRIVATE!=='1')throw new UsageError();
    if(process.env.AUTH_OPERATOR_ISOLATED!==undefined&&process.env.AUTH_OPERATOR_ISOLATED!=='1')throw new UsageError();
+   let options;
    if(process.env.AUTH_OPERATOR_ISOLATED==='1'){
      // Standalone operator receives no API signing, mail or Redis secrets.
      const e=process.env,p=e.PRIVATE_OPERATOR_DB_PASSWORD;
@@ -72,15 +82,18 @@ async function main(){
         e.DATABASE_URL!=='postgres://smart_collection:'+p+'@postgres:5432/smart_collection'||
         !['true','false'].includes(e.AUTH_OPERATOR_GOOGLE_ENABLED)||
         Object.keys(e).some(k=>k.startsWith('AUTH_PRIVATE_')||['PRIVATE_API_DB_PASSWORD','PRIVATE_POSTGRES_PASSWORD','PRIVATE_REDIS_PASSWORD'].includes(k)))throw new UsageError();
+     options={delivery:e.AUTH_OPERATOR_EMAIL_DELIVERY,webOrigin:e.AUTH_OPERATOR_WEB_ORIGIN};
+     if(options.delivery==='manual'&&e.AUTH_OPERATOR_GOOGLE_ENABLED!=='false')throw new UsageError();
      if(cmd.command==='invite'&&cmd.provider==='GOOGLE'&&e.AUTH_OPERATOR_GOOGLE_ENABLED!=='true')throw new UsageError();
    }else if(process.env.AUTH_OPERATOR_PRIVATE==='1'){
      // Legacy operator only. Runtime mode never grants operator authority.
      let mode;try{mode=require('./auth-mode.js').readAuthMode(process.env);}catch{throw new UsageError();}
      if(mode.kind!=='private'||mode.config.databaseMode!=='legacy')throw new UsageError();
+     options={delivery:mode.config.emailDelivery,webOrigin:mode.config.webOrigin};
      if(cmd.command==='invite'&&cmd.provider==='GOOGLE'&&!mode.config.nativeGoogle)throw new UsageError();
    }
    pool=new Pool({connectionString:process.env.DATABASE_URL,max:1,connectionTimeoutMillis:3000,statement_timeout:5000,lock_timeout:2000,query_timeout:8000});
-   const result=await execute(pool,cmd);
+   const result=await execute(pool,cmd,options);
    process.stdout.write(JSON.stringify(result)+'\n');
  }catch(e){
    const rejected=e instanceof UsageError||['AdmissionRejectedError','InvitationRejectedError'].includes(e?.name);

@@ -2,12 +2,12 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {acceptance,parseComposeRows,inventoryReport,inspectArgs,matchesSettings} from '../scripts/private-acceptance.mjs';
 const project='ai-smart-collection-private';
-const config={configurationValid:true,bind:'127.0.0.1',googleConfigured:false,apiOrigin:'https://api.collection-demo.net',webOrigin:'https://web.collection-demo.net'};
+const config={configurationValid:true,emailDelivery:'smtp',bind:'127.0.0.1',googleConfigured:false,apiOrigin:'https://api.collection-demo.net',webOrigin:'https://web.collection-demo.net'};
 const port=n=>({URL:config.bind,TargetPort:n,PublishedPort:n,Protocol:'tcp'});
 const fixture=()=>['postgres','redis','migrate','api-runtime-provision','api','web','gateway'].map((Service,i)=>({Service,ID:String(i+1).repeat(64),Project:project,State:['migrate','api-runtime-provision'].includes(Service)?'exited':'running',ExitCode:0,Health:['gateway','migrate','api-runtime-provision'].includes(Service)?'':'healthy',Publishers:Service==='gateway'?[port(80),port(443)]:null}));
 const runtime={
- api:{NODE_ENV:'production',AUTH_MODE:'private',ALLOW_DEMO_AUTH:'false',PRIVATE_DB_MODE:'runtime',PRIVATE_GATEWAY_ENABLED:'true',PRIVATE_WEB_ENABLED:'true',PRIVATE_API_ORIGIN:config.apiOrigin,PRIVATE_WEB_ORIGIN:config.webOrigin,AUTH_PRIVATE_GOOGLE:'false'},
- web:{WEB_AUTH_MODE:'private',PRIVATE_WEB_ORIGIN:config.webOrigin,WEB_PRIVATE_GOOGLE:'false'},
+ api:{NODE_ENV:'production',AUTH_MODE:'private',ALLOW_DEMO_AUTH:'false',PRIVATE_DB_MODE:'runtime',PRIVATE_GATEWAY_ENABLED:'true',PRIVATE_WEB_ENABLED:'true',PRIVATE_API_ORIGIN:config.apiOrigin,PRIVATE_WEB_ORIGIN:config.webOrigin,AUTH_PRIVATE_GOOGLE:'false',AUTH_PRIVATE_EMAIL_DELIVERY:'smtp'},
+ web:{WEB_AUTH_MODE:'private',PRIVATE_WEB_ORIGIN:config.webOrigin,WEB_PRIVATE_GOOGLE:'false',WEB_PRIVATE_EMAIL_DELIVERY:'smtp'},
  gateway:{PRIVATE_API_ORIGIN:config.apiOrigin,PRIVATE_WEB_ORIGIN:config.webOrigin}
 };
 const encode=o=>Object.entries(o).map(([k,v])=>k+'='+v).join('\n');
@@ -63,4 +63,18 @@ test('unavailable config, malformed inventory, mismatched runtime and missing HT
  assert.equal((await acceptance({...opts,run:a=>a.includes('ps')?'broken':run(a)})).technicalChecksPassed,false);
  assert.equal((await acceptance({...opts,run:a=>a[2]==='inspect'?'AUTH_MODE=demo':run(a)})).technicalChecksPassed,false);
  assert.equal((await acceptance({...opts,network:async()=>({network:{clear:true},dns:{api:{resolved:true},web:{resolved:true}},https:{}})})).technicalChecksPassed,false);
+});
+
+test('manual delivery requires matching API and Web settings and a separate human activation check',async()=>{
+ const opts={read:async()=>({...config,emailDelivery:'manual'}),network,live:true};
+ const mismatched=await acceptance({...opts,run});
+ assert.equal(mismatched.technicalChecksPassed,false);
+ assert.equal(mismatched.runtimeSettings.api,false);
+ assert.equal(mismatched.runtimeSettings.web,false);
+ const manual=await acceptance({...opts,run:args=>run(args).replace('EMAIL_DELIVERY=smtp','EMAIL_DELIVERY=manual')});
+ assert.equal(manual.technicalChecksPassed,true);
+ assert.equal(manual.emailDelivery,'manual');
+ assert.equal(manual.manualChecks.manualActivation,false);
+ assert.equal('smtp' in manual.manualChecks,false);
+ assert.equal(manual.productionAccepted,false);
 });

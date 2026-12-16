@@ -1,4 +1,5 @@
 'use strict';
+const {MANUAL_ADMISSION_SQL}=require('./auth-eligibility.cjs');
 /**
  * AUTH-02a: internal, single-use email-verification token lifecycle.
  * No public endpoint or email transport is provided.
@@ -41,7 +42,7 @@ async function issueEmailVerificationToken(pool,userId,options={}){
     "INSERT INTO auth_one_time_tokens (user_id,purpose,token_hash,email_snapshot,expires_at) "+
     "SELECT u.id,'EMAIL_VERIFY',$2,u.primary_email,$3 "+
     "FROM auth_users u WHERE u.id=$1 AND u.status='ACTIVE' "+
-    "AND u.primary_email IS NOT NULL AND u.email_verified_at IS NULL FOR UPDATE OF u "+
+    "AND u.primary_email IS NOT NULL AND u.email_verified_at IS NULL AND NOT "+MANUAL_ADMISSION_SQL+" FOR UPDATE OF u "+
     "RETURNING id,expires_at,email_snapshot",
     [userId,hashEmailToken(secret),new Date(Date.now()+ttlMs)]
   );
@@ -73,14 +74,14 @@ async function redeemEmailVerification(pool,secret,newPasswordHash,newPassword){
     if(locked.rowCount!==1)throw new InvalidEmailVerificationError();
     const found=await client.query(
       "SELECT t.id,t.user_id,t.email_snapshot,t.expires_at,t.consumed_at,"+
-      "u.status,u.email_verified_at,u.username,u.primary_email "+
+      "u.status,u.email_verified_at,"+MANUAL_ADMISSION_SQL+" AS manual,u.username,u.primary_email "+
       "FROM auth_one_time_tokens t JOIN auth_users u ON u.id=t.user_id "+
       "WHERE t.token_hash=$1 AND t.purpose='EMAIL_VERIFY' FOR UPDATE OF t",
       [hash]
     );
     if(found.rowCount!==1)throw new InvalidEmailVerificationError();
     const row=found.rows[0];
-    if(row.consumed_at||row.status!=='ACTIVE'||row.email_verified_at||
+    if(row.manual||row.consumed_at||row.status!=='ACTIVE'||row.email_verified_at||
        !row.email_snapshot||new Date(row.expires_at).getTime()<=Date.now()){
       throw new InvalidEmailVerificationError();
     }

@@ -169,3 +169,37 @@ test('source routes require private gateway and exact POST method',async()=>{
   assert.equal((await on(gatewayReq(),action)).status,200);
  }
 });
+
+test('private manual activation keeps gateway, origin and session protections, without mail',async()=>{
+ const env={...privateEnv,WEB_PRIVATE_EMAIL_DELIVERY:'manual'};
+ const headers=['X-Smart-Collection-Web','1','X-Collection-Client-IP','203.0.113.42','Origin',env.PRIVATE_WEB_ORIGIN];
+ const activation={email:'recipient@example.com',invitationToken:'A'.repeat(43),username:'recipient',password:'randomized test fixture passphrase'};
+ const request=(body,origin=env.PRIVATE_WEB_ORIGIN)=>{
+  const r=req('POST',JSON.stringify(body),[...headers.slice(0,-1),origin]);r.socket={remoteAddress:'172.30.239.2'};return r;
+ };
+ let sent=0;
+ const dispatch=createWebHttpAdapter({env,privateHttp:async(url,options)=>{
+  sent++;
+  assert.equal(url,'http://172.30.239.3:3000/api/v1/auth/invite/email/activate');
+  assert.deepEqual(JSON.parse(options.body),activation);
+  assert.equal(options.headers.get('x-collection-client-ip'),'203.0.113.42');
+  return Response.json({userId:'00000000-0000-4000-8000-000000000001',email:activation.email,requiresVerification:false});
+ }});
+ const session=await dispatch(gatewayReq('GET','172.30.239.2',headers),'session');
+ assert.equal(session.status,401);assert.equal(session.body.manualInvitation,true);
+ for(const action of ['inviteRequest','forgotPassword','resetPassword','googleBegin','linkEmailRequest']){
+  assert.equal((await dispatch(request({}),action)).status,404);
+ }
+ assert.equal((await dispatch(request(activation,'https://other.example.com'),'inviteActivate')).status,403);
+ assert.equal((await dispatch(request({...activation,verificationToken:'A'.repeat(43)}),'inviteActivate')).status,400);
+ assert.equal((await dispatch(request({...activation,invitationToken:''}),'inviteActivate')).status,400);
+ const result=await dispatch(request(activation),'inviteActivate');
+ assert.equal(result.status,200);assert.deepEqual(result.body,{accepted:true,requiresLogin:true});
+ assert.equal(result.headers['Set-Cookie'],undefined);assert.equal(sent,1);
+ const smtp=createWebHttpAdapter({env:privateEnv,privateHttp:()=>assert.fail()});
+ assert.equal((await smtp(request(activation),'inviteActivate')).status,400);
+ for(const patch of [{WEB_PRIVATE_EMAIL_DELIVERY:'false'},{WEB_PRIVATE_EMAIL_DELIVERY:''},{WEB_PRIVATE_GOOGLE:'true',WEB_PRIVATE_GOOGLE_CLIENT_ID:'fixture.apps.googleusercontent.com'}]){
+  const invalid=createWebHttpAdapter({env:{...env,...patch},makeService:()=>assert.fail()});
+  assert.equal((await invalid(request(activation),'inviteActivate')).status,503);
+ }
+});

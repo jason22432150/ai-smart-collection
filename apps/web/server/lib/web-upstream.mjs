@@ -29,9 +29,10 @@ async function boundedJson(response,maxBytes=MAX_JSON_BYTES){
  }finally{try{await reader.cancel();}catch{}reader.releaseLock();}
 }
 /** Server-only fixed upstream. No browser header, request URL or token forwarding. */
-export function createWebUpstream({apiOrigin,http=fetch,now=Date.now,timeoutMs=15000,privateTransport=false}){
+export function createWebUpstream({apiOrigin,http=fetch,now=Date.now,timeoutMs=15000,privateTransport=false,manual=false}){
  // Production BFF has one fixed internal bridge destination. No general
  // HTTP downgrade or caller-configured private upstream is supported.
+ if(manual&&privateTransport!==true)throw new WebAuthError(503);
  if(privateTransport===true&&apiOrigin!=='http://172.30.239.3:3000')throw new WebAuthError(503);
  const origin=privateTransport===true?apiOrigin:configuredOrigin(apiOrigin);
  if(!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>30000)throw new WebAuthError(503);
@@ -168,7 +169,7 @@ export function createWebUpstream({apiOrigin,http=fetch,now=Date.now,timeoutMs=1
    await accepted('auth/invite/email/request',{email,invitationToken},202);
   },
   async inviteActivate({email,invitationToken,verificationToken,username,password}){
-   if(!text(email,254)||!isOpaqueHandle(invitationToken)||!isOpaqueHandle(verificationToken)||!text(username,40)||!text(password,512))throw new WebAuthError(400);
+   if(!text(email,254)||!isOpaqueHandle(invitationToken)||(manual?verificationToken!==undefined:!isOpaqueHandle(verificationToken))||!text(username,40)||!text(password,512))throw new WebAuthError(400);
    const v=await call('auth/invite/email/activate',{email,invitationToken,verificationToken,username,password});
    if(typeof v.userId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v.userId)||!text(v.email,254)||v.requiresVerification!==false)throw new WebAuthError(503);
   },

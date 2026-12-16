@@ -12,9 +12,9 @@ const ENV=join(ROOT,'.env.private');
 const PROJECT='ai-smart-collection-private';
 const FILES=['compose.private.yaml','compose.private.gateway.yaml','compose.private.web.yaml'];
 const fail=code=>{throw Error(code);};
-const required=['NODE_ENV','AUTH_MODE','ALLOW_DEMO_AUTH','PRIVATE_API_ORIGIN','PRIVATE_WEB_ORIGIN','PRIVATE_POSTGRES_PASSWORD','PRIVATE_API_DB_PASSWORD','PRIVATE_REDIS_PASSWORD','AUTH_PRIVATE_KEY_B64','AUTH_PRIVATE_RATE_SECRET_B64','AUTH_PRIVATE_MAIL_KEY_B64','AUTH_PRIVATE_SMTP_HOST','AUTH_PRIVATE_SMTP_PORT','AUTH_PRIVATE_SMTP_MODE','AUTH_PRIVATE_SMTP_USER','AUTH_PRIVATE_SMTP_PASSWORD','AUTH_PRIVATE_SMTP_FROM','AUTH_PRIVATE_GOOGLE'];
+const required=['NODE_ENV','AUTH_MODE','ALLOW_DEMO_AUTH','PRIVATE_API_ORIGIN','PRIVATE_WEB_ORIGIN','PRIVATE_POSTGRES_PASSWORD','PRIVATE_API_DB_PASSWORD','PRIVATE_REDIS_PASSWORD','AUTH_PRIVATE_KEY_B64','AUTH_PRIVATE_RATE_SECRET_B64','AUTH_PRIVATE_MAIL_KEY_B64','AUTH_PRIVATE_GOOGLE'];
 const googleNames=['NATIVE','WEB'].flatMap(p=>['CLIENT_ID','CLIENT_SECRET','STATE_KEY_B64'].map(s=>'AUTH_PRIVATE_'+p+'_GOOGLE_'+s));
-const allowed=new Set([...required,...googleNames,'PRIVATE_GATEWAY_BIND','SNAPSHOT_MAINTENANCE_DB_PASSWORD','SOURCE_REVIEW_DB_PASSWORD','SOURCE_REVIEW_MODE','SOURCE_REVIEW_INTERVAL_SECONDS']);
+const allowed=new Set([...required,...googleNames,'AUTH_PRIVATE_EMAIL_DELIVERY','AUTH_PRIVATE_SMTP_HOST','AUTH_PRIVATE_SMTP_PORT','AUTH_PRIVATE_SMTP_MODE','AUTH_PRIVATE_SMTP_USER','AUTH_PRIVATE_SMTP_PASSWORD','AUTH_PRIVATE_SMTP_FROM','PRIVATE_GATEWAY_BIND','SNAPSHOT_MAINTENANCE_DB_PASSWORD','SOURCE_REVIEW_DB_PASSWORD','SOURCE_REVIEW_MODE','SOURCE_REVIEW_INTERVAL_SECONDS']);
 // Only literal, unquoted values shared unambiguously by dotenv and Compose.
 // No interpolation, escapes, duplicate keys, unknown variables or multiline.
 export function parsePrivateEnv(source){
@@ -35,30 +35,35 @@ export function validateLaunchEnv(env){
  if(!['127.0.0.1','0.0.0.0'].includes(bind))fail('invalid_gateway_bind');
  if(env.NODE_ENV!=='production'||env.AUTH_MODE!=='private'||env.ALLOW_DEMO_AUTH!=='false')fail('invalid_private_mode');
  const c=preflightCompose(env);
- const hosts=[new URL(c.apiOrigin).hostname,new URL(c.webOrigin).hostname,c.smtp.host,c.smtp.from.split('@')[1]];
+ const hosts=[new URL(c.apiOrigin).hostname,new URL(c.webOrigin).hostname];
+ if(c.smtp)hosts.push(c.smtp.host,c.smtp.from.split('@')[1]);
  if(hosts.some(h=>/(^|\.)example\.(com|org|net)$/i.test(h)))fail('placeholder_origin');
- return {configurationValid:true,bind,googleConfigured:c.nativeGoogle!==null,apiOrigin:c.apiOrigin,webOrigin:c.webOrigin};
+ return {configurationValid:true,bind,emailDelivery:c.emailDelivery,googleConfigured:c.nativeGoogle!==null,apiOrigin:c.apiOrigin,webOrigin:c.webOrigin};
 }
-export function generateTemplate(){
+export function generateTemplate(emailDelivery='smtp'){
+ if(!['smtp','manual'].includes(emailDelivery))fail('invalid_email_delivery');
  const b64=()=>randomBytes(32).toString('base64'),hex=()=>randomBytes(32).toString('hex');
  const {privateKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1',privateKeyEncoding:{type:'pkcs8',format:'pem'}});
  return [
- '# Edit domains and SMTP fields locally. Never commit or share this file.',
+ '# Edit domains and, for smtp only, mail settings locally. Never commit or share this file.',
  'NODE_ENV=production','AUTH_MODE=private','ALLOW_DEMO_AUTH=false',
  'PRIVATE_API_ORIGIN=https://api.example.com','PRIVATE_WEB_ORIGIN=https://collection.example.com',
  'PRIVATE_GATEWAY_BIND=127.0.0.1',
  'PRIVATE_POSTGRES_PASSWORD='+hex(),'PRIVATE_API_DB_PASSWORD='+hex(),'PRIVATE_REDIS_PASSWORD='+hex(),
  'AUTH_PRIVATE_KEY_B64='+Buffer.from(privateKey).toString('base64'),
  'AUTH_PRIVATE_RATE_SECRET_B64='+b64(),'AUTH_PRIVATE_MAIL_KEY_B64='+b64(),
+ 'AUTH_PRIVATE_EMAIL_DELIVERY='+emailDelivery,
+ ...(emailDelivery==='smtp'?[
  'AUTH_PRIVATE_SMTP_HOST=smtp.example.com','AUTH_PRIVATE_SMTP_PORT=587','AUTH_PRIVATE_SMTP_MODE=starttls',
  'AUTH_PRIVATE_SMTP_USER=REPLACE_SMTP_USER','AUTH_PRIVATE_SMTP_PASSWORD=REPLACE_SMTP_PASSWORD','AUTH_PRIVATE_SMTP_FROM=sender@example.com',
+ ]:[]),
  'AUTH_PRIVATE_GOOGLE=false',
- '# Optional: enable both Google profiles together after registering callbacks.',
+ '# SMTP mode only: enable both Google profiles together after registering callbacks.',
  ...googleNames.map(k=>'# '+k+'='+(k.endsWith('_STATE_KEY_B64')?b64():'REPLACE_VALUE')),''
  ].join('\n');
 }
-export async function initFile(path=ENV){
- await writeFile(path,generateTemplate(),{flag:'wx',mode:0o600});
+export async function initFile(path=ENV,emailDelivery='smtp'){
+ await writeFile(path,generateTemplate(emailDelivery),{flag:'wx',mode:0o600});
  return {created:true,configurationComplete:false};
 }
 export async function readLaunchEnv(path=ENV){
@@ -86,8 +91,8 @@ function runDocker(action,{quiet=false}={}){
 }
 async function main(){
  const [action,flag,...extra]=process.argv.slice(2);
- if(extra.length||!['init','check','status','start','stop'].includes(action)||(flag!==undefined&&!(action==='start'&&flag==='--allow-public')))fail('invalid_command');
- if(action==='init'){console.log(JSON.stringify(await initFile()));return;}
+ if(extra.length||!['init','check','status','start','stop'].includes(action)||(flag!==undefined&&!(action==='start'&&flag==='--allow-public')&&!(action==='init'&&flag==='--manual')))fail('invalid_command');
+ if(action==='init'){console.log(JSON.stringify(await initFile(ENV,flag==='--manual'?'manual':'smtp')));return;}
  const summary=await readLaunchEnv();
  if(action==='start'){authorizeStart(summary,flag);runDocker('check',{quiet:true});}
  runDocker(action,{quiet:action==='check'});

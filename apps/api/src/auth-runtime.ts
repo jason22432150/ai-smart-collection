@@ -48,7 +48,7 @@ type Unlink={
 };
 type InviteService={
  requestVerification:(input:{email:string;invitationToken:string;clientIp:string})=>Promise<{accepted:boolean}>;
- activate:(input:{email:string;invitationToken:string;verificationToken:string;username:string;password:string;clientIp:string})=>Promise<{userId:string;email:string;requiresVerification:boolean}>;
+ activate:(input:{email:string;invitationToken:string;verificationToken?:string;username:string;password:string;clientIp:string})=>Promise<{userId:string;email:string;requiresVerification:boolean}>;
 };
 @Injectable()
 export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
@@ -112,10 +112,15 @@ export class AuthRuntime implements OnModuleInit,OnModuleDestroy {
     this.passwords=createPasswordChangeService({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens});
    }
    if(mail){const mailer=createAuthMailer(mail);if(webGoogleConfig){const provider=createGooglePreview(this.db.pool,this.limiter,webGoogleConfig,'LINK_EMAIL');this.webEmailLinkService=createEmailLinkService({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens,google:provider,mailer});}if(googleConfig?.relay){this.emailLinkProvider=createGooglePreview(this.db.pool,this.limiter,googleConfig,'LINK_EMAIL');this.emailLinkService=createEmailLinkService({pool:this.db.pool,limiter:this.limiter,accessTokens:this.tokens,google:this.emailLinkProvider,mailer});}this.invites=createInvitedEmailService({pool:this.db.pool,limiter:this.limiter,mailer});if(resetKey){this.recovery=new ResetPreview(this.limiter,mailer,resetKey);this.recovery.start();}}
+   if(production?.emailDelivery==='manual'){
+    if(mail||googleConfig||webGoogleConfig)throw Error('invalid_manual_configuration');
+    this.invites=createInvitedEmailService({pool:this.db.pool,limiter:this.limiter,manual:true});
+   }
    this.ready=true;
   }catch{await this.recovery?.stop();this.limiter.close?.();throw Error('auth_preview_initialization_failed');}
  }
  get httpEnabled(){return this.mode.kind!=='demo'&&this.mode.http&&this.ready;}
+ get manualInvitation(){return this.mode.kind==='private'&&this.mode.config.emailDelivery==='manual';}
  get invitationEnabled(){return this.httpEnabled&&this.invites!==null;}
  invitation(){if(!this.invitationEnabled||!this.invites)throw new NotFoundException();return this.invites;}
  get recoveryEnabled(){return this.httpEnabled&&this.recovery!==null;}

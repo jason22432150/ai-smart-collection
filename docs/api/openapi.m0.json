@@ -934,6 +934,37 @@
             "writeOnly": true
           }
         }
+      },
+      "InviteManualActivate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "email",
+          "invitationToken",
+          "username",
+          "password"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 254
+          },
+          "invitationToken": {
+            "type": "string",
+            "maxLength": 256,
+            "writeOnly": true
+          },
+          "username": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 512,
+            "writeOnly": true
+          }
+        },
+        "description": "Private manual mode only: operator-issued single-use MANUAL invite; email is a login ID, not a verified mailbox."
       }
     }
   },
@@ -1684,14 +1715,21 @@
           "Native auth preview"
         ],
         "summary": "Private Email invitation activate",
-        "description": "Test-only native HTTP + TLS SMTP opt-in. Requires an invitation; no public registration.",
+        "description": "SMTP requires an EMAIL invitation and verificationToken. Only private manual deployments accept a MANUAL invitation instead, without verificationToken. Neither mode creates a session or allows public registration.",
         "security": [],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/InviteEmailActivate"
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/InviteEmailActivate"
+                  },
+                  {
+                    "$ref": "#/components/schemas/InviteManualActivate"
+                  }
+                ]
               }
             }
           }

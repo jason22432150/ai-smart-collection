@@ -1,6 +1,6 @@
 'use strict';
 // Internal operator and trusted admission primitives. No HTTP/admin API.
-// Only redeem after verified mailbox/provider proof, inside account transaction.
+// Manual invitations have separate redemption logic, never a verified mailbox.
 const {randomBytes,createHash}=require('node:crypto');
 const {normalizeEmail}=require('./auth-email-password.cjs');
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -22,12 +22,13 @@ function tokenHash(token){
 }
 // Operator only. Deliver the secret privately exactly once. No logs.
 async function issueInvitation(pool,input,{ttlSeconds=DEFAULT_TTL}={}){
-  const {email,provider}=target(input);
-  if(!Number.isSafeInteger(ttlSeconds)||ttlSeconds<60||ttlSeconds>MAX_TTL)throw new InvitationRejectedError();
+  const manual=input?.provider==='MANUAL';
+  const {email}=target(manual?{...input,provider:'EMAIL'}:input),provider=input.provider;
+  if(!Number.isSafeInteger(ttlSeconds)||ttlSeconds<60||ttlSeconds>(manual?3600:MAX_TTL))throw new InvitationRejectedError();
   const token=randomBytes(32).toString('base64url');
   try{
     const result=await pool.query(
-      "INSERT INTO auth_invitations(token_hash,target_email,provider,expires_at) VALUES($1,$2,$3,clock_timestamp()+($4::int*interval '1 second')) RETURNING id,expires_at",
+      "INSERT INTO auth_invitations(token_hash,target_email,provider,created_at,expires_at) VALUES($1,$2,$3,statement_timestamp(),statement_timestamp()+($4::int*interval '1 second')) RETURNING id,expires_at",
       [tokenHash(token),email,provider,ttlSeconds]);
     return Object.freeze({id:result.rows[0].id,token,provider,email,expiresAt:new Date(result.rows[0].expires_at).toISOString()});
   }catch{throw new InvitationUnavailableError();}

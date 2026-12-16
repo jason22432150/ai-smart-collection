@@ -1,4 +1,4 @@
-import {Body,Controller,Get,Post,HttpCode,Req,BadRequestException,UnauthorizedException,ServiceUnavailableException,HttpException,ConflictException,Query,Header} from '@nestjs/common';
+import {Body,Controller,Get,Post,HttpCode,Req,BadRequestException,UnauthorizedException,ServiceUnavailableException,HttpException,ConflictException,NotFoundException,Query,Header} from '@nestjs/common';
 import {AuthContext} from './auth-context';
 import type {AuthRequest} from './auth-context';
 import {AuthRuntime} from './auth-runtime';
@@ -44,6 +44,7 @@ export class AuthController {
  @HttpCode(202)
  @AuthHttpRoute('invitation')
  async inviteRequest(@Req() req:AuthRequest,@Body() raw:unknown){
+  if(this.runtime.manualInvitation)throw new NotFoundException();
   const b=bodyFields(raw,['email','invitationToken']);
   const email=field(b.email,254),invitationToken=field(b.invitationToken,256);
   return safe(()=>this.runtime.invitation().requestVerification({email,invitationToken,clientIp:ip(req)}));
@@ -52,8 +53,9 @@ export class AuthController {
  @HttpCode(200)
  @AuthHttpRoute('invitation')
  async inviteActivate(@Req() req:AuthRequest,@Body() raw:unknown){
-  const b=bodyFields(raw,['email','invitationToken','verificationToken','username','password']);
-  const email=field(b.email,254),invitationToken=field(b.invitationToken,256),verificationToken=field(b.verificationToken,256),username=field(b.username,40),password=field(b.password,512);
+  const manual=this.runtime.manualInvitation;
+  const b=bodyFields(raw,manual?['email','invitationToken','username','password']:['email','invitationToken','verificationToken','username','password']);
+  const email=field(b.email,254),invitationToken=field(b.invitationToken,256),verificationToken=manual?undefined:field(b.verificationToken,256),username=field(b.username,40),password=field(b.password,512);
   return safe(()=>this.runtime.invitation().activate({email,invitationToken,verificationToken,username,password,clientIp:ip(req)}));
  }
  @Post('password/forgot')

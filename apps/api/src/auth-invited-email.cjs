@@ -15,8 +15,9 @@ function digest(token){
   return createHash('sha256').update(token,'ascii').digest('hex');
 }
 const validInvite="i.token_hash=$1 AND i.target_email=$2 AND i.provider='EMAIL' AND i.revoked_at IS NULL AND i.consumed_at IS NULL AND i.expires_at>clock_timestamp()";
-function createInvitedEmailService({pool,limiter,mailer}={}){
-  if(!pool||typeof pool.query!=='function'||typeof pool.connect!=='function'||!limiter||typeof limiter.check!=='function'||!mailer||typeof mailer.send!=='function')throw TypeError('invalid_invited_email_configuration');
+const validManual="i.token_hash=$1 AND i.target_email=$2 AND i.provider='MANUAL' AND i.revoked_at IS NULL AND i.consumed_at IS NULL AND i.expires_at>clock_timestamp()";
+function createInvitedEmailService({pool,limiter,mailer,manual=false}={}){
+  if(!pool||typeof pool.query!=='function'||typeof pool.connect!=='function'||!limiter||typeof limiter.check!=='function'||(manual===true?mailer!=null:manual!==false||typeof mailer?.send!=='function'))throw TypeError('invalid_invited_email_configuration');
   async function admission(action,input){
     let email=null;try{email=normalizeEmail(input?.email);}catch{}
     let admitted;
@@ -45,6 +46,7 @@ function createInvitedEmailService({pool,limiter,mailer}={}){
     return row.rows[0];
   }
   async function requestVerification(input){
+    if(manual)throw new InvitedEmailRejectedError();
     const {email,hash}=await admission('inviteEmailRequest',input);
     const token=randomBytes(32).toString('base64url');
     const expiry=await transaction(async c=>{
@@ -60,6 +62,29 @@ function createInvitedEmailService({pool,limiter,mailer}={}){
     try{const sent=await mailer.send('INVITE_VERIFY',{targetEmail:email,token,expiresAt:expiry});if(sent?.accepted!==true)throw Error('unconfirmed');}
     catch{throw new InvitedEmailUnavailableError();}
     return Object.freeze({accepted:true});
+  }
+  // The operator-issued bearer link admits only a new password identity.
+  // Never attach to existing users, replace credentials or mark email verified.
+  async function activateManual(input){
+    const {email,hash}=await admission('inviteEmailActivate',input);
+    const {username,password}=input;
+    if(input.verificationToken!==undefined||typeof username!=='string'||!(/^[A-Za-z0-9_]{3,40}$/).test(username)||!acceptableNewPassword(password,{email,username}))throw new InvitedEmailRejectedError();
+    let proof;
+    try{proof=await pool.query("SELECT i.id FROM auth_invitations i WHERE "+validManual,[hash,email]);}
+    catch{throw new InvitedEmailUnavailableError();}
+    if(proof.rowCount!==1)throw new InvitedEmailRejectedError();
+    let passwordHash;
+    try{passwordHash=await hashPassword(password);}catch{throw new InvitedEmailUnavailableError();}
+    return transaction(async c=>{
+      const invite=await c.query("SELECT i.id FROM auth_invitations i WHERE "+validManual+" FOR UPDATE OF i",[hash,email]);
+      if(invite.rowCount!==1)throw new InvitedEmailRejectedError();
+      const user=await c.query("INSERT INTO auth_users(username,primary_email,admission_status) VALUES($1,$2,'APPROVED') RETURNING id",[username,email]);
+      const userId=user.rows[0].id;
+      await c.query("INSERT INTO auth_identities(user_id,provider,provider_subject,password_hash) VALUES($1,'EMAIL',$2,$3)",[userId,email,passwordHash]);
+      const consumed=await c.query("UPDATE auth_invitations i SET consumed_at=clock_timestamp(),redeemed_user_id=$3 WHERE "+validManual+" RETURNING id",[hash,email,userId]);
+      if(consumed.rowCount!==1)throw new InvitedEmailRejectedError();
+      return Object.freeze({userId,email,requiresVerification:false});
+    });
   }
   async function activate(input){
     const {email,hash}=await admission('inviteEmailActivate',input);
@@ -88,6 +113,6 @@ function createInvitedEmailService({pool,limiter,mailer}={}){
       return Object.freeze({userId,email,requiresVerification:false});
     });
   }
-  return Object.freeze({requestVerification,activate});
+  return Object.freeze({requestVerification,activate:manual?activateManual:activate});
 }
 module.exports={createInvitedEmailService,InvitedEmailRejectedError,InvitedEmailUnavailableError};

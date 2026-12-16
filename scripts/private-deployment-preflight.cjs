@@ -22,7 +22,7 @@ function preflightCompose(env){
   const {readConfig}=require('../apps/api/src/source-ai-job-runner.cjs');
   readConfig(Object.fromEntries(Object.entries(env).filter(([k])=>k.startsWith('SOURCE_AI_WORKER_'))));
  }
- const keys=['PRIVATE_API_ORIGIN','PRIVATE_WEB_ORIGIN','PRIVATE_REDIS_PASSWORD','AUTH_PRIVATE_KEY_B64','AUTH_PRIVATE_RATE_SECRET_B64','AUTH_PRIVATE_MAIL_KEY_B64','AUTH_PRIVATE_SMTP_HOST','AUTH_PRIVATE_SMTP_PORT','AUTH_PRIVATE_SMTP_MODE','AUTH_PRIVATE_SMTP_USER','AUTH_PRIVATE_SMTP_PASSWORD','AUTH_PRIVATE_SMTP_FROM','AUTH_PRIVATE_GOOGLE'];
+ const keys=['PRIVATE_API_ORIGIN','PRIVATE_WEB_ORIGIN','PRIVATE_REDIS_PASSWORD','AUTH_PRIVATE_KEY_B64','AUTH_PRIVATE_RATE_SECRET_B64','AUTH_PRIVATE_MAIL_KEY_B64','AUTH_PRIVATE_EMAIL_DELIVERY','AUTH_PRIVATE_SMTP_HOST','AUTH_PRIVATE_SMTP_PORT','AUTH_PRIVATE_SMTP_MODE','AUTH_PRIVATE_SMTP_USER','AUTH_PRIVATE_SMTP_PASSWORD','AUTH_PRIVATE_SMTP_FROM','AUTH_PRIVATE_GOOGLE'];
  const projected=Object.fromEntries(keys.map(k=>[k,env[k]]));
  for(const scope of ['NATIVE','WEB'])for(const field of ['CLIENT_ID','CLIENT_SECRET','STATE_KEY_B64']){
   const key='AUTH_PRIVATE_'+scope+'_GOOGLE_'+field;
@@ -39,6 +39,6 @@ if(require.main===module){
   const args=process.argv.slice(2);
   if(args.length>1||(args.length===1&&args[0]!=='--runtime-compose'))throw Error('invalid_preflight_arguments');
   const config=args.length?preflightCompose(process.env):readPrivateDeployment(process.env);
-  console.log(JSON.stringify({configurationValid:true,googleConfigured:config.nativeGoogle!==null,listenerEnabled:false}));
+  console.log(JSON.stringify({configurationValid:true,emailDelivery:config.emailDelivery,googleConfigured:config.nativeGoogle!==null,listenerEnabled:false}));
  }catch(e){console.error(e.message);process.exitCode=1;}
 }

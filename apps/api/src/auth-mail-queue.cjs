@@ -1,4 +1,5 @@
 'use strict';
+const {MANUAL_ADMISSION_SQL}=require('./auth-eligibility.cjs');
 // Internal only: no HTTP routes, no automatically running worker.
 const {randomBytes,randomUUID,createCipheriv,createDecipheriv}=require('node:crypto');
 const {normalizeEmail,InvalidEmailCredentialsError}=require('./auth-email-password.cjs');
@@ -61,7 +62,7 @@ function createAuthMailQueue({pool,limiter,mailer,encryptionKey}={}){
       "INSERT INTO auth_one_time_tokens(user_id,purpose,token_hash,email_snapshot,expires_at) "+
       "SELECT u.id,'EMAIL_VERIFY',$2,u.primary_email,clock_timestamp()+interval '15 minutes' "+
       "FROM auth_users u JOIN auth_identities i ON i.user_id=u.id "+
-      "WHERE u.status='ACTIVE' AND u.email_verified_at IS NULL AND u.primary_email=$1 "+
+      "WHERE u.status='ACTIVE' AND u.email_verified_at IS NULL AND NOT "+MANUAL_ADMISSION_SQL+" AND u.primary_email=$1 "+
       "AND i.provider='EMAIL' AND i.provider_subject=$1 "+
       "AND NOT EXISTS(SELECT 1 FROM auth_identities other WHERE other.user_id=u.id AND other.id<>i.id) "+
       "AND NOT EXISTS(SELECT 1 FROM auth_sessions s WHERE s.user_id=u.id) FOR UPDATE OF u "+

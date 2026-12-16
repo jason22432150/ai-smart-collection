@@ -1,4 +1,5 @@
 'use strict';
+const {PASSWORD_ELIGIBLE_SQL}=require('./auth-eligibility.cjs');
 // Authenticated password change. Never perform a slow KDF under account locks.
 const {verifyPassword,hashPassword}=require('./auth-email-password.cjs');
 const {validPassword,acceptableNewPassword}=require('./auth-password-policy.cjs');
@@ -25,7 +26,7 @@ function createPasswordChangeService({pool,accessTokens,limiter}={}){
   if(!budget.allowed||!validPassword(input?.currentPassword)||!acceptableNewPassword(input?.newPassword)||input.currentPassword===input.newPassword)return reject();
   let candidate,matched,newHash;
   try{
-   const q=await pool.query("SELECT i.id,i.password_hash,u.primary_email,u.username FROM auth_identities i JOIN auth_users u ON u.id=i.user_id WHERE i.user_id=$1 AND i.provider='EMAIL' AND i.provider_subject=u.primary_email::text AND u.email_verified_at IS NOT NULL AND u.status='ACTIVE' AND u.admission_status='APPROVED'",[p.userId]);
+   const q=await pool.query("SELECT i.id,i.password_hash,u.primary_email,u.username FROM auth_identities i JOIN auth_users u ON u.id=i.user_id WHERE i.user_id=$1 AND i.provider='EMAIL' AND i.provider_subject=u.primary_email::text AND "+PASSWORD_ELIGIBLE_SQL+" AND u.status='ACTIVE' AND u.admission_status='APPROVED'",[p.userId]);
    candidate=q.rowCount===1?q.rows[0]:null;
    matched=await verifyPassword(input.currentPassword,candidate?.password_hash);
    if(!candidate||!matched||!acceptableNewPassword(input.newPassword,{email:candidate.primary_email,username:candidate.username}))return reject();
@@ -37,7 +38,7 @@ function createPasswordChangeService({pool,accessTokens,limiter}={}){
   try{
    c=await pool.connect();await c.query('BEGIN');
    await c.query("SET LOCAL lock_timeout='2s'");await c.query("SET LOCAL statement_timeout='5s'");
-   const u=await c.query("SELECT id,primary_email,username FROM auth_users WHERE id=$1 AND status='ACTIVE' AND admission_status='APPROVED' AND email_verified_at IS NOT NULL FOR UPDATE",[p.userId]);
+   const u=await c.query("SELECT id,primary_email,username FROM auth_users u WHERE id=$1 AND status='ACTIVE' AND admission_status='APPROVED' AND "+PASSWORD_ELIGIBLE_SQL+" FOR UPDATE",[p.userId]);
    if(u.rowCount!==1||!u.rows[0].primary_email||!acceptableNewPassword(input.newPassword,{email:u.rows[0].primary_email,username:u.rows[0].username}))return reject();
    const s=await c.query("SELECT refresh_family_id FROM auth_sessions WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp() AND to_timestamp($3)>clock_timestamp() AND (delivery_deadline IS NULL OR delivery_confirmed_at IS NOT NULL) FOR UPDATE",[p.sessionId,p.userId,fresh.expiresAt]);
    if(s.rowCount!==1)return reject();

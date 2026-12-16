@@ -43,14 +43,14 @@ export function inventoryReport(rows,bind){
 function expectedSettings(summary){
  const google=String(summary.googleConfigured);
  return {
-  api:{NODE_ENV:'production',AUTH_MODE:'private',ALLOW_DEMO_AUTH:'false',PRIVATE_DB_MODE:'runtime',PRIVATE_GATEWAY_ENABLED:'true',PRIVATE_WEB_ENABLED:'true',PRIVATE_API_ORIGIN:summary.apiOrigin,PRIVATE_WEB_ORIGIN:summary.webOrigin,AUTH_PRIVATE_GOOGLE:google},
-  web:{WEB_AUTH_MODE:'private',PRIVATE_WEB_ORIGIN:summary.webOrigin,WEB_PRIVATE_GOOGLE:google},
+  api:{NODE_ENV:'production',AUTH_MODE:'private',ALLOW_DEMO_AUTH:'false',PRIVATE_DB_MODE:'runtime',PRIVATE_GATEWAY_ENABLED:'true',PRIVATE_WEB_ENABLED:'true',PRIVATE_API_ORIGIN:summary.apiOrigin,PRIVATE_WEB_ORIGIN:summary.webOrigin,AUTH_PRIVATE_GOOGLE:google,AUTH_PRIVATE_EMAIL_DELIVERY:summary.emailDelivery},
+  web:{WEB_AUTH_MODE:'private',PRIVATE_WEB_ORIGIN:summary.webOrigin,WEB_PRIVATE_GOOGLE:google,WEB_PRIVATE_EMAIL_DELIVERY:summary.emailDelivery},
   gateway:{PRIVATE_API_ORIGIN:summary.apiOrigin,PRIVATE_WEB_ORIGIN:summary.webOrigin}
  };
 }
 // Only ask Docker to render the explicitly named non-secret environment keys.
 export function inspectArgs(id,keys){
- if(!/^[a-f0-9]{64}$/.test(id)||!keys.length||keys.some(k=>!['NODE_ENV','AUTH_MODE','ALLOW_DEMO_AUTH','PRIVATE_DB_MODE','PRIVATE_GATEWAY_ENABLED','PRIVATE_WEB_ENABLED','PRIVATE_API_ORIGIN','PRIVATE_WEB_ORIGIN','AUTH_PRIVATE_GOOGLE','WEB_AUTH_MODE','WEB_PRIVATE_GOOGLE'].includes(k)))fail();
+ if(!/^[a-f0-9]{64}$/.test(id)||!keys.length||keys.some(k=>!['NODE_ENV','AUTH_MODE','ALLOW_DEMO_AUTH','PRIVATE_DB_MODE','PRIVATE_GATEWAY_ENABLED','PRIVATE_WEB_ENABLED','PRIVATE_API_ORIGIN','PRIVATE_WEB_ORIGIN','AUTH_PRIVATE_GOOGLE','AUTH_PRIVATE_EMAIL_DELIVERY','WEB_PRIVATE_EMAIL_DELIVERY','WEB_AUTH_MODE','WEB_PRIVATE_GOOGLE'].includes(k)))fail();
  const comparisons=keys.map(k=>'(eq (index $pair 0) "'+k+'")');
  const predicate=comparisons.length===1?comparisons[0]:'(or '+comparisons.join(' ')+')';
  const template='{{range .Config.Env}}{{$pair := split . "="}}{{if '+predicate+'}}{{println .}}{{end}}{{end}}';
@@ -75,7 +75,16 @@ function docker(args){
 export async function acceptance({live=false,read=readLaunchEnv,run=docker,network=diagnose}={}){
  const report={schemaVersion:1,mode:live?'live':'local',configuration:false,compose:false,inventory:null,runtimeSettings:{api:false,web:false,gateway:false},network:false,dns:{api:false,web:false},https:null,localChecksPassed:false,technicalChecksPassed:false,productionAccepted:false,manualChecks:{externalNetwork:false,smtp:false,googleIfEnabled:false,signedAndroid:false,signedIos:false,physicalDevices:false,authenticatedFlows:false,backupRestore:false}};
  let summary;
- try{summary=await read();if(summary.configurationValid!==true)return report;report.configuration=true;}catch{return report;}
+ try{
+  summary=await read();
+  if(summary.configurationValid!==true||!['smtp','manual'].includes(summary.emailDelivery))return report;
+  report.configuration=true;
+  report.emailDelivery=summary.emailDelivery;
+  if(summary.emailDelivery==='manual'){
+   delete report.manualChecks.smtp;
+   report.manualChecks.manualActivation=false;
+  }
+ }catch{return report;}
  try{run(composeArgs('check'));report.compose=true;}catch{return report;}
  try{
   const rows=parseComposeRows(run([...composeArgs('status'),'--all','--format','json','--no-trunc']));

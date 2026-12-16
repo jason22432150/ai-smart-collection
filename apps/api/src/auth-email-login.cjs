@@ -1,4 +1,5 @@
 'use strict';
+const {PASSWORD_ELIGIBLE_SQL}=require('./auth-eligibility.cjs');
 // AUTH-03a internal Email sign-in. Do not expose before ACL and HTTP security gates.
 const {normalizeEmail,validPassword,verifyPassword,InvalidEmailCredentialsError}=require('./auth-email-password.cjs');
 const {issueRefreshSessionInTransaction,InvalidRefreshSessionError}=require('./auth-session.cjs');
@@ -35,7 +36,7 @@ async function loginEmailSession(pool,limiter,input,options={},finalize=null){
     // Account lock precedes all identity and session locks. Password reset
     // holds this same lock before changing the credential or revoking sessions.
     const user=await client.query(
-      "SELECT id FROM auth_users WHERE id=$1 AND status='ACTIVE' AND admission_status='APPROVED' AND email_verified_at IS NOT NULL AND primary_email=$2 FOR UPDATE",
+      "SELECT id FROM auth_users u WHERE id=$1 AND status='ACTIVE' AND admission_status='APPROVED' AND "+PASSWORD_ELIGIBLE_SQL+" AND primary_email=$2 FOR UPDATE",
       [proof.user_id,email]);
     if(user.rowCount!==1)throw new InvalidEmailCredentialsError();
     const identity=await client.query(

@@ -36,6 +36,13 @@ function google(env,prefix,base,callback){
  const secret=b64(env,prefix+'_STATE_KEY_B64');
  return {clientId,clientSecret,secret,redirectUri:base+callback};
 }
+function readSmtp(env){
+ const smtpHost=required(env,'AUTH_PRIVATE_SMTP_HOST',253),smtpPort=required(env,'AUTH_PRIVATE_SMTP_PORT',5),smtpMode=required(env,'AUTH_PRIVATE_SMTP_MODE',8);
+ const smtpUser=required(env,'AUTH_PRIVATE_SMTP_USER',512),smtpPassword=required(env,'AUTH_PRIVATE_SMTP_PASSWORD'),smtpFrom=required(env,'AUTH_PRIVATE_SMTP_FROM',254);
+ if(!dns(smtpHost)||!['465','587'].includes(smtpPort)||smtpMode!==(smtpPort==='465'?'implicit':'starttls'))fail('smtp_transport');
+ if(!/^[^\s@<>]+@[a-z0-9.-]+$/.test(smtpFrom)||!dns(smtpFrom.split('@')[1]))fail('AUTH_PRIVATE_SMTP_FROM');
+ return {host:smtpHost,port:Number(smtpPort),mode:smtpMode,user:smtpUser,password:smtpPassword,from:smtpFrom};
+}
 function readPrivateDeployment(env){
  if(env.NODE_ENV!=='production'||env.AUTH_MODE!=='private'||env.ALLOW_DEMO_AUTH!=='false')fail('mode');
  // Do not let preview variables or demo credentials coexist with private mode.
@@ -54,10 +61,14 @@ function readPrivateDeployment(env){
  const postgresPassword=hex(env,databaseMode==='runtime'?'PRIVATE_API_DB_PASSWORD':'PRIVATE_POSTGRES_PASSWORD'),redisPassword=hex(env,'PRIVATE_REDIS_PASSWORD');
  const databaseRole=databaseMode==='runtime'?'collection_api_runtime':'smart_collection';
  const rateSecret=b64(env,'AUTH_PRIVATE_RATE_SECRET_B64'),mailKey=b64(env,'AUTH_PRIVATE_MAIL_KEY_B64');
- const smtpHost=required(env,'AUTH_PRIVATE_SMTP_HOST',253),smtpPort=required(env,'AUTH_PRIVATE_SMTP_PORT',5),smtpMode=required(env,'AUTH_PRIVATE_SMTP_MODE',8);
- const smtpUser=required(env,'AUTH_PRIVATE_SMTP_USER',512),smtpPassword=required(env,'AUTH_PRIVATE_SMTP_PASSWORD'),smtpFrom=required(env,'AUTH_PRIVATE_SMTP_FROM',254);
- if(!dns(smtpHost)||!['465','587'].includes(smtpPort)||smtpMode!==(smtpPort==='465'?'implicit':'starttls'))fail('smtp_transport');
- if(!/^[^\s@<>]+@[a-z0-9.-]+$/.test(smtpFrom)||!dns(smtpFrom.split('@')[1]))fail('AUTH_PRIVATE_SMTP_FROM');
+ const emailDelivery=env.AUTH_PRIVATE_EMAIL_DELIVERY===undefined?'smtp':env.AUTH_PRIVATE_EMAIL_DELIVERY;
+ if(!['smtp','manual'].includes(emailDelivery))fail('AUTH_PRIVATE_EMAIL_DELIVERY');
+ // Compose emits empty slots when SMTP is not provisioned. Never auto-fallback.
+ if(emailDelivery==='manual'){
+  if(env.AUTH_PRIVATE_GOOGLE!=='false')fail('AUTH_PRIVATE_GOOGLE');
+  if(Object.keys(env).some(k=>k.startsWith('AUTH_PRIVATE_SMTP_')&&env[k]!==undefined&&env[k]!==''))fail('disabled_smtp_configuration');
+ }
+ const smtp=emailDelivery==='smtp'?readSmtp(env):null;
  const flag=env.AUTH_PRIVATE_GOOGLE;
  if(!['true','false'].includes(flag))fail('AUTH_PRIVATE_GOOGLE');
  let nativeGoogle=null,webGoogle=null;
@@ -71,6 +82,6 @@ function readPrivateDeployment(env){
   if(new Set(keys[i]).size<8)fail('weak_secret');
   for(let j=0;j<i;j++)if(keys[i].equals(keys[j]))fail('reused_secret');
  }
- return {gatewayEnabled:gateway==='true',webEnabled:web==='true',apiOrigin,webOrigin,databaseMode,databaseRole,postgresPassword,redisPassword,...signing(env),rateSecret,mailKey,smtp:{host:smtpHost,port:Number(smtpPort),mode:smtpMode,user:smtpUser,password:smtpPassword,from:smtpFrom},nativeGoogle,webGoogle};
+ return {gatewayEnabled:gateway==='true',webEnabled:web==='true',apiOrigin,webOrigin,databaseMode,databaseRole,postgresPassword,redisPassword,...signing(env),rateSecret,mailKey,emailDelivery,smtp,nativeGoogle,webGoogle};
 }
-module.exports={readPrivateDeployment};
+module.exports={readPrivateDeployment,origin};
