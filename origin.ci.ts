@@ -1,7 +1,26 @@
 import { npmCi, origin } from "@origin/ci";
+import { originBaselineSteps, originTypecheckTestSteps } from "./scripts/ci/github-origin-parity.mjs";
 
-// 根目錄 Origin CI：對齊 .github/workflows/ci.yml 的核心靜態檢查與 TypeScript／Expo 驗證。
-// 耗時的 Docker／GPU／PostgreSQL 整合工作仍由 GitHub Actions 負責，後續可再拆成獨立 job。
+// 根目錄 Origin CI：與 .github/workflows/ci.yml 鏡射 job 共用 scripts/ci/github-origin-parity.mjs。
+// Docker／GPU／PostgreSQL／Redis 等 job 僅在 GitHub Actions（見 githubOnlyJobs 清單）。
+
+/** @param {string | { run: string; timeout?: string }} step */
+function mapTypecheckStep(step) {
+  const run = typeof step === "string" ? step : step.run;
+  const timeout = typeof step === "object" ? step.timeout : undefined;
+  if (run.startsWith("npx expo config")) {
+    return { run, workingDirectory: "apps/mobile", ...(timeout ? { timeout } : {}) };
+  }
+  if (run.startsWith("node --experimental-strip-types scripts/private-mobile-build")) {
+    return {
+      run,
+      workingDirectory: ".",
+      timeout: timeout ?? "12m",
+      env: { EXPO_OFFLINE: "1", CI: "1" },
+    };
+  }
+  return typeof step === "string" ? step : step;
+}
 
 origin({
   on: {
@@ -33,33 +52,7 @@ origin({
       ],
       egress: { allow: [] },
       timeout: "45m",
-      steps: [
-        "npm run check",
-        "bash tests/android-gradle-build.test.sh",
-        "node --test tests/source-https.test.cjs",
-        { run: "bash scripts/ci/verify-source-tls.sh", timeout: "3m" },
-        "node --test tests/source-egress-policy.test.cjs",
-        { run: "node --test tests/source-egress-snapshot-ipc.test.cjs", timeout: "3m" },
-        "node --test tests/source-ai-analysis.test.cjs",
-        "node --test tests/source-ai-job-scheduler.test.cjs",
-        "node --test tests/source-ai-job-runner.test.cjs",
-        "node --test tests/source-ai-model-readiness.test.cjs",
-        "node --test tests/source-ai-tls-transport.test.cjs",
-        "node --test tests/source-ai-gpu-proxy.test.cjs",
-        "node --test tests/source-ai-gpu-pki.test.cjs",
-        "node --test tests/source-ai-gpu-service.test.cjs",
-        "node --test tests/source-ai-gpu-install-bundle.test.cjs",
-        "node --test tests/source-ai-gpu-host-preflight.test.cjs",
-        "node --test tests/source-ai-gpu-install-disabled.test.cjs",
-        "node --test tests/source-ai-gpu-root-snapshot.test.cjs",
-        { run: "bash scripts/ci/verify-source-egress-firewall.sh", timeout: "3m" },
-        { run: "bash scripts/ci/verify-source-egress-docker.sh", timeout: "5m" },
-        { run: "node --test tests/source-egress-ipc.test.cjs", timeout: "2m" },
-        "node --test tests/source-snapshot-maintenance.test.cjs",
-        "node --test tests/auth-email-verification.unit.test.cjs",
-        "node --test tests/auth-rate-limit.unit.test.cjs",
-        "node --test tests/auth-password-policy.unit.test.cjs",
-      ],
+      steps: originBaselineSteps,
     },
     typecheck: {
       name: "TypeScript / Expo config",
@@ -74,26 +67,9 @@ origin({
       ],
       egress: { allow: ["registry.npmjs.org"] },
       timeout: "25m",
-      steps: [
-        npmCi({ workingDirectory: "." }),
-        "node --test tests/source-article.test.cjs",
-        "node --test tests/source-web-capture.test.cjs",
-        { run: "node --test tests/source-runtime.test.cjs", timeout: "2m" },
-        "node --test tests/source-review-runner.test.cjs",
-        "node --test tests/source-read-evidence.test.cjs",
-        { run: "node --test tests/source-egress-validation.test.cjs", timeout: "2m" },
-        "npm run typecheck",
-        {
-          run: "npx expo config --type public --json > /tmp/expo-config.json",
-          workingDirectory: "apps/mobile",
-        },
-        {
-          run: "node --experimental-strip-types scripts/private-mobile-build.mjs export-check android https://api.collection-ci.example.net.au false",
-          workingDirectory: ".",
-          timeout: "12m",
-          env: { EXPO_OFFLINE: "1", CI: "1" },
-        },
-      ],
+      steps: [npmCi({ workingDirectory: "." }), ...originTypecheckTestSteps.map(mapTypecheckStep)],
     },
   },
 });
+
+void githubOnlySummary;
