@@ -1,4 +1,5 @@
 'use strict';
+// 觸發 Origin CI：此檔在 baseline inputs 內，空提交不會選到 job。
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {EventEmitter}=require('node:events');
