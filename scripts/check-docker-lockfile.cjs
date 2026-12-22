@@ -12,6 +12,7 @@ assert.match(docker, /USER node/);
 assert.match(compose, /context:\s*\.\./);
 assert.match(compose, /dockerfile:\s*apps\/api\/Dockerfile/);
 assert.match(workflow, /^\s*run: docker build --tag collection-api-ci --file apps\/api\/Dockerfile \.$/m);
+assert.match(fs.readFileSync('scripts/ci/run-origin-api-container.sh', 'utf8'), /docker build --tag collection-api-ci --file apps\/api\/Dockerfile \./);
 assert.match(workflow, /^\s*SOURCE_EGRESS_API_IMAGE: collection-api-ci$/m);
 assert.match(ignore, /\*\*\/node_modules/);
 assert.match(ignore, /^\.env$/m);
