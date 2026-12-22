@@ -125,7 +125,7 @@ Node.js 22、npm、Docker Compose；Android Studio 或 Xcode／macOS 用於原�
 
 ## CI 與分支管理
 
-日常使用 `CI`，原生建置與驗收集中於 `Native QA`。正常流程保留 `main` 與單一開發分支，PR 驗收後 squash merge，清理已合併分支。原生工作可手動選擇 `development`、`all` 或個別 target。共用 lockfile 變更仍觸發原生檢查，以避免漏掉跨 workspace 依賴。
+日常使用 GitHub Actions 的 `CI`，原生建置與驗收集中於 `Native QA`。Origin 託管時另以根目錄 `origin.ci.ts` 與 `apps/web/origin.ci.ts` 在每個 pull request 與 `main` push 執行對齊檢查：Baseline、TypeScript／Expo、Nuxt Web（含 Chromium）、API Docker／Compose、NestJS + PostgreSQL E2E，以及 Redis／TLS SMTP。GPU nftables 與 systemd 實機驗收仍只在 GitHub-hosted Ubuntu runner 執行。正常流程保留 `main` 與單一開發分支，PR 驗收後 squash merge，清理已合併分支。原生工作可手動選擇 `development`、`all` 或個別 target。共用 lockfile 變更仍觸發原生檢查，以避免漏掉跨 workspace 依賴。
 
 ## AUTH-03c2 目前與全部裝置登出
 

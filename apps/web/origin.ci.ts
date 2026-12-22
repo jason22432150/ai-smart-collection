@@ -1,6 +1,6 @@
 import { origin } from "@origin/ci";
 
-// apps/web 使用獨立 package-lock，僅在 Web 目錄變更時由根 origin.ci.ts 的 packages 載入。
+// apps/web 使用獨立 package-lock。使用 Origin 預設 Ubuntu 映像，才能呼叫預裝的 Chrome。
 
 const webDir = "apps/web";
 
@@ -12,14 +12,9 @@ origin({
   jobs: {
     preview: {
       name: "Nuxt Web / locked build and HTTP smoke",
-      image: "node:22",
-      inputs: [
-        "**",
-        "../../scripts/ci/web-preview-smoke.mjs",
-      ],
-      egress: { allow: ["registry.npmjs.org"] },
-      timeout: "20m",
-      env: { NUXT_TELEMETRY_DISABLED: "1" },
+      inputs: ["**", "../../scripts/ci/web-preview-smoke.mjs", "../../scripts/ci/web-browser-integration.mjs"],
+      timeout: "25m",
+      env: { NUXT_TELEMETRY_DISABLED: "1", RUNNER_TEMP: "/tmp" },
       steps: [
         {
           run: "git ls-files --error-unmatch package-lock.json",
@@ -39,6 +34,16 @@ pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT
 node ../../scripts/ci/web-preview-smoke.mjs || { cat /tmp/web-preview.log; exit 1; }`,
           workingDirectory: webDir,
+        },
+        {
+          run: 'npm install --prefix "$RUNNER_TEMP/collection-browser" --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright-core@1.56.1',
+        },
+        {
+          run: `export WEB_BROWSER_MODULE="$RUNNER_TEMP/collection-browser/node_modules/playwright-core/index.mjs"
+export CHROME_PATH="$(command -v google-chrome || command -v chromium)"
+test -n "$CHROME_PATH"
+node scripts/ci/web-browser-integration.mjs`,
+          timeout: "5m",
         },
       ],
     },

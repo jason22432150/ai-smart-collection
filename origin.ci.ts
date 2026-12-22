@@ -1,7 +1,10 @@
 import { npmCi, origin } from "@origin/ci";
 
-// 根目錄 Origin CI：對齊 .github/workflows/ci.yml 的核心靜態檢查與 TypeScript／Expo 驗證。
-// 耗時的 Docker／GPU／PostgreSQL 整合工作仍由 GitHub Actions 負責，後續可再拆成獨立 job。
+// 根目錄 Origin CI：對齊 .github/workflows/ci.yml。
+// GPU nftables／systemd 驗收仍只在 GitHub-hosted Ubuntu 執行，因為腳本要求
+// GITHUB_ACTIONS、RUNNER_ENVIRONMENT=github-hosted，且 systemd job 要求 PID 1 為 systemd。
+
+const dindImage = "docker@sha256:aa3df78ecf320f5fafdce71c659f1629e96e9de0968305fe1de670e0ca9176ce";
 
 origin({
   on: {
@@ -16,24 +19,9 @@ origin({
   jobs: {
     baseline: {
       name: "Baseline / dependency-free tests",
-      image: "node:22",
-      inputs: [
-        "package.json",
-        "package-lock.json",
-        "scripts/**",
-        "tests/**",
-        "apps/api/src/**",
-        "apps/api/db/**",
-        "apps/api/Dockerfile",
-        "apps/mobile/**",
-        "apps/web/**",
-        "docs/api/**",
-        "infra/**",
-        ".github/workflows/**",
-      ],
-      egress: { allow: [] },
       timeout: "45m",
       steps: [
+        "sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends nftables iproute2",
         "npm run check",
         "bash tests/android-gradle-build.test.sh",
         "node --test tests/source-https.test.cjs",
@@ -53,7 +41,6 @@ origin({
         "node --test tests/source-ai-gpu-install-disabled.test.cjs",
         "node --test tests/source-ai-gpu-root-snapshot.test.cjs",
         { run: "bash scripts/ci/verify-source-egress-firewall.sh", timeout: "3m" },
-        { run: "bash scripts/ci/verify-source-egress-docker.sh", timeout: "5m" },
         { run: "node --test tests/source-egress-ipc.test.cjs", timeout: "2m" },
         "node --test tests/source-snapshot-maintenance.test.cjs",
         "node --test tests/auth-email-verification.unit.test.cjs",
@@ -63,16 +50,6 @@ origin({
     },
     typecheck: {
       name: "TypeScript / Expo config",
-      image: "node:22",
-      inputs: [
-        "package.json",
-        "package-lock.json",
-        "scripts/**",
-        "tests/**",
-        "apps/api/**",
-        "apps/mobile/**",
-      ],
-      egress: { allow: ["registry.npmjs.org"] },
       timeout: "25m",
       steps: [
         npmCi({ workingDirectory: "." }),
@@ -89,10 +66,40 @@ origin({
         },
         {
           run: "node --experimental-strip-types scripts/private-mobile-build.mjs export-check android https://api.collection-ci.example.net.au false",
-          workingDirectory: ".",
           timeout: "12m",
           env: { EXPO_OFFLINE: "1", CI: "1" },
         },
+      ],
+    },
+    "api-container": {
+      name: "API Docker build",
+      image: dindImage,
+      capabilities: ["docker"],
+      timeout: "1h",
+      env: { GITHUB_ACTIONS: "true" },
+      steps: [
+        { run: "sh scripts/ci/origin-dind-bootstrap.sh", timeout: "5m" },
+        { run: "bash scripts/ci/run-origin-api-container.sh", timeout: "55m" },
+      ],
+    },
+    "api-integration": {
+      name: "NestJS + PostgreSQL E2E",
+      image: dindImage,
+      capabilities: ["docker"],
+      timeout: "1h",
+      steps: [
+        { run: "sh scripts/ci/origin-dind-bootstrap.sh", timeout: "5m" },
+        { run: "bash scripts/ci/run-origin-api-integration.sh", timeout: "55m" },
+      ],
+    },
+    "auth-transport": {
+      name: "AUTH Redis + TLS SMTP integration",
+      image: dindImage,
+      capabilities: ["docker"],
+      timeout: "20m",
+      steps: [
+        { run: "sh scripts/ci/origin-dind-bootstrap.sh", timeout: "5m" },
+        { run: "bash scripts/ci/run-origin-auth-transport.sh", timeout: "12m" },
       ],
     },
   },
